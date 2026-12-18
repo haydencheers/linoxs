@@ -1,0 +1,73 @@
+#!/bin/sh
+# M4 exit test: `linoxs run` with single binaries.
+#
+#   tools/m4/exit-test.sh          build what is missing, run every check
+#   ROOT=DIR tools/m4/...          Linux root for the dynamic-binary check
+#                                  (default /Volumes/linoxs-cs/roots/debian13)
+#
+# Checks: exit codes, argv, stdout/stderr apart, stdin from a pipe,
+# SIGPIPE, host SIGINT, a read-write volume, a dynamically linked program
+# with --root, the static Go HTTP server (self-test over loopback), the
+# Ethernet datapath (tools/m4/netpeer), and outbound TCP through the NAT
+# (linoxs-net) when it is built. Prints PASS/FAIL per check, then PASS or
+# FAIL; exit status 1 on any failure.
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+L=build/host/linoxs
+B=build/m4/bin
+LROOT=${ROOT:-/Volumes/linoxs-cs/roots/debian13}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-m4.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+
+make -s -C host >/dev/null || exit 1
+[ -f build/guest/initramfs.cpio ] || tools/guest/build.sh >/dev/null
+[ -x $B/goserver ] && [ -x $B/hello ] || { tools/m4/build-tests.sh >/dev/null; }
+[ -x build/m4/netpeer ] || clang -O2 -o build/m4/netpeer tools/m4/netpeer.c
+
+run() { tools/lib/timeout.pl 60 "$L" run "$@"; }
+check() {	# check NAME CONDITION-RESULT(0 = pass) DETAIL
+	if [ "$2" = 0 ]; then echo "PASS  $1"; else echo "FAIL  $1: $3"; fails=$((fails + 1)); fi
+}
+
+run --no-net $B/hello fail "a b" </dev/null >"$tmp/out" 2>"$tmp/err"; st=$?
+grep -q '^hello from Linux: argc=3 \[fail\] \[a b\]$' "$tmp/out" && grep -q 'stderr' "$tmp/err" && ! grep -q stderr "$tmp/out"
+check "static program: exit code 3, argv, stdout and stderr apart" $(( st != 3 || $? != 0 )) "status $st"
+
+n=$(head -c 1000000 /dev/urandom | run --no-net $B/busybox wc -c 2>&1 | tr -d ' ')
+check "1 MB on stdin through a pipe" $(( n != 1000000 )) "wc says $n"
+
+(run --no-net $B/busybox yes </dev/null 2>/dev/null; echo $? >"$tmp/st") | head -1 >/dev/null
+sleep 1; st=$(cat "$tmp/st")
+check "SIGPIPE ends the program: status 141" $(( st != 141 )) "status $st"
+
+"$L" run --no-net $B/busybox sleep 30 </dev/null >/dev/null 2>&1 & p=$!	# linoxs itself, not a subshell
+sleep 1.5; kill -INT $p; wait $p; st=$?
+check "host SIGINT reaches the program: status 130" $(( st != 130 )) "status $st"
+
+mkdir "$tmp/vol"; echo from-mac >"$tmp/vol/in"
+run --no-net -v "$tmp/vol:/data" $B/busybox sh -c 'cat /data/in > /data/out; echo from-linux >> /data/out' </dev/null
+check "read-write volume" $(( $(cat "$tmp/vol/out" 2>/dev/null | tr '\n' ' ' | grep -c 'from-mac from-linux') != 1 )) "$(cat "$tmp/vol/out" 2>&1)"
+
+if [ -d "$LROOT/usr/lib" ]; then
+	run --no-net --root "$LROOT" $B/hello-dyn fail </dev/null >"$tmp/out" 2>/dev/null; st=$?
+	check "dynamically linked program with --root $LROOT" $(( st != 3 )) "status $st, $(head -1 "$tmp/out")"
+else
+	check "dynamically linked program" 1 "no Linux root at $LROOT (set ROOT)"
+fi
+
+run --no-net $B/goserver -selftest </dev/null >"$tmp/out" 2>&1; st=$?
+check "static Go HTTP server: $(tail -1 "$tmp/out")" $st "$(cat "$tmp/out")"
+
+LINOXS_NET_HELPER=build/m4/netpeer run $B/busybox ping -c 3 -W 2 10.0.2.2 </dev/null >"$tmp/out" 2>&1; st=$?
+check "Ethernet datapath: ping the test peer" $st "$(grep packets "$tmp/out")"
+
+if [ -x build/host/linoxs-net ]; then
+	run $B/busybox wget -q -O - http://example.com/ </dev/null >"$tmp/out" 2>&1; st=$?
+	check "outbound TCP through the NAT (wget example.com)" $(( st != 0 || $(grep -c -i '<html' "$tmp/out") == 0 )) "status $st"
+else
+	check "outbound TCP through the NAT" 1 "build/host/linoxs-net not built (needs libslirp)"
+fi
+
+if [ $fails = 0 ]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

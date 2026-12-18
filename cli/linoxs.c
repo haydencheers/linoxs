@@ -21,6 +21,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -40,14 +42,19 @@ static const char *usage_text =
 	"      --root DIR                host directory with a Linux root file\n"
 	"                                system (for dynamically linked programs);\n"
 	"                                writes go to memory, not to DIR\n"
+	"  -p, --publish HOST:GUEST      forward TCP port HOST on 127.0.0.1 to\n"
+	"                                port GUEST inside\n"
+	"      --no-net                  no network (default: outbound access\n"
+	"                                through a userspace NAT, linoxs-net)\n"
 	"  -m, --mem SIZE                guest memory (default 512M)\n"
 	"      --debug                   show kernel and init messages\n"
 	"\n"
 	"PROGRAM with a '/' is a host path (mounted read-only if it is outside\n"
 	"the current directory); without one, it is looked up in the guest's PATH.\n"
 	"\n"
-	"Environment: LINOXS_VM, LINOXS_KERNEL, LINOXS_INITRD override where\n"
-	"linoxs-vm, the kernel image and the initramfs are found.\n";
+	"Environment: LINOXS_VM, LINOXS_KERNEL, LINOXS_INITRD, LINOXS_NET_HELPER\n"
+	"override where linoxs-vm, the kernel image, the initramfs and the\n"
+	"network helper are found.\n";
 
 static void fail(const char *fmt, ...)
 {
@@ -178,9 +185,9 @@ static char *find_file(const char *env, const char *exe_dir, const char *rel)
 
 static int run(int argc, char **argv)
 {
-	struct list vols = { 0 }, env = { 0 }, args = { 0 };
+	struct list vols = { 0 }, env = { 0 }, args = { 0 }, ports = { 0 };
 	const char *mem = "512M", *root = NULL, *workdir = NULL;
-	int no_cwd = 0, debug = 0, i;
+	int no_cwd = 0, debug = 0, no_net = 0, i;
 
 	for (i = 0; i < argc; i++) {
 		const char *a = argv[i];
@@ -194,6 +201,10 @@ static int run(int argc, char **argv)
 			add(&env, VALUE());
 		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
 			workdir = VALUE();
+		} else if (!strcmp(a, "-p") || !strcmp(a, "--publish")) {
+			add(&ports, VALUE());
+		} else if (!strcmp(a, "--no-net")) {
+			no_net = 1;
 		} else if (!strcmp(a, "--no-cwd")) {
 			no_cwd = 1;
 		} else if (!strcmp(a, "--root")) {
@@ -342,6 +353,61 @@ static int run(int argc, char **argv)
 	if (cmd.len > CMDLINE_MAX)
 		fail("arguments too long for the kernel command line (%zu bytes, max %d)",
 		     cmd.len, CMDLINE_MAX);
+
+	/*
+	 * Network: a datagram socketpair carries Ethernet frames between the
+	 * kernel's eth0 (os-linoxs/net.c) and the userspace NAT, a separate
+	 * process that ends when we do (it watches our pid, which linoxs-vm
+	 * keeps: we exec it).
+	 */
+	if (!no_net) {
+		const char *e = getenv("LINOXS_NET_HELPER");
+		char *helper = e && *e ? strdup(e) : xasprintf("%s/linoxs-net", exe_dir);
+		int sv[2];
+
+		if (access(helper, X_OK)) {
+			if (ports.n)
+				fail("--publish needs the network helper %s", helper);
+			if (debug)
+				fprintf(stderr, "linoxs: no network: %s not found\n", helper);
+		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv)) {
+			fail("socketpair: %s", strerror(errno));
+		} else {
+			int big = 1 << 20;
+			for (int k = 0; k < 2; k++) {
+				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
+				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
+			}
+			pid_t parent = getpid(), pid = fork();
+			if (pid < 0)
+				fail("fork: %s", strerror(errno));
+			if (pid == 0) {
+				struct list h = { 0 };
+				close(sv[0]);
+				add(&h, helper);
+				add(&h, "--fd");
+				add(&h, xasprintf("%d", sv[1]));
+				add(&h, "--parent");
+				add(&h, xasprintf("%d", (int)parent));
+				for (int k = 0; k < ports.n; k++) {
+					add(&h, "-p");
+					add(&h, ports.v[k]);
+				}
+				add(&h, NULL);
+				setsid();	/* our ^C is for the program, not for it */
+				execv(helper, (char *const *)h.v);
+				fprintf(stderr, "linoxs: %s: %s\n", helper, strerror(errno));
+				_exit(127);
+			}
+			close(sv[1]);
+			fcntl(sv[0], F_SETFD, 0);	/* linoxs-vm keeps it */
+			char w[48];
+			snprintf(w, sizeof(w), " linoxs_net=%d LINOXS_NET=1", sv[0]);
+			puts_(&cmd, w);
+		}
+	}
+	if (cmd.len > CMDLINE_MAX)
+		fail("arguments too long for the kernel command line");
 
 	/* linoxs-vm --kernel K word... (it passes the words to the kernel) */
 	struct list vargv = { 0 };

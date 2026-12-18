@@ -14,6 +14,9 @@
  *   LINOXS_CWD   working directory inside
  *   LINOXS_HOSTFD which of fds 0-2 are /dev/hostfdN (the host's own fd,
  *                with pipe semantics) rather than the console tty (tty0)
+ *   LINOXS_NET   1: configure eth0 for the userspace NAT (linoxs-net, which
+ *                uses the slirp addresses: guest 10.0.2.15/24, gateway
+ *                10.0.2.2, DNS 10.0.2.3)
  *   LINOXS_DEBUG 1: say what init does, on stderr
  *
  * Lists are comma-separated; each element is percent-encoded (the command
@@ -31,7 +34,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <net/route.h>
+#include <netinet/in.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
@@ -177,6 +185,109 @@ static void setup_stdio(void)
 	}
 }
 
+/* The ELF interpreter (PT_INTERP) a program asks for, if any. */
+static int elf_interp(const char *path, char *out, size_t len)
+{
+	unsigned char eh[64], ph[56];
+	int fd = open(path, O_RDONLY | O_CLOEXEC), ok = 0;
+
+	if (fd < 0)
+		return 0;
+	if (pread(fd, eh, sizeof(eh), 0) == sizeof(eh) && !memcmp(eh, "\177ELF", 4) &&
+	    eh[4] == 2) {	/* 64-bit, little-endian assumed (arm64) */
+		unsigned long long phoff = *(unsigned long long *)(eh + 32);
+		unsigned phentsize = *(unsigned short *)(eh + 54), phnum = *(unsigned short *)(eh + 56);
+		for (unsigned i = 0; i < phnum && !ok; i++) {
+			if (pread(fd, ph, sizeof(ph), (off_t)(phoff + (unsigned long long)i * phentsize)) != sizeof(ph))
+				break;
+			if (*(unsigned *)ph == 3) {	/* PT_INTERP */
+				unsigned long long off = *(unsigned long long *)(ph + 8);
+				unsigned long long sz = *(unsigned long long *)(ph + 32);
+				if (sz && sz < len && pread(fd, out, sz, (off_t)off) == (ssize_t)sz) {
+					out[sz] = 0;
+					ok = 1;
+				}
+			}
+		}
+	}
+	close(fd);
+	return ok;
+}
+
+/* The loopback interface up (its 127.0.0.1 comes with it). */
+static void loopback_up(void)
+{
+	struct ifreq ifr = { 0 };
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+	if (s < 0)
+		return;
+	strcpy(ifr.ifr_name, "lo");
+	if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
+		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+		if (ioctl(s, SIOCSIFFLAGS, &ifr))
+			say("lo up: %s", strerror(errno));
+	}
+	close(s);
+}
+
+static void set_addr(struct sockaddr *sa, const char *ip)
+{
+	struct sockaddr_in *in = (struct sockaddr_in *)sa;
+
+	memset(in, 0, sizeof(*in));
+	in->sin_family = AF_INET;
+	inet_pton(AF_INET, ip, &in->sin_addr);
+}
+
+/* eth0: 10.0.2.15/24, default route via 10.0.2.2 */
+static void network_up(void)
+{
+	struct ifreq ifr = { 0 };
+	struct rtentry rt = { 0 };
+	int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+	if (s < 0)
+		return;
+	strcpy(ifr.ifr_name, "eth0");
+	set_addr(&ifr.ifr_addr, "10.0.2.15");
+	if (ioctl(s, SIOCSIFADDR, &ifr))
+		say("eth0 address: %s", strerror(errno));
+	set_addr(&ifr.ifr_netmask, "255.255.255.0");
+	if (ioctl(s, SIOCSIFNETMASK, &ifr))
+		say("eth0 netmask: %s", strerror(errno));
+	if (ioctl(s, SIOCGIFFLAGS, &ifr) == 0) {
+		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+		if (ioctl(s, SIOCSIFFLAGS, &ifr))
+			say("eth0 up: %s", strerror(errno));
+	}
+	set_addr(&rt.rt_dst, "0.0.0.0");
+	set_addr(&rt.rt_genmask, "0.0.0.0");
+	set_addr(&rt.rt_gateway, "10.0.2.2");
+	rt.rt_flags = RTF_UP | RTF_GATEWAY;
+	if (ioctl(s, SIOCADDRT, &rt))
+		say("default route: %s", strerror(errno));
+	close(s);
+}
+
+/* Name service files in the new root, unless the root brings its own
+ * hosts file; resolv.conf always points at the NAT's DNS. */
+static void write_file(const char *path, const char *text, int replace)
+{
+	int fd;
+
+	if (!replace && access(path, F_OK) == 0)
+		return;
+	unlink(path);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		say("%s: %s", path, strerror(errno));
+		return;
+	}
+	write(fd, text, strlen(text));
+	close(fd);
+}
+
 static void forward(int sig)
 {
 	if (child > 0)
@@ -199,6 +310,9 @@ int main(void)
 	mkdir("/dev", 0755);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	setup_stdio();
+
+	loopback_up();
+	sethostname("linoxs", 6);
 
 	/* The new root */
 	mkdir("/newroot", 0755);
@@ -226,6 +340,11 @@ int main(void)
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
 	must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");
+	if (getenv("LINOXS_NET") && !strcmp(getenv("LINOXS_NET"), "1")) {
+		network_up();
+		write_file("/newroot/etc/resolv.conf", "nameserver 10.0.2.3\n", 1);
+	}
+	write_file("/newroot/etc/hosts", "127.0.0.1\tlocalhost\n::1\t\tlocalhost\n", 0);
 
 	for (char **v = vols; *v; v++) {
 		char *spec = strdup(*v), *guest, *opt;
@@ -286,8 +405,15 @@ int main(void)
 	}
 	close(pfd[1]);
 	int e;
-	if (read(pfd[0], &e, sizeof(e)) == sizeof(e))
-		fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
+	if (read(pfd[0], &e, sizeof(e)) == sizeof(e)) {
+		char interp[256];
+		if (e == ENOENT && elf_interp(argv[0], interp, sizeof(interp)) &&
+		    access(interp, F_OK))
+			fprintf(stderr, "linoxs: %s: needs %s, which is not in the "
+				"guest's root (give one with --root)\n", argv[0], interp);
+		else
+			fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
+	}
 
 	/* Reap everything (we are pid 1) until the program itself exits. */
 	while (1) {

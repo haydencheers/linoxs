@@ -105,7 +105,35 @@ aligned, so only running it finds this class.
    the segment; `linoxs run` prints "built for smaller pages than
    linoxs's 16 KiB" and exits 126. Guest init no longer uses `execvpe`,
    whose ENOEXEC fallback ran the binary through /bin/sh.
-2. At M6, repeat the sweep on popular images (alpine, nginx, postgres,
-   node, python, redis, and common Rust CLI images).
+2. Done (plan 6.5), see "Popular images" below.
 3. Return to 4 KiB pages (`docs/m5-4k-pages.md`) only if 2 finds a real
-   share of failures.
+   share of failures. It found none in 38 images, so this stays parked.
+
+## Popular images (19 Dec 2026)
+
+`tools/m6/sweep.sh` pulls the arm64 images of `tools/m6/sweep.txt` and
+runs one short test in each: a database answers a query, a compiler builds
+and runs a program, a JIT runs hot code, a server answers a request. Some
+tests are only a version check (traefik, influxdb, elasticsearch).
+Hardware: M4 Pro, 24 GB, macOS 26.7.3; guest memory 3 GB.
+
+**34 of 34 pass**, and so do the four M6 exit images (alpine, nginx,
+postgres, node):
+
+- systems: busybox, ubuntu, fedora
+- databases and caches: redis (Debian and Alpine), valkey, memcached,
+  mariadb, mysql, mongo, influxdb, elasticsearch
+- languages: python (Debian with numpy, Alpine with numpy), ruby with YJIT,
+  php with JIT, perl, go, rust, gcc, node on Alpine, bun, deno, erlang,
+  julia, Java on Alpine
+- servers and apps: httpd, caddy, traefik, haproxy, rabbitmq, grafana,
+  nextcloud, wordpress
+
+One failed at first, mongo, and not because of pages: its allocator
+(tcmalloc) places memory all over a 47-bit address space, and linoxs gave
+programs only 1 TiB. The kernel's range in the Mac process moved from just
+under 1 TiB to just under 127.5 TiB (`host/os-darwin/loader.c`), which is
+also the programs' limit.
+
+This is a small choice of images with short tests, not proof for all
+software. The one known page-size failure is still Alpine 3.18's `fd`.

@@ -69,6 +69,9 @@ printf 'busybox\0echo\0entry\0' >"$r/.linoxs/entrypoint"
 got="$(run --no-net --root "$r" a b </dev/null 2>&1)|$(run --no-net --root "$r" --entrypoint '' -u 0 -w / -e CFG=mine sh -c 'busybox id -u; pwd; echo $CFG $HOME' </dev/null 2>&1 | tr '\n' ' ')"
 check "entrypoint with arguments; --entrypoint, -u, -w, -e override" $([ "$got" = "entry a b|0 / mine /root " ]; echo $?) "got '$got'"
 
+got=$(run --no-net $B/busybox sh -c 'busybox grep -c "^none /sys/fs/cgroup cgroup2" /proc/mounts; busybox unshare -U -r busybox id -u' </dev/null 2>&1 | tr '\n' ' ')
+check "cgroup v2 mounted; user namespaces" $([ "$got" = "1 0 " ]; echo $?) "got '$got'"
+
 run --no-net $B/goserver -selftest </dev/null >"$tmp/out" 2>&1; st=$?
 check "static Go HTTP server: $(tail -1 "$tmp/out")" $st "$(cat "$tmp/out")"
 

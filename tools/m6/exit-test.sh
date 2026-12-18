@@ -62,4 +62,11 @@ check "the Mac's files are not visible" "$(echo $got)" "0"
 in_image 'echo changed >/keep/low; busybox rm /Case' >/dev/null
 check "the image is not changed by a run" "$(in_image 'busybox cat /keep/low /Case')" "lowupper"
 
+got=$(L run --no-net --image test:1 --entrypoint '' sh -c 'exec -a busybox /capped grep CapEff /proc/self/status' 2>&1)
+check "file capabilities (CAP_NET_RAW for user app)" "$(echo $got)" "CapEff: 0000000000002000"
+L rmi test:1 2>/dev/null
+got="$(L images | wc -l | tr -d ' ') $(L run --no-net --image $R/test/app:1 kept 2>&1 | tail -1)"
+L rmi $R/test/app:1 $R/test/bad:1 2>/dev/null
+check "rmi keeps what other names use, then frees everything" "$got $(find "$LINOXS_HOME/blobs" "$LINOXS_HOME/images" -type f | wc -l | tr -d ' ')" "2 kept 0"
+
 if [ $fails = 0 ]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

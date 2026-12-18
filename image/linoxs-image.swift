@@ -9,11 +9,13 @@
 //                                (directory or tar, e.g. from
 //                                `container image save`) as REF
 //   linoxs-image list            list the store
+//   linoxs-image rm REF...       forget these names, then delete images and
+//                                blobs that no name uses any more
 //
 // The store is $LINOXS_HOME, or ~/.linoxs:
 //
 //   blobs/sha256/HEX        configs and layers as fetched, digest-checked
-//   refs/ENCODED-REF        the image's config digest and time of pull
+//   refs/ENCODED-REF        digests: the image's config, then its layers
 //   images/HEX/             one per config digest:
 //     rootfs.ext4           the layers, unpacked (mounted read-only)
 //     env workdir user entrypoint cmd    what linoxs run needs from the
@@ -293,7 +295,7 @@ struct Store {
 
     func lookup(_ r: Reference) -> URL? {
         guard let s = try? String(contentsOf: refFile(r), encoding: .utf8),
-              let id = try? Digest(s.trimmingCharacters(in: .whitespacesAndNewlines)).hex,
+              let first = s.split(separator: "\n").first, let id = try? Digest(String(first)).hex,
               fm.fileExists(atPath: imageDir(id).appending(path: "rootfs.ext4").path) else { return nil }
         return imageDir(id)
     }
@@ -349,7 +351,8 @@ struct Store {
             }
             try build(dir, layers: layers.map { try Digest($0.digest) }, bytes: bytes, run: c.config)
         }
-        try Data("sha256:\(id)\n".utf8).write(to: refFile(ref), options: .atomic)
+        let used = [cfg.digest] + layers.map { $0.digest }
+        try Data(used.map { $0 + "\n" }.joined().utf8).write(to: refFile(ref), options: .atomic)
         return dir
     }
 
@@ -418,6 +421,45 @@ struct Store {
         return try await add(ref, from: Layout(dir: dir), pinned: nil)
     }
 
+    /// Forget names, then drop what nothing names. A run that has an image
+    /// open keeps it until it ends (the file is unlinked, not truncated).
+    func remove(_ names: [String]) throws {
+        for n in names {
+            let r = try Reference(n)
+            guard fm.fileExists(atPath: refFile(r).path) else { throw fail("\(r.short): not in the store") }
+            try fm.removeItem(at: refFile(r))
+            note("removed \(r.short)")
+        }
+        var used = Set<String>()
+        for f in try fm.contentsOfDirectory(at: root.appending(path: "refs"), includingPropertiesForKeys: nil) {
+            for l in try String(contentsOf: f, encoding: .utf8).split(separator: "\n") {
+                if let d = try? Digest(String(l)) { used.insert(d.hex) }
+            }
+        }
+        // Left by pulls that were killed (we hold the lock: none is running).
+        for f in try fm.contentsOfDirectory(at: root.appending(path: "tmp"), includingPropertiesForKeys: nil)
+        where UUID(uuidString: f.lastPathComponent) != nil {
+            try fm.removeItem(at: f)
+        }
+        // Only names this store makes: 64 hex digits.
+        for dir in ["images", "blobs/sha256"] {
+            for f in try fm.contentsOfDirectory(at: root.appending(path: dir), includingPropertiesForKeys: nil)
+            where (try? Digest("sha256:" + f.lastPathComponent)) != nil && !used.contains(f.lastPathComponent) {
+                try fm.removeItem(at: f)
+            }
+        }
+    }
+
+    /// One user at a time may remove; pulls and runs share. Held until exit.
+    func lock(exclusive: Bool) throws {
+        let fd = open(root.appending(path: "lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw fail("\(root.path): \(String(cString: strerror(errno)))") }
+        if flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) != 0 {
+            note("waiting for another linoxs to finish with the image store")
+            while flock(fd, exclusive ? LOCK_EX : LOCK_SH) != 0 && errno == EINTR {}
+        }
+    }
+
     func list() throws {
         for f in try fm.contentsOfDirectory(atPath: root.appending(path: "refs").path).sorted() {
             guard let r = try? Reference(f.replacingOccurrences(of: "%2F", with: "/")), let d = lookup(r) else { continue }
@@ -435,6 +477,7 @@ struct Main {
         let a = Array(CommandLine.arguments.dropFirst())
         do {
             let store = try Store()
+            try store.lock(exclusive: a.first == "rm")
             switch (a.first, a.count) {
             case ("resolve", 2):
                 let r = try Reference(a[1])
@@ -451,10 +494,12 @@ struct Main {
                 let r = try Reference(a[2])
                 _ = try await store.load(a[1], as: r)
                 note("loaded \(r.short)")
+            case ("rm", 2...):
+                try store.remove(Array(a.dropFirst()))
             case ("list", 1):
                 try store.list()
             default:
-                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list")
+                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | rm REF...")
             }
         } catch let e as Failure {
             note(e.text)

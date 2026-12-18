@@ -34,6 +34,7 @@ static const char *usage_text =
 	"       linoxs pull IMAGE        fetch an image again\n"
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
+	"       linoxs rmi IMAGE...      remove images from the store\n"
 	"\n"
 	"Run a Linux arm64 program or a container image under linoxs.\n"
 	"\n"
@@ -675,7 +676,7 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
-			  !strcmp(argv[1], "images"))) {
+			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi"))) {
 		char exe[PATH_MAX];
 		uint32_t sz = sizeof(exe);
 		if (_NSGetExecutablePath(exe, &sz))
@@ -685,6 +686,8 @@ int main(int argc, char **argv)
 		char *helper = xasprintf("%s/linoxs-image", self);
 		if (!strcmp(argv[1], "images"))
 			argv[1] = "list";
+		else if (!strcmp(argv[1], "rmi"))
+			argv[1] = "rm";
 		argv[0] = helper;
 		execv(helper, argv);
 		fail("%s: %s", helper, strerror(errno));

@@ -7,6 +7,10 @@
 #           VM from the next test.
 #   ref:    chrooted in an Apple container VM (Linux 6.18, 4 KiB pages).
 #
+# JOBS=N (linoxs only, default 1): N VMs at once, each taking the next test
+# nobody has taken. Each VM may use 4 GB. Rerun anything surprising with
+# JOBS=1: some tests measure time.
+#
 # Results: build/m5/ltp/SIDE/{list,events,results.tsv,logs/}. results.tsv
 # has "n tag result status seconds"; result is PASS, CONF (all subtests
 # skipped), FAIL, BROK, TIMEOUT, NOTFOUND (exit 127), SIGNAL (killed by a
@@ -60,19 +64,27 @@ if [ "$side" = ref ]; then
 		mount --bind /results /r/results &&
 		chroot /r sh /results/ltp-guest.sh' </dev/null >>"$out/events" 2>&1
 else
-	from=1
+	mkdir "$out/claim"
+	worker() {
+	events=$out/events.$1 from=1
+	: >"$events"
 	while [ "$from" -le "$total" ]; do
 		"$root/tools/lib/timeout.pl" 21600 "$root/build/host/linoxs" run -m 4G --no-cwd --no-net \
-			--root "$R" -v "$out:/results" -e FROM=$from \
-			sh /results/ltp-guest.sh </dev/null 2>&1 | tr -d '\r' >>"$out/events"
-		grep -q '^ALLDONE' "$out/events" && break
-		last=$(grep -E '^START ' "$out/events" | tail -1 | awk '{print $2}')
+			--root "$R" -v "$out:/results" -e FROM=$from -e CLAIM=/results/claim \
+			sh /results/ltp-guest.sh </dev/null 2>&1 | tr -d '\r' >>"$events"
+		grep -q '^ALLDONE' "$events" && break
+		last=$(grep -E '^START ' "$events" | tail -1 | awk '{print $2}')
 		[ -n "$last" ] || { echo "no progress; stopping"; break; }
-		if ! grep -q "^END $last " "$out/events"; then
-			echo "CRASH $last" >>"$out/events"
+		if ! grep -q "^END $last " "$events"; then
+			echo "CRASH $last" >>"$events"
 			echo "  test $last ($(sed -n "${last}p" "$out/list" | awk '{print $1}')) took the VM down; continuing"
 		fi
 		from=$((last + 1))
 	done
+	}
+	j=1
+	while [ $j -le "${JOBS:-1}" ]; do worker $j & j=$((j + 1)); done
+	wait
+	cat "$out"/events.* >"$out/events"
 fi
 summarise "$out"

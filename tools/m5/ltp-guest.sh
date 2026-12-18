@@ -15,6 +15,8 @@ n=0
 while read -r tag cmd; do
 	n=$((n + 1))
 	[ $n -lt "$FROM" ] && continue
+	# several VMs share the list: mkdir succeeds for only one of them
+	[ -z "${CLAIM:-}" ] || mkdir "$CLAIM/$n" 2>/dev/null || continue
 	echo "START $n $tag"
 	d=$(mktemp -d /tmp/ltp.XXXXXX)
 	t0=$(date +%s)

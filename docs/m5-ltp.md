@@ -46,6 +46,20 @@ Where the two differ:
   futex_wait05), pidfd ioctls and setsockopt. These are not investigated
   yet.
 
+### Rerun after the address-space change
+
+19 Dec 2026, guest programs at 127.5 TiB instead of 1 TiB (plan 6.5), three
+VMs sharing the list (`JOBS=3 tools/m5/ltp.sh linoxs syscalls mm`): 1269
+PASS, 329 CONF, 17 BROK, 10 FAIL, 1 SIGNAL, no crashes. Three tests differ
+from the table above:
+
+- fork14 passes: it needs 16 TB of address space.
+- clock_gettime03 broke, and is not a bug: it moves a clock back by some
+  seconds, which Linux refuses (ERANGE) when the VM has been up for less.
+  It passes later in a VM's life; with three VMs it ran early.
+- poll02 passed; it is one of the timing tests that fail on and off, on
+  the reference too.
+
 ## Bugs found and fixed
 
 The first run had 1238 passes on linoxs. The differences led to these

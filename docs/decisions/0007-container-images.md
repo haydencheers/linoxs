@@ -33,6 +33,10 @@ memory and are gone at exit; keeping them is the plan's "Environments".
 current directory is not mounted, the working directory is the image's
 (else `/`), and PROGRAM is a path in the image.
 
+**Removal.** `linoxs rmi` forgets names, then deletes the images and blobs
+that no remaining name uses. It takes the store's lock exclusively; pulls
+and lookups share it.
+
 **Trust.** Every blob and manifest is checked against its digest; the tag
 itself is trusted to the registry over HTTPS (plain HTTP only for
 localhost). The registry's token is not sent on to a redirect's host.
@@ -40,13 +44,16 @@ localhost). The registry's token is not sent on to a redirect's host.
 ## Not done
 
 - Logins (private images). Only anonymous pulls.
-- Removing images and unused blobs. Layers are kept after unpacking, so an
-  image takes its compressed and its unpacked size.
+- Layers are kept after unpacking, so an image takes its compressed and its
+  unpacked size until `linoxs rmi` removes it.
 - One ext4 file per image, not per layer: images that share layers share
   the download but not the unpacked copy.
-- Namespaces, cgroups, hostname and the other isolation of DESIGN section
-  7, step 6. One image is one VM, so there is nothing else to be isolated
-  from yet.
+- Namespaces and cgroup limits around our own runs. One image is one VM, so
+  there is nothing else to be isolated from. The kernel has them, and stock
+  runc and dockerd work inside a run (`tools/m6/docker-test.sh`).
+- Volumes that an image declares (`VOLUME`). Docker gives them a separate
+  filesystem; here they are part of the overlay. Software that needs a real
+  filesystem there (dockerd) needs a mount.
 - File data is aligned to ext4's 4 KiB blocks, not to 16 KiB. Sharing
   macOS's file cache with the guest (plan B.1b) needs 16 KiB alignment;
   options then are ext4 `bigalloc` with 16 KiB clusters (more space for

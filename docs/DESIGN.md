@@ -348,8 +348,9 @@ caches and unpacks an image and applies its config
 postgres:17 and node:22 images run; nginx and postgres as servers behind
 published ports (plan 6.4). Start to exit of `true` in an image
 already in the store, 10 runs each: debian:13 median 0.31 s, postgres:17
-0.41 s (wall clock, M4 Pro, macOS 26.7.3). No namespaces or cgroups
-yet.
+0.41 s (wall clock, M4 Pro, macOS 26.7.3). Stock runc and
+dockerd run inside a guest (`tools/m6/docker-test.sh`), and 34 of 34 other
+popular images pass a short test (`docs/m5-16k-compat.md`).
 
 ### M7: Multiple vCPUs, then performance
 

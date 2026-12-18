@@ -1,0 +1,35 @@
+# IMAGE | test, run as root by sh in the image; must end with exit status 0
+busybox:latest | busybox | grep -q BusyBox
+ubuntu:24.04 | apt-get update -qq && apt-get install -y -qq jq >/dev/null 2>&1 && echo '{"a":1}' | jq -e .a
+fedora:latest | rpm -qa | wc -l && bash --version | head -1 && python3 -c 'print(1)' ; rpm -V bash
+redis:8 | redis-server --daemonize yes --save '' >/dev/null && sleep 1 && redis-cli set k v && redis-cli get k | grep -qx v && redis-benchmark -q -n 20000 -t set,get && redis-cli debug jmap 2>/dev/null; redis-cli info memory | grep allocator:
+redis:8-alpine | redis-server --daemonize yes --save '' >/dev/null && sleep 1 && redis-cli set k v && redis-cli get k | grep -qx v && redis-benchmark -q -n 20000 -t set,get
+valkey/valkey:8 | valkey-server --daemonize yes --save '' >/dev/null && sleep 1 && valkey-cli set k v && valkey-cli get k | grep -qx v
+memcached:latest | memcached -u memcache -d && sleep 1 && perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new("127.0.0.1:11211") or die; print $s "set a 0 0 1\r\nb\r\nget a\r\nquit\r\n"; local $/; $_=<$s>; print; exit !/STORED/'
+python:3.14-slim | python3 -c 'import ssl,sqlite3,ctypes,multiprocessing as m; print(m.Pool(4).map(abs,[-1,-2])); print(sqlite3.connect(":memory:").execute("select 6*7").fetchone())' && pip install -q --root-user-action=ignore numpy && python3 -c 'import numpy as n; a=n.random.rand(300,300); print(n.allclose(a@n.linalg.inv(a),n.eye(300)))'
+python:3.14-alpine | python3 -c 'import ssl,sqlite3,ctypes; print(sqlite3.connect(":memory:").execute("select 6*7").fetchone())' && pip install -q --root-user-action=ignore numpy && python3 -c 'import numpy as n; print(n.arange(5).sum())'
+ruby:3.4-slim | ruby --yjit -e 'def f(n) n<2?n:f(n-1)+f(n-2) end; p f(27); p RubyVM::YJIT.enabled?'
+php:8.4-cli | php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=64M -r 'function f($n){return $n<2?$n:f($n-1)+f($n-2);} var_dump(f(27));'
+perl:5-slim | perl -MDigest::SHA=sha256_hex -e 'print sha256_hex("a"),"\n"'
+golang:1.25-alpine | mkdir /t && cd /t && printf 'package main\nimport "fmt"\nfunc main(){c:=make(chan int);for i:=0;i<100;i++{go func(){c<-i}()};s:=0;for i:=0;i<100;i++{s+=<-c};fmt.Println(s)}\n' >m.go && go run m.go | grep -qx 4950 && go version
+rust:1-slim | cd /tmp && echo 'fn main(){let v:Vec<u64>=(1..=10).collect();println!("{}",v.iter().product::<u64>());}' >m.rs && rustc -O m.rs && ./m | grep -qx 3628800 && cargo --version
+gcc:14 | cd /tmp && printf '#include <iostream>\n#include <thread>\nint main(){int x=0;std::thread t([&]{x=42;});t.join();std::cout<<x<<"\\n";}' >m.cc && g++ -O2 -pthread m.cc && ./a.out | grep -qx 42
+node:22-alpine | node -e 'const w=require("worker_threads");if(w.isMainThread){new w.Worker("require(\"worker_threads\").parentPort.postMessage(7)",{eval:true}).on("message",m=>console.log(process.version,m))}'
+oven/bun:latest | echo 'const f=(n:number):number=>n<2?n:f(n-1)+f(n-2); const s=Bun.serve({port:0,fetch:()=>new Response("hi")}); console.log(f(27),await (await fetch(s.url)).text()); s.stop()' >/tmp/a.ts && bun /tmp/a.ts | grep -x '196418 hi'
+denoland/deno:latest | echo 'const f=(n:number):number=>n<2?n:f(n-1)+f(n-2); console.log(f(27))' >/tmp/a.ts && deno run /tmp/a.ts | grep -x 196418
+erlang:27-slim | erl -noshell -eval 'P=self(),[spawn(fun()->P!I end)||I<-lists:seq(1,1000)],io:format("~p~n",[lists:sum([receive X->X end||_<-lists:seq(1,1000)])]),halt().' | grep -x 500500
+julia:1 | julia -e 'println(sum(inv([2.0 1;1 3])*[2.0 1;1 3]))'
+mariadb:11 | export MARIADB_ROOT_PASSWORD=test-only; docker-entrypoint.sh mariadbd >/tmp/l 2>&1 & for i in $(seq 90); do grep -q 'init process done' /tmp/l && mariadb -uroot -ptest-only -e 'select 6*7' 2>/dev/null && exit 0; sleep 1; done; tail -20 /tmp/l; exit 1
+mysql:9 | export MYSQL_ROOT_PASSWORD=test-only; docker-entrypoint.sh mysqld >/tmp/l 2>&1 & for i in $(seq 100); do grep -q 'init process done' /tmp/l && mysql -uroot -ptest-only -e 'select 6*7' 2>/dev/null && exit 0; sleep 1; done; tail -20 /tmp/l; exit 1
+mongo:8 | mongod --fork --logpath /tmp/l --dbpath /data/db >/dev/null && mongosh --quiet --eval 'db.t.insertOne({a:42}); print(db.t.findOne().a)' | grep -x 42 || { tail -5 /tmp/l; exit 1; }
+httpd:2.4 | httpd -k start && sleep 1 && perl -MIO::Socket::INET -e '$s=IO::Socket::INET->new("127.0.0.1:80") or die; print $s "GET / HTTP/1.0\r\n\r\n"; local $/; $_=<$s>; exit !/It works/'
+caddy:2 | caddy start --config /etc/caddy/Caddyfile >/tmp/l 2>&1 && wget -qO- http://127.0.0.1/ | grep -q Caddy
+traefik:v3 | traefik version
+haproxy:3.2 | haproxy -vv | head -1 && printf 'defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\nfrontend f\n bind :8080\n http-request return status 200\n' >/tmp/c && haproxy -D -f /tmp/c
+rabbitmq:4 | rabbitmq-server -detached >/dev/null 2>&1; for i in $(seq 60); do rabbitmqctl await_startup >/dev/null 2>&1 && rabbitmqctl status | grep 'RabbitMQ version' && exit 0; sleep 1; done; exit 1
+grafana/grafana:latest | cd /usr/share/grafana; grafana server >/tmp/l 2>&1 & for i in $(seq 90); do wget -qO- http://127.0.0.1:3000/api/health 2>/dev/null | grep '"database"' && exit 0; sleep 1; done; tail -5 /tmp/l; exit 1
+influxdb:2 | influxd version
+elasticsearch:9.2.2 | cd /usr/share/elasticsearch && bin/elasticsearch --version
+eclipse-temurin:21-alpine | java -version 2>&1 | tail -1 && echo 'class A{public static void main(String[] a){long s=0;for(int i=0;i<200000000;i++)s+=i^(s>>3);System.out.println(s!=0);}}' >/tmp/A.java && java /tmp/A.java
+nextcloud:latest | php -v | head -1 && php -m | grep -c .
+wordpress:latest | php -v | head -1 && apache2 -v 2>/dev/null | head -1; php -r 'var_dump(extension_loaded("gd"));'

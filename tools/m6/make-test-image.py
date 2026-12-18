@@ -29,6 +29,7 @@ def layer(entries, gz):
             i = tarfile.TarInfo(name)
             i.mode = extra.get("mode", 0o755 if kind == "dir" else 0o644)
             i.uid, i.gid, i.mtime = extra.get("uid", 0), extra.get("gid", 0), 1000000000
+            i.pax_headers = extra.get("pax", {})
             data = b""
             if kind == "dir":
                 i.type = tarfile.DIRTYPE
@@ -48,8 +49,11 @@ def layer(entries, gz):
 
 d, f, s, h = "dir", "file", "sym", "hard"
 N = {}
+# struct vfs_cap_data, revision 2: CAP_NET_RAW permitted and effective
+NET_RAW = {"SCHILY.xattr.security.capability": "\x01\0\0\x02" + "\0\x20\0\0" + "\0" * 12}
 layers = [
     layer([("bin/", d, None, N), ("bin/busybox", f, open(busybox, "rb").read(), {"mode": 0o755}),
+           ("capped", f, open(busybox, "rb").read(), {"mode": 0o755, "pax": NET_RAW}),
            ("bin/sh", s, "busybox", N), ("etc/", d, None, N),
            ("etc/passwd", f, "root:x:0:0::/root:/bin/sh\napp:x:77:78::/srv:/bin/sh\n", N),
            ("gone", f, "x", N), ("gonedir/", d, None, N), ("gonedir/a", f, "x", N),

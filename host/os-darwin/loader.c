@@ -26,8 +26,11 @@
  * So the range is [LINOXS_TASK_SIZE - reserve, LINOXS_TASK_SIZE + 1 GiB):
  * the top is 1 GiB above a 512 GiB boundary (TASK_SIZE comes out as that
  * boundary), and everything the kernel maps below TASK_SIZE is inside the
- * reservation. 1 TiB is free in a macOS arm64 process (47-bit addresses),
- * where mmap's own choices stay far lower.
+ * reservation. TASK_SIZE is also how much address space a guest program
+ * gets. Programs expect about 128 TiB (47 bits): tcmalloc, as in MongoDB,
+ * places its heap by hints all over that range and aborts under a 1 TiB
+ * limit. So the range is at the last 512 GiB boundary of a macOS arm64
+ * process (its addresses end at 0x7ffffe000000), where nothing else is.
  *
  * Guest user addresses (0..TASK_SIZE) never live in this process: under
  * UML they were other host processes, under linoxs they are the HVF VM.
@@ -46,7 +49,7 @@
 
 struct linoxs_image linoxs_image;
 
-#define LINOXS_TASK_SIZE	(1UL << 40)
+#define LINOXS_TASK_SIZE	(255UL << 39)	/* 127.5 TiB */
 #define LINOXS_ABOVE	(1UL << 30)
 #define KPAGE		16384UL
 

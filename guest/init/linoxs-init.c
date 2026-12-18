@@ -626,6 +626,9 @@ int main(void)
 	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
+	/* container runtimes (runc, dockerd) and systemd expect cgroup v2 here */
+	must_mount("none", "/newroot/sys/fs/cgroup", "cgroup2",
+		   MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	if (!rootdev)	/* an image's own /tmp stays visible, as in docker */
 		must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");
 	if (getenv("LINOXS_NET") && !strcmp(getenv("LINOXS_NET"), "1")) {
@@ -656,8 +659,12 @@ int main(void)
 		must_mount("none", dst, "hostfs", flags, spec);
 	}
 
-	if (chdir("/newroot") || chroot("/newroot") || chdir("/"))
-		die("chroot: %s", strerror(errno));
+	/* Move the new root over the initramfs, as switch_root does, rather
+	 * than only chroot into it: a chrooted process may not create user
+	 * namespaces (browser sandboxes, rootless containers). */
+	if (chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) ||
+	    chroot(".") || chdir("/"))
+		die("switching to the new root: %s", strerror(errno));
 	setup_stdio();	/* again, from the new root's /dev, for ttyname() */
 	if (cwd && *cwd) {
 		char **c = decode_list(cwd);

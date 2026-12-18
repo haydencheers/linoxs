@@ -8,6 +8,11 @@
 #include <linoxs/um_types.h>
 
 struct os_helper_thread;
+struct linoxs_upcalls;
+
+/* The kernel's upcall table, set once the kernel has started
+ * (host/os-darwin/upcalls.c). Tests may point it at a mock. */
+extern const struct linoxs_upcalls *linoxs_up;
 
 int os_stat_file(const char *file_name, struct uml_stat *buf);
 int os_stat_fd(const int fd, struct uml_stat *buf);

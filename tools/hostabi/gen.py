@@ -200,7 +200,11 @@ typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
                 " * finished string). Implementations live in host/os-darwin/. */\n"
                 "#ifndef LINOXS_OS_HOST_H\n#define LINOXS_OS_HOST_H\n\n"
                 "#include <linoxs/um_types.h>\n\n"
-                "struct os_helper_thread;\n\n")
+                "struct os_helper_thread;\n"
+                "struct linoxs_upcalls;\n\n"
+                "/* The kernel's upcall table, set once the kernel has started\n"
+                " * (host/os-darwin/upcalls.c). Tests may point it at a mock. */\n"
+                "extern const struct linoxs_upcalls *linoxs_up;\n\n")
         for name, p in host_funcs:
             f.write(p + ";\n")
         f.write("\n#endif\n")

@@ -18,7 +18,7 @@
 #ifndef LINOXS_HOSTABI_H
 #define LINOXS_HOSTABI_H
 
-#define LINOXS_HOSTABI_VERSION 1
+#define LINOXS_HOSTABI_VERSION 2
 
 /* Types from arch/um/include/shared; the host build provides the same
  * definitions (host/include/linoxs/um_types.h). */
@@ -174,6 +174,11 @@ struct linoxs_downcalls {
 	void (*os_exit)(int code);
 	unsigned long (*os_brk_start)(void);
 	unsigned long (*os_top_address)(void);
+	int (*os_vm_init)(int phys_fd, unsigned long long phys_size);
+	int (*os_vm_as_create)(void);
+	int (*os_vm_map)(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
+	int (*os_vm_unmap)(int id, unsigned long virt, unsigned long len);
+	int (*os_vm_run)(int id, struct uml_pt_regs *regs);
 };
 
 struct linoxs_upcalls {
@@ -222,7 +227,7 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 1040,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1080,
 	       "linoxs_downcalls layout");
 _Static_assert(sizeof(struct linoxs_upcalls) == 336,
 	       "linoxs_upcalls layout");

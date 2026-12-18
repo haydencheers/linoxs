@@ -257,6 +257,28 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 	int save_errno = errno;
 	int sig = linoxs_sig_from_darwin(dsig);
 
+	/*
+	 * Interrupt signals belong to the kernel's thread, whose interrupt
+	 * state (signals_enabled, signals_pending) is thread-local. Threads
+	 * we create block them, but threads the system creates need not:
+	 * Hypervisor.framework's virtual-clock thread inherits the mask of
+	 * the thread that called hv_vm_create. A process-directed SIGALRM
+	 * that lands on such a thread is passed on, not lost.
+	 */
+	if (!pthread_equal(pthread_self(), linoxs_cpu_thread) &&
+	    (sig == LINUX_SIGALRM || sig == LINUX_SIGIO || sig == LINUX_SIGWINCH)) {
+		pthread_kill(linoxs_cpu_thread, dsig);
+		errno = save_errno;
+		return;
+	}
+
+	/* An interrupt for the kernel while a Linux process runs on the
+	 * vCPU: the handler runs here, inside hv_vcpu_run, but the guest
+	 * would keep running afterwards; make hv_vcpu_run return so
+	 * userspace() reaches interrupt_end (spikes/m3-probes). */
+	if (sig == LINUX_SIGALRM || sig == LINUX_SIGIO || sig == LINUX_SIGWINCH)
+		linoxs_vm_kick();
+
 	switch (sig) {
 	case LINUX_SIGSEGV:
 	case LINUX_SIGBUS:

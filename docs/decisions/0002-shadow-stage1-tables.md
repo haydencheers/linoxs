@@ -1,6 +1,8 @@
 # 0002: Shadow stage-1 page tables (proposed)
 
-Date: 2026-12-18. Status: **proposed**, waiting on the owner.
+Date: 2026-12-18. Status: **proposed**, waiting on the owner. M3 was
+built on (a) in the meantime (decision 0005); nothing outside
+`backend.c` and `host/os-darwin/vm.c` depends on the choice.
 
 ## Context
 

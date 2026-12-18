@@ -660,3 +660,28 @@ __attribute__((weak)) unsigned long os_top_address(void)
 	missing("os_top_address");
 }
 
+__attribute__((weak)) int os_vm_init(int phys_fd, unsigned long long phys_size)
+{
+	missing("os_vm_init");
+}
+
+__attribute__((weak)) int os_vm_as_create(void)
+{
+	missing("os_vm_as_create");
+}
+
+__attribute__((weak)) int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys)
+{
+	missing("os_vm_map");
+}
+
+__attribute__((weak)) int os_vm_unmap(int id, unsigned long virt, unsigned long len)
+{
+	missing("os_vm_unmap");
+}
+
+__attribute__((weak)) int os_vm_run(int id, struct uml_pt_regs *regs)
+{
+	missing("os_vm_run");
+}
+

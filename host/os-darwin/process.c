@@ -37,10 +37,16 @@ int os_reap_child(void)
 	return waitpid(-1, &status, WNOHANG);
 }
 
+/*
+ * UML calls these two with mm_id->pid, which was the pid of an mm's stub
+ * process. Under linoxs it is the mm's VM address-space id (vm.c), and
+ * nothing else calls them, so: "alarm the process" = make the running vCPU
+ * return to the kernel, "kill the ptraced stub" = destroy the address space.
+ */
 void os_alarm_process(int pid)
 {
-	if (pid > 0)
-		kill(pid, SIGALRM);
+	(void)pid;
+	linoxs_vm_kick();
 }
 
 void os_kill_process(int pid, int reap_child)
@@ -55,10 +61,10 @@ void os_kill_process(int pid, int reap_child)
 	unblock_signals();
 }
 
-/* There are no ptraced children under linoxs. */
 void os_kill_ptraced_process(int pid, int reap_child)
 {
-	os_kill_process(pid, reap_child);
+	(void)reap_child;
+	linoxs_vm_as_destroy(pid);
 }
 
 int os_getpid(void)

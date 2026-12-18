@@ -296,6 +296,22 @@ Join M1 and M2: HVF backend for UML, single vCPU, 16K guest pages if needed.
 
 Exit: static BusyBox shell runs; fork, exec, pipes, signals and COW tests pass.
 
+**Met 18 Dec 2026.** `tools/m3/exit-test.sh` boots linoxs on an ext4 root
+with Debian's static BusyBox (1.37.0) and seven static test programs
+(`tools/m3/tests/`): fork/exec (including 100 fork+exec+wait in a row),
+4 MiB through a pipe, signals (handlers, kill between processes,
+alarm+pause, SIGSEGV with si_addr, default actions), copy-on-write of an
+8 MiB heap, preemption of a spinning process, and BusyBox shell pipelines,
+subshells and background jobs. 22 checks pass, init powers off, linoxs
+exits 0 in about 2 s from start. 5 of 5 runs passed after the last fix (12
+of 12 before the timing program was added). Backend design: decision 0005.
+
+Measured inside the guest (`tools/m3/tests/07-timing.c`, CLOCK_MONOTONIC,
+best of 5 batches; 5 runs; M4 Pro, 24 GB, macOS 26.7.3, 16 KiB guest
+pages): getppid round trip 761-775 ns (M1's bare trap was 739 ns);
+first-touch write fault 5.15-5.25 us; fork+_exit+wait 98-100 us;
+fork+exec(/bin/true)+wait 231-234 us.
+
 ### M4: Goal 1, single binaries
 
 `linoxs run ./binary`, with stdio, signals, exit codes, host directory access
@@ -400,6 +416,9 @@ distributing.
 | Trap round trip vs native syscall | **Measured**: 739 ns (floor 697 ns) vs 79.5 ns native Linux in `container` (5 runs) / 71.8-74.4 ns (3 earlier runs) | same; `results/m0/` |
 | `hv_vcpu_get_simd_fp_reg`, `HV_REG_FPCR/FPSR`, `HV_SYS_REG_TPIDR_EL0`, `HV_SYS_REG_SP_EL0` exist | Confirmed | `hv_vcpu.h`, `hv_vcpu_types.h`, SDK MacOSX27 |
 | `hv_vm_allocate` | Confirmed: macOS 12.1+, size a multiple of PAGE_SIZE, free with `hv_vm_deallocate` | `hv_vm_allocate.h` |
+| Guest RAM can be a MAP_SHARED POSIX shm mapping, coherent with the host's other mappings of it | **Confirmed** | `spikes/m3-probes`, 18 Dec 2026, M4 Pro, macOS 26.7.3 |
+| A host signal during `hv_vcpu_run` stops the guest | **Wrong**: the handler runs on that thread but the guest keeps running (run ended by the 2 s watchdog); calling `hv_vcpus_exit` in the handler returns CANCELED after 20.7 ms | same |
+| Hypervisor.framework threads can receive process-directed signals | **Confirmed** (by its effect): the virtual-clock thread inherits the creating thread's mask; SIGALRM landing there lost timer ticks until forwarded | `tools/m3/exit-test.sh`, decision 0005 |
 
 ## Sources
 

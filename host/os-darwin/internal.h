@@ -37,6 +37,10 @@ void linoxs_block_irq_signals_this_thread(void);
 int linoxs_timer_alarm_pending(void);
 int linoxs_signals_pending(void);
 
+/* vm.c: the HVF userspace backend. */
+void linoxs_vm_kick(void);		/* bring a running vCPU back */
+void linoxs_vm_as_destroy(int id);
+
 /* irq.c: started once by main before the kernel runs. */
 int linoxs_irq_init(void);
 

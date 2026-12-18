@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 1
+VERSION = 2  # 2: os_vm_* downcalls (M3)
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -67,6 +67,20 @@ EXTRA = [
      "replaces sbrk(0): first free address after the loaded kernel image, page aligned"),
     ("os_top_address", "unsigned long os_top_address(void);",
      "replaces get_top_address(envp): end of the address range reserved for the kernel (image, physmem, vmalloc)"),
+    # The userspace backend (M3, decision 0002 option (a)): one HVF VM whose
+    # RAM is UML's physmem file; one shadow stage-1 address space per mm_id.
+    # mm_id->pid holds the address-space id, so os_kill_ptraced_process
+    # destroys one and os_alarm_process kicks the running vCPU.
+    ("os_vm_init", "int os_vm_init(int phys_fd, unsigned long long phys_size);",
+     "create the VM and vCPU (on the calling thread, which must be the one that runs it), map the physmem file as guest RAM; 0 or -errno; idempotent"),
+    ("os_vm_as_create", "int os_vm_as_create(void);",
+     "new empty user address space; its id (>= 2) or -errno"),
+    ("os_vm_map", "int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);",
+     "map [virt, virt+len) to physmem offset phys with UM_PROT_* bits (0 = no access), replacing what was there; 0 or -errno"),
+    ("os_vm_unmap", "int os_vm_unmap(int id, unsigned long virt, unsigned long len);",
+     "remove mappings in [virt, virt+len); 0 or -errno"),
+    ("os_vm_run", "int os_vm_run(int id, struct uml_pt_regs *regs);",
+     "run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno"),
 ]
 
 

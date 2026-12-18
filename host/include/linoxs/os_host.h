@@ -148,5 +148,10 @@ int os_poll_fd(int fd, int for_write, int timeout_ms);
 void os_exit(int code) __attribute__((noreturn));
 unsigned long os_brk_start(void);
 unsigned long os_top_address(void);
+int os_vm_init(int phys_fd, unsigned long long phys_size);
+int os_vm_as_create(void);
+int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
+int os_vm_unmap(int id, unsigned long virt, unsigned long len);
+int os_vm_run(int id, struct uml_pt_regs *regs);
 
 #endif

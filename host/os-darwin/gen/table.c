@@ -133,4 +133,9 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_exit = os_exit,
 	.os_brk_start = os_brk_start,
 	.os_top_address = os_top_address,
+	.os_vm_init = os_vm_init,
+	.os_vm_as_create = os_vm_as_create,
+	.os_vm_map = os_vm_map,
+	.os_vm_unmap = os_vm_unmap,
+	.os_vm_run = os_vm_run,
 };

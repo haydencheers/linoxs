@@ -23,7 +23,7 @@ tools/m2/make-rootfs.sh >/dev/null
 
 start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 set +e
-perl -e 'alarm shift; exec @ARGV' "${TIMEOUT:-60}" \
+tools/lib/timeout.pl "${TIMEOUT:-60}" \
 	build/host/linoxs --kernel "$kernel" \
 	mem=256M ubd0=build/m2/root.ext4 root=/dev/ubda \
 	con=null con0=fd:0,fd:1 ssl=null </dev/null >"$log" 2>&1
@@ -36,7 +36,7 @@ noinit=$(grep -a -n 'No working init found' "$log" | head -1 | cut -d: -f1)
 secs=$(echo "$end - $start" | bc)
 
 echo "exit status $status after ${secs}s; log: $log"
-if [ "$status" = 142 ]; then
+if [ "$status" = 124 ]; then
 	echo "FAIL: timed out"
 	exit 1
 fi

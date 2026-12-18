@@ -25,5 +25,15 @@ void os_exit(int code) __attribute__((noreturn));
 unsigned long os_brk_start(void);
 /* replaces get_top_address(envp): end of the address range reserved for the kernel (image, physmem, vmalloc) */
 unsigned long os_top_address(void);
+/* create the VM and vCPU (on the calling thread, which must be the one that runs it), map the physmem file as guest RAM; 0 or -errno; idempotent */
+int os_vm_init(int phys_fd, unsigned long long phys_size);
+/* new empty user address space; its id (>= 2) or -errno */
+int os_vm_as_create(void);
+/* map [virt, virt+len) to physmem offset phys with UM_PROT_* bits (0 = no access), replacing what was there; 0 or -errno */
+int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
+/* remove mappings in [virt, virt+len); 0 or -errno */
+int os_vm_unmap(int id, unsigned long virt, unsigned long len);
+/* run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno */
+int os_vm_run(int id, struct uml_pt_regs *regs);
 
 #endif

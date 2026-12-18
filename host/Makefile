@@ -17,7 +17,9 @@ CFLAGS  := -O2 -g -Wall -Wextra -Werror=implicit-function-declaration \
 SIGN    := codesign --sign - --force --entitlements $(ROOT)/spikes/hvf-trap/entitlements.plist
 
 SRCS    := $(wildcard os-darwin/*.c) $(wildcard os-darwin/gen/*.c)
-OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS))
+ASRCS   := $(wildcard os-darwin/*.S)
+OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS)) $(patsubst %.S,$(OUT)/%.o,$(ASRCS))
+LIBS    := -framework Hypervisor
 TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 
 all: $(OBJS) $(OUT)/linoxs $(TESTS)
@@ -26,18 +28,22 @@ all: $(OBJS) $(OUT)/linoxs $(TESTS)
 # time (decision 0003), so it does not depend on the kernel build.
 $(OUT)/linoxs: main.c $(OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) main.c $(OBJS) -o $@
+	$(CC) $(CFLAGS) main.c $(OBJS) $(LIBS) -o $@
 	@$(SIGN) $@ 2>/dev/null
 
 $(OUT)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(OUT)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) -Ios-darwin -c $< -o $@
+
 # Each test links every host object, so it exercises real implementations
 # (and aborts loudly if it reaches a stub).
 $(OUT)/tests/%: tests/%.c $(OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $< $(OBJS) -o $@
+	$(CC) $(CFLAGS) $< $(OBJS) $(LIBS) -o $@
 	@$(SIGN) $@ 2>/dev/null
 
 test: $(TESTS)

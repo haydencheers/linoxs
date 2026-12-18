@@ -647,6 +647,31 @@ unsigned long os_top_address(void)
 	return linoxs_down->os_top_address();
 }
 
+int os_vm_init(int phys_fd, unsigned long long phys_size)
+{
+	return linoxs_down->os_vm_init(phys_fd, phys_size);
+}
+
+int os_vm_as_create(void)
+{
+	return linoxs_down->os_vm_as_create();
+}
+
+int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys)
+{
+	return linoxs_down->os_vm_map(id, virt, len, prot, phys);
+}
+
+int os_vm_unmap(int id, unsigned long virt, unsigned long len)
+{
+	return linoxs_down->os_vm_unmap(id, virt, len);
+}
+
+int os_vm_run(int id, struct uml_pt_regs *regs)
+{
+	return linoxs_down->os_vm_run(id, regs);
+}
+
 void os_info(const char *fmt, ...)
 {
 	char buf[1024];

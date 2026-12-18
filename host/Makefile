@@ -1,0 +1,46 @@
+# linoxs macOS host. Wildcard rules on purpose: adding a file under
+# os-darwin/ or a test under tests/ needs no edit here, so parallel work on
+# different host files never collides in this Makefile.
+#
+#   make            build build/host/liblinoxs-host objects and the test binaries
+#   make test       run every tests/test_*.c; each prints PASS/FAIL lines
+#   make gen        regenerate the contract from tools/hostabi
+#
+# Objects are linked directly, not from an archive, so a real downcall in
+# os-darwin/*.c overrides its weak aborting stub in os-darwin/gen/stubs.c.
+
+ROOT    := $(abspath ..)
+OUT     := $(ROOT)/build/host
+CC      := clang
+CFLAGS  := -O2 -g -Wall -Wextra -Werror=implicit-function-declaration \
+           -Werror=incompatible-pointer-types -Iinclude -MMD -MP
+SIGN    := codesign --sign - --force --entitlements $(ROOT)/spikes/hvf-trap/entitlements.plist
+
+SRCS    := $(wildcard os-darwin/*.c) os-darwin/gen/table.c os-darwin/gen/stubs.c
+OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS))
+TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
+
+all: $(OBJS) $(TESTS)
+
+$(OUT)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Each test links every host object, so it exercises real implementations
+# (and aborts loudly if it reaches a stub).
+$(OUT)/tests/%: tests/%.c $(OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< $(OBJS) -o $@
+	@$(SIGN) $@ 2>/dev/null
+
+test: $(TESTS)
+	@fail=0; for t in $(TESTS); do echo "== $$(basename $$t)"; $$t || fail=1; done; exit $$fail
+
+gen:
+	python3 -I $(ROOT)/tools/hostabi/gen.py
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all test gen clean
+-include $(OBJS:.o=.d)

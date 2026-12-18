@@ -2,7 +2,7 @@
 # os-darwin/ or a test under tests/ needs no edit here, so parallel work on
 # different host files never collides in this Makefile.
 #
-#   make            build build/host/liblinoxs-host objects and the test binaries
+#   make            build the host objects, build/host/linoxs and the tests
 #   make test       run every tests/test_*.c; each prints PASS/FAIL lines
 #   make gen        regenerate the contract from tools/hostabi
 #
@@ -20,7 +20,14 @@ SRCS    := $(wildcard os-darwin/*.c) $(wildcard os-darwin/gen/*.c)
 OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS))
 TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 
-all: $(OBJS) $(TESTS)
+all: $(OBJS) $(OUT)/linoxs $(TESTS)
+
+# The program: host objects plus main.c. It loads the kernel image at run
+# time (decision 0003), so it does not depend on the kernel build.
+$(OUT)/linoxs: main.c $(OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) main.c $(OBJS) -o $@
+	@$(SIGN) $@ 2>/dev/null
 
 $(OUT)/%.o: %.c
 	@mkdir -p $(dir $@)

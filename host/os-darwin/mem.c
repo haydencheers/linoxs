@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Physical memory and host mappings: the macOS port of the memory parts of
+ * arch/um/os-Linux/{mem.c,process.c,util.c} (Copyright (C) 2002 - 2007
+ * Jeff Dike).
+ *
+ * UML's "physical memory" is a host file mapped MAP_SHARED, so the same
+ * page can appear at its physmem address and again in vmalloc. Linux uses
+ * an unlinked file on tmpfs; macOS has no tmpfs and no O_TMPFILE, so this is
+ * a POSIX shared-memory object, unlinked as soon as it is open. Its pages
+ * are anonymous VM, never written to disk except by swap.
+ *
+ * Every address the kernel maps lies inside the range the loader reserved
+ * (loader.c). Unmapping must not hand a hole back to the host's allocator,
+ * so os_unmap_memory replaces the range with a PROT_NONE reservation
+ * instead of calling munmap.
+ */
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+#include "internal.h"
+
+int create_mem_file(unsigned long long len)
+{
+	static unsigned int seq;
+	char name[64];
+	int fd, err;
+
+	for (int tries = 0; tries < 16; tries++) {
+		snprintf(name, sizeof(name), "/linoxs.%d.%u", getpid(), seq++);
+		fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+		if (fd >= 0)
+			break;
+		if (errno != EEXIST)
+			return NEG_ERRNO();
+	}
+	if (fd < 0)
+		return NEG_ERRNO();
+	shm_unlink(name);
+
+	if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || ftruncate(fd, (off_t)len) < 0) {
+		err = NEG_ERRNO();
+		close(fd);
+		return err;
+	}
+	return fd;
+}
+
+static int prot_of(int r, int w, int x)
+{
+	return (r ? PROT_READ : 0) | (w ? PROT_WRITE : 0) | (x ? PROT_EXEC : 0);
+}
+
+int os_map_memory(void *virt, int fd, unsigned long long off, unsigned long len,
+		  int r, int w, int x)
+{
+	void *loc = mmap(virt, len, prot_of(r, w, x), MAP_SHARED | MAP_FIXED,
+			 fd, (off_t)off);
+
+	return loc == MAP_FAILED ? NEG_ERRNO() : 0;
+}
+
+int os_protect_memory(void *addr, unsigned long len, int r, int w, int x)
+{
+	return mprotect(addr, len, prot_of(r, w, x)) < 0 ? NEG_ERRNO() : 0;
+}
+
+int os_unmap_memory(void *addr, int len)
+{
+	void *loc = mmap(addr, len, PROT_NONE,
+			 MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+
+	return loc == MAP_FAILED ? NEG_ERRNO() : 0;
+}
+
+/* MADV_REMOVE (free the backing pages of a shared mapping) has no Darwin
+ * equivalent for shared memory. Report "cannot drop"; UML then never calls
+ * os_drop_memory. */
+int can_drop_memory(void)
+{
+	return 0;
+}
+
+int os_drop_memory(void *addr, int length)
+{
+	(void)addr; (void)length;
+	return -LINUX_ENOSYS;
+}
+
+void stack_protections(unsigned long address)
+{
+	/* UM_THREAD_SIZE: 4 pages of 16K (THREAD_SIZE_ORDER 2, PAGE_SHIFT 14). */
+	if (mprotect((void *)address, 4 * 16384, PROT_READ | PROT_WRITE) < 0) {
+		char msg[96];
+		snprintf(msg, sizeof(msg), "protecting stack failed, errno = %d",
+			 errno);
+		linoxs_up->panic_str(msg);
+	}
+}

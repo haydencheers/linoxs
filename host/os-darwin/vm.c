@@ -39,7 +39,9 @@
 
 #define PAGE4K		4096ULL
 #define META_IPA	0x10000000ULL		/* 256 MiB */
-#define META_SIZE	(64ULL << 20)
+/* Each process takes some 30 KiB of tables, so this limits how many can live
+ * at once. Address space only: pages take memory when first used. */
+#define META_SIZE	(2ULL << 30)
 #define PHYS_IPA	(1ULL << 32)		/* 4 GiB */
 #define SHIM_VA		0xffffffffffe00000ULL	/* TTBR1, EL1 only */
 #define IPA_BITS	40
@@ -233,6 +235,9 @@ static void vcpu_setup_el1(void)
 	 * without it they die of SIGILL. The physical counter stays EL1-only,
 	 * as on Linux. */
 	set_sysreg(HV_SYS_REG_CNTKCTL_EL1, 1ULL << 1);
+	/* CNTVCT_EL0 = mach_absolute_time(): the vDSO's clock and the
+	 * kernel's (os_counter) must be the same counter. */
+	HV(hv_vcpu_set_vtimer_offset(vm.vcpu, 0));
 	set_sysreg(HV_SYS_REG_VBAR_EL1, SHIM_VA + shim_off_vectors_framed);
 	set_sysreg(HV_SYS_REG_SP_EL1, vm.frame_va);
 	*(uint64_t *)(vm.frame + F_SAVE_FP) = 1;

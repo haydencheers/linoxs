@@ -21,6 +21,7 @@
 #include <string.h>
 #include <time.h>
 #include <sys/time.h>
+#include <mach/mach_time.h>
 
 #include "internal.h"
 
@@ -34,6 +35,24 @@ long long os_persistent_clock_emulation(void)
 long long os_nsecs(void)
 {
 	return (long long)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+/*
+ * The kernel's clocksource, and what programs read as CNTVCT_EL0: the vCPU
+ * runs with a virtual timer offset of 0 (vm.c), which Hypervisor.framework
+ * documents as CNTVCT_EL0 = mach_absolute_time().
+ */
+unsigned long long os_counter(void)
+{
+	return mach_absolute_time();
+}
+
+unsigned long long os_counter_hz(void)
+{
+	mach_timebase_info_data_t tb;
+
+	mach_timebase_info(&tb);
+	return NSEC_PER_SEC * tb.denom / tb.numer;
 }
 
 static struct timeval tv_of(unsigned long long nsecs)

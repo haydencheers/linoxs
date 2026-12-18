@@ -182,5 +182,7 @@ int os_fd_poll(int fd, int events);
 int os_host_signal_fd(void);
 int os_winch_fd(void);
 unsigned long os_cpu_hwcap(void);
+unsigned long long os_counter(void);
+unsigned long long os_counter_hz(void);
 
 #endif

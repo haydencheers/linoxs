@@ -41,7 +41,7 @@ second time (MAP_SHARED) and gives that to `hv_vm_map` at IPA 4 GiB, so a
 physmem offset is a guest physical address minus 4 GiB and there is no
 copying. `spikes/m3-probes` checked that shm-backed memory works in a VM and
 stays coherent with the other mappings. Tables and the shim live in a
-separate 64 MiB `hv_vm_allocate` region at IPA 256 MiB; the shim is reached
+separate `hv_vm_allocate` region (2 GiB of address space, used as needed; 64 MiB until 19 Dec 2026) at IPA 256 MiB; the shim is reached
 through TTBR1, so it is in every address space and in no user table.
 
 **One way in, two ways out.** Every entry to EL0 starts the vCPU at EL1 on

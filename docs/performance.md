@@ -75,7 +75,7 @@ Limits of these figures:
 1. **Every system call leaves the VM** and comes back: about 700 of the
    750 ns is macOS's own cost for that (M1). This is the design's known
    price. The way out is fewer trips, above all for reading the clock, which
-   Linux normally answers without one (P.4).
+   Linux normally answers without one (**done the same day, P.4, below**).
 2. **Copying data between kernel and program** ran at about 3.4 GB/s where
    Apple container reaches 28, and held back file reads, loopback and large
    web responses. **Found and fixed the same day (P.3), see below;** the
@@ -107,6 +107,29 @@ rounds on the same Mac (`results/perf/2026-12-19-copy/`):
 
 Small requests hardly change: they are limited by the number of system
 calls, not by data.
+
+## After the clock fix
+
+Programs now read the time without a system call, from a page the kernel
+keeps up to date (Linux's own vDSO code; the kernel's clock and the CPU's
+counter are the same counter). Before and after, three alternating rounds,
+both with the copy fix (`results/perf/2026-12-19-clock/`):
+
+| | Before | After | |
+|---|---:|---:|---:|
+| clock_gettime | 767 ns | 10 ns | 73x |
+| Redis SET | 59,970/s | 90,293/s | 1.5x |
+| Redis SET, pipelined | 375,000/s | 1,096,000/s | 2.9x |
+| Apache, 1 KB page | 28,332/s | 39,211/s | 1.4x |
+| nginx, 1 KB page | 50,446/s | 60,962/s | 1.2x |
+| PostgreSQL, read only | 43,467/s | 51,696/s | 1.2x |
+| PostgreSQL, read and write | 7,113/s | 8,147/s | 1.15x |
+| Java: javac | 638 ms | 520 ms | 1.2x |
+| Java: HTTP server and client | 4,247/s | 4,801/s | 1.1x |
+
+What remains is the cost of the other system calls. Apple container was not
+measured again in this session: against its figures above (one CPU), nginx
+would be at 0.38, Apache 0.63 and Redis SET 0.36 of its speed.
 
 ## Carrick
 

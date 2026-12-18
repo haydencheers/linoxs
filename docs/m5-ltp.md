@@ -60,6 +60,21 @@ from the table above:
 - poll02 passed; it is one of the timing tests that fail on and off, on
   the reference too.
 
+### Rerun after the copy and clock changes
+
+19 Dec 2026 (plan P.3, P.4), three VMs: 1282 PASS, 329 CONF, 10 FAIL, 4
+BROK, 1 SIGNAL, no crashes. Eleven tests that were broken now run and
+pass (pidfd ioctls, setsockopt, sendmsg03, bind06 and others; the kernel
+gained user namespaces in between). One was new:
+
+- msgstress01 broke with ENOMEM from fork. The host's pool for page tables
+  was fixed at 64 MB, enough for some 1,700 processes; copying had become
+  fast enough for the test to have more alive at once. The pool is now
+  2 GB of address space, used as needed: 8,106 processes with 4 GB of
+  memory, where Linux's own limit stops it. The test passes.
+
+The failures left are timer-precision tests and prctl09 (also timing).
+
 ## Bugs found and fixed
 
 The first run had 1238 passes on linoxs. The differences led to these

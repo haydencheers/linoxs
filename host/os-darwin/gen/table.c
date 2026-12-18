@@ -167,4 +167,6 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_host_signal_fd = os_host_signal_fd,
 	.os_winch_fd = os_winch_fd,
 	.os_cpu_hwcap = os_cpu_hwcap,
+	.os_counter = os_counter,
+	.os_counter_hz = os_counter_hz,
 };

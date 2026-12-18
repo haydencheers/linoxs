@@ -830,3 +830,13 @@ __attribute__((weak)) unsigned long os_cpu_hwcap(void)
 	missing("os_cpu_hwcap");
 }
 
+__attribute__((weak)) unsigned long long os_counter(void)
+{
+	missing("os_counter");
+}
+
+__attribute__((weak)) unsigned long long os_counter_hz(void)
+{
+	missing("os_counter_hz");
+}
+

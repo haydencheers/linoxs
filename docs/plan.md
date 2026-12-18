@@ -123,7 +123,7 @@ Follow-ups it suggests, largest effect first:
 | # | Task | Who | Needs | Status |
 |---|---|---|---|---|
 | P.3 | Copying between kernel and program: about 3.4 GB/s against 28 GB/s (`read_64KiB_dev_zero`). Find out why; it limits file reads, loopback and large HTTP responses | Claude | | done: `memcpy` moved one byte at a time; now arm64's own routines. File reads 7 to 11x, loopback 8x, fork and exec 2.6x (`docs/performance.md`) |
-| P.4 | Time without a system call (vDSO): `clock_gettime` costs 786 ns against 12 ns, and servers, Redis and Java call it constantly | Claude | | not started |
+| P.4 | Time without a system call (vDSO): `clock_gettime` costs 786 ns against 12 ns, and servers, Redis and Java call it constantly | Claude | | done: Linux's generic vDSO over CNTVCT_EL0; 10 ns. Redis 1.5x (pipelined 3x), Apache 1.4x, nginx and PostgreSQL 1.2x (`docs/performance.md`); test `tools/m3/tests/09-clock.c` |
 | P.5 | Published ports: 1.8 to 4.6 Gbit/s through the NAT, against 23 to 53 | Claude | | not started |
 
 ## Backlog (not tied to a milestone)

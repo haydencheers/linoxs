@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 5  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap
+VERSION = 6  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -121,6 +121,11 @@ EXTRA = [
      "read end (non-blocking) of a pipe that gets a byte at each host SIGWINCH, for register_winch_irq; -errno if none"),
     ("os_cpu_hwcap", "unsigned long os_cpu_hwcap(void);",
      "Linux AT_HWCAP bits for what EL0 in the VM can execute, from the vCPU's ID registers (the kernel masks them with its allowlist)"),
+    # The clock programs read without a system call (the vDSO)
+    ("os_counter", "unsigned long long os_counter(void);",
+     "the value CNTVCT_EL0 has at EL0 in the VM: mach_absolute_time, which stops while the machine sleeps"),
+    ("os_counter_hz", "unsigned long long os_counter_hz(void);",
+     "its frequency"),
 ]
 
 

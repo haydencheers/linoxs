@@ -93,5 +93,9 @@ int os_host_signal_fd(void);
 int os_winch_fd(void);
 /* Linux AT_HWCAP bits for what EL0 in the VM can execute, from the vCPU's ID registers (the kernel masks them with its allowlist) */
 unsigned long os_cpu_hwcap(void);
+/* the value CNTVCT_EL0 has at EL0 in the VM: mach_absolute_time, which stops while the machine sleeps */
+unsigned long long os_counter(void);
+/* its frequency */
+unsigned long long os_counter_hz(void);
 
 #endif

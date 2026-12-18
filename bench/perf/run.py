@@ -44,7 +44,7 @@ def prepare():
 def command(side, name, mac, port, args):
     vols = ["-v", T + ":/t:ro"] + (["-v", mac + ":/mac"] if mac else [])
     if side == "linoxs":
-        return ["build/host/linoxs", "run", "-m", "4G", *vols,
+        return [os.environ.get("LINOXS", "build/host/linoxs"), "run", "-m", "4G", *vols,
                 *(["-p", f"127.0.0.1:{port}:9000"] if port else []), "--image", IMAGE, *args]
     if side == "carrick":
         return [CARRICK, "run", "--rm", "--name", name, *vols, IMAGE, *args]	# host networking: port 9000 is the Mac's

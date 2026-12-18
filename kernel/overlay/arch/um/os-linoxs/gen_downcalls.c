@@ -817,6 +817,16 @@ unsigned long os_cpu_hwcap(void)
 	return linoxs_down->os_cpu_hwcap();
 }
 
+unsigned long long os_counter(void)
+{
+	return linoxs_down->os_counter();
+}
+
+unsigned long long os_counter_hz(void)
+{
+	return linoxs_down->os_counter_hz();
+}
+
 void os_info(const char *fmt, ...)
 {
 	char buf[1024];

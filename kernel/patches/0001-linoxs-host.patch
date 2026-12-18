@@ -115,6 +115,130 @@ index 437043633..2d68542dc 100644
 +#endif
 +
  #endif /* __UM_ARM64_STRING_H */
+diff --git a/arch/arm64/um/asm/vdso.h b/arch/arm64/um/asm/vdso.h
+new file mode 100644
+index 000000000..a23d1f915
+--- /dev/null
++++ b/arch/arm64/um/asm/vdso.h
+@@ -0,0 +1,8 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __UM_ARM64_VDSO_H
++#define __UM_ARM64_VDSO_H
++
++/* Data pages below the vDSO's code page: VDSO_NR_PAGES, for the linker script. */
++#define __VDSO_PAGES	4
++
++#endif /* __UM_ARM64_VDSO_H */
+diff --git a/arch/arm64/um/asm/vdso/gettimeofday.h b/arch/arm64/um/asm/vdso/gettimeofday.h
+new file mode 100644
+index 000000000..fd86394d1
+--- /dev/null
++++ b/arch/arm64/um/asm/vdso/gettimeofday.h
+@@ -0,0 +1,79 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * What lib/vdso/gettimeofday.c needs, for ARCH=um SUBARCH=arm64 under the
++ * linoxs host. After arch/arm64/include/asm/vdso/gettimeofday.h, Copyright
++ * (C) 2018 ARM Limited, without the alternatives and EL1 headers.
++ *
++ * The counter is CNTVCT_EL0. The host keeps it equal to the value the
++ * kernel's clocksource reads (os_counter), so both sides compute the same
++ * time from the same data page.
++ */
++#ifndef __UM_ARM64_VDSO_GETTIMEOFDAY_H
++#define __UM_ARM64_VDSO_GETTIMEOFDAY_H
++
++#ifndef __ASSEMBLER__
++
++#include <vdso/clocksource.h>
++
++#include <asm/barrier.h>
++#include <asm/unistd.h>
++
++#define VDSO_HAS_CLOCK_GETRES		1
++
++static __always_inline long vdso_syscall2(long _nr, long _a0, long _a1)
++{
++	register long a1 asm("x1") = _a1;
++	register long a0 asm("x0") = _a0;
++	register long nr asm("x8") = _nr;
++
++	asm volatile("svc #0" : "+r" (a0) : "r" (a1), "r" (nr) : "memory");
++
++	return a0;
++}
++
++static __always_inline
++int gettimeofday_fallback(struct __kernel_old_timeval *tv, struct timezone *tz)
++{
++	return vdso_syscall2(__NR_gettimeofday, (long)tv, (long)tz);
++}
++
++static __always_inline
++long clock_gettime_fallback(clockid_t clkid, struct __kernel_timespec *ts)
++{
++	return vdso_syscall2(__NR_clock_gettime, clkid, (long)ts);
++}
++
++static __always_inline
++int clock_getres_fallback(clockid_t clkid, struct __kernel_timespec *ts)
++{
++	return vdso_syscall2(__NR_clock_getres, clkid, (long)ts);
++}
++
++static __always_inline u64 __arch_get_hw_counter(s32 clock_mode,
++						 const struct vdso_time_data *vd)
++{
++	u64 cnt, tmp;
++
++	/* Raced with an update; the caller will notice and retry. */
++	if (clock_mode == VDSO_CLOCKMODE_NONE)
++		return 0;
++
++	/*
++	 * The ISB keeps the read from being speculated ahead of earlier
++	 * instructions; the load that depends on the result keeps later
++	 * loads (the sequence count) behind it, as in
++	 * arch_counter_enforce_ordering().
++	 */
++	asm volatile("isb\n"
++		     "	mrs	%0, cntvct_el0\n"
++		     "	eor	%1, %0, %0\n"
++		     "	add	%1, sp, %1\n"
++		     "	ldr	xzr, [%1]"
++		     : "=r" (cnt), "=&r" (tmp) : : "memory");
++
++	return cnt;
++}
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* __UM_ARM64_VDSO_GETTIMEOFDAY_H */
+diff --git a/arch/arm64/um/asm/vdso/processor.h b/arch/arm64/um/asm/vdso/processor.h
+new file mode 100644
+index 000000000..4523358bd
+--- /dev/null
++++ b/arch/arm64/um/asm/vdso/processor.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __UM_ARM64_VDSO_PROCESSOR_H
++#define __UM_ARM64_VDSO_PROCESSOR_H
++
++#ifndef __ASSEMBLER__
++
++#ifdef BUILD_VDSO
++static inline void cpu_relax(void)
++{
++	asm volatile("yield" ::: "memory");
++}
++#else
++/* UML's own cpu_relax() */
++#include <asm/processor.h>
++#endif
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* __UM_ARM64_VDSO_PROCESSOR_H */
 diff --git a/arch/arm64/um/cpuinfo.c b/arch/arm64/um/cpuinfo.c
 index e4b5b2207..0301f2af1 100644
 --- a/arch/arm64/um/cpuinfo.c
@@ -165,6 +289,168 @@ index 68d490661..7986d0520 100644
  #define UPT_SYSCALL_ARG2(r) UPT_X(r, HOST_X1)
  #define UPT_SYSCALL_ARG3(r) UPT_X(r, HOST_X2)
  #define UPT_SYSCALL_ARG4(r) UPT_X(r, HOST_X3)
+diff --git a/arch/arm64/um/vdso/Makefile b/arch/arm64/um/vdso/Makefile
+index 390ce4db5..b8125b668 100644
+--- a/arch/arm64/um/vdso/Makefile
++++ b/arch/arm64/um/vdso/Makefile
+@@ -4,6 +4,9 @@
+ 
+ # Objects that go into the vDSO itself
+ vobjs-y := vdso-note.o sigreturn.o
++vobjs-$(CONFIG_GENERIC_GETTIMEOFDAY) += vgettimeofday.o
++
++include $(srctree)/lib/vdso/Makefile.include
+ 
+ # Objects linked into the UML kernel
+ obj-y += vdso.o vma.o
+@@ -35,7 +38,8 @@ quiet_cmd_vdso = VDSO    $@
+       cmd_vdso = $(CC) -nostdlib -o $@ $(filter --target=%,$(CLANG_FLAGS)) \
+ 		       $(CC_FLAGS_LTO) $(VDSO_LDFLAGS) \
+ 		       $(VDSO_LDFLAGS_$(filter %.lds,$(^F))) \
+-		       -Wl,-T,$(filter %.lds,$^) $(filter %.o,$^)
++		       -Wl,-T,$(filter %.lds,$^) $(filter %.o,$^); \
++		       $(cmd_vdso_check)
+ 
+ $(obj)/vdso.so.dbg: $(obj)/vdso.lds $(vobjs) FORCE
+ 	$(call if_changed,vdso)
+@@ -65,6 +69,12 @@ CFL := -fPIC -O2 -fasynchronous-unwind-tables -fno-stack-protector \
+ 
+ $(vobjs): KBUILD_CFLAGS += $(CFL)
+ 
++# The generic clock functions, compiled into vgettimeofday.o as on arm64.
++CFLAGS_vgettimeofday.o := -include $(c-gettimeofday-y) -DBUILD_VDSO \
++	-DDISABLE_BRANCH_PROFILING -fno-builtin -fno-common
++CFLAGS_REMOVE_vgettimeofday.o = -Wmissing-prototypes -Wmissing-declarations \
++	-pg -fprofile-arcs -ftest-coverage
++
+ CFLAGS_REMOVE_vdso-note.o = -pg -fprofile-arcs -ftest-coverage
+ CFLAGS_REMOVE_sigreturn.o = -pg -fprofile-arcs -ftest-coverage
+ 
+diff --git a/arch/arm64/um/vdso/vdso.lds.S b/arch/arm64/um/vdso/vdso.lds.S
+index 9b0604256..e2737f7f7 100644
+--- a/arch/arm64/um/vdso/vdso.lds.S
++++ b/arch/arm64/um/vdso/vdso.lds.S
+@@ -3,19 +3,26 @@
+  * Linker script for the UML/arm64 vDSO.
+  *
+  * Deliberately minimal. The only thing UML's guest actually needs from a vDSO
+- * is __kernel_rt_sigreturn (see arch/arm64/um/signal.c); it exports no time
+- * functions, because a UML guest's clock_gettime is a syscall into the UML
+- * kernel, which is a function call, not a trap -- a vDSO fast path would save
+- * nothing and would have to be kept in sync with UML's timekeeping.
++ * is __kernel_rt_sigreturn (see arch/arm64/um/signal.c). Under the linoxs host
++ * it has the clock functions too: there a system call leaves a virtual
++ * machine, which costs some 60 times as much as reading the counter.
+  */
+ 
+ #include <asm/page.h>
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++#include <asm/vdso.h>
++#include <vdso/datapage.h>
++#endif
+ 
+ OUTPUT_FORMAT("elf64-littleaarch64", "elf64-bigaarch64", "elf64-littleaarch64")
+ OUTPUT_ARCH(aarch64)
+ 
+ SECTIONS
+ {
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++	VDSO_VVAR_SYMS
++#endif
++
+ 	/*
+ 	 * The vDSO is mapped as a single page by arch_setup_additional_pages(),
+ 	 * so everything must fit below PAGE_SIZE. PAGE_SIZE, not 4096: on a
+@@ -63,6 +70,11 @@ VERSION
+ 	LINUX_2.6.39 {
+ 	global:
+ 		__kernel_rt_sigreturn;
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++		__kernel_gettimeofday;
++		__kernel_clock_gettime;
++		__kernel_clock_getres;
++#endif
+ 	local: *;
+ 	};
+ }
+diff --git a/arch/arm64/um/vdso/vgettimeofday.c b/arch/arm64/um/vdso/vgettimeofday.c
+new file mode 100644
+index 000000000..9941c5b04
+--- /dev/null
++++ b/arch/arm64/um/vdso/vgettimeofday.c
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * ARM64 userspace implementations of gettimeofday() and similar.
++ *
++ * Copyright (C) 2018 ARM Limited
++ *
++ */
++
++int __kernel_clock_gettime(clockid_t clock, struct __kernel_timespec *ts);
++int __kernel_gettimeofday(struct __kernel_old_timeval *tv, struct timezone *tz);
++int __kernel_clock_getres(clockid_t clock_id, struct __kernel_timespec *res);
++
++int __kernel_clock_gettime(clockid_t clock,
++			   struct __kernel_timespec *ts)
++{
++	return __cvdso_clock_gettime(clock, ts);
++}
++
++int __kernel_gettimeofday(struct __kernel_old_timeval *tv,
++			  struct timezone *tz)
++{
++	return __cvdso_gettimeofday(tv, tz);
++}
++
++int __kernel_clock_getres(clockid_t clock_id,
++			  struct __kernel_timespec *res)
++{
++	return __cvdso_clock_getres(clock_id, res);
++}
+diff --git a/arch/arm64/um/vdso/vma.c b/arch/arm64/um/vdso/vma.c
+index 4d7f96153..1105ef090 100644
+--- a/arch/arm64/um/vdso/vma.c
++++ b/arch/arm64/um/vdso/vma.c
+@@ -12,8 +12,11 @@
+ #include <linux/mm.h>
+ #include <linux/init.h>
+ #include <linux/binfmts.h>
++#include <linux/vdso_datastore.h>
++#include <vdso/datapage.h>
+ #include <asm/page.h>
+ #include <asm/elf.h>
++#include <asm/vdso.h>
+ 
+ #include "vdso-offsets.h"
+ 
+@@ -49,6 +52,12 @@ static int __init init_vdso(void)
+ 
+ 	copy_page(page_address(um_vdso), vdso_start);
+ 
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++	/* STACK_TOP (asm/processor-generic.h) leaves room for these. */
++	BUILD_BUG_ON(VDSO_NR_PAGES != __VDSO_PAGES);
++	vdso_setup_data_pages();
++#endif
++
+ 	return 0;
+ }
+ subsys_initcall(init_vdso);
+@@ -70,6 +79,13 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
+ 				       VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC,
+ 				       &vdso_mapping);
+ 
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++	/* The code finds its data relative to itself, right below. */
++	if (!IS_ERR(vma))
++		vma = vdso_install_vvar_mapping(mm, um_vdso_addr -
++						VDSO_NR_PAGES * PAGE_SIZE);
++#endif
++
+ 	mmap_write_unlock(mm);
+ 
+ 	return IS_ERR(vma) ? PTR_ERR(vma) : 0;
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e59..188fe789e 100644
 --- a/arch/um/Kbuild
@@ -179,16 +465,18 @@ index 6cf0c1e59..188fe789e 100644
 +obj-y += os-Linux/
 +endif
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
-index 23be046b9..b62f3d6fd 100644
+index 23be046b9..7965c6db2 100644
 --- a/arch/um/Kconfig
 +++ b/arch/um/Kconfig
-@@ -143,6 +143,19 @@ config SMP
+@@ -143,6 +143,21 @@ config SMP
  	  across different processes, but remains limited within threads
  	  of the same process in userspace.
  
 +config UML_HOST_LINOXS
 +	bool "Run under the linoxs macOS host"
 +	depends on UML_ARM64 && !SMP
++	select HAVE_GENERIC_VDSO
++	select GENERIC_GETTIMEOFDAY
 +	help
 +	  Build the kernel as a position-independent ELF image with no libc,
 +	  to be loaded by the linoxs host program on macOS. The host-side code
@@ -563,6 +851,23 @@ index 629300821..aeb8ab0e8 100644
    .exit.data : { *(.exit.data) }
  
    .preinit_array : {
+diff --git a/arch/um/include/asm/processor-generic.h b/arch/um/include/asm/processor-generic.h
+index ee8e398f7..c1477fecf 100644
+--- a/arch/um/include/asm/processor-generic.h
++++ b/arch/um/include/asm/processor-generic.h
+@@ -58,7 +58,12 @@ extern unsigned long task_size;
+ extern unsigned long stacksizelim;
+ 
+ #define STACK_ROOM	(stacksizelim)
++#ifdef CONFIG_GENERIC_GETTIMEOFDAY
++/* The vDSO page at the top, VDSO_NR_PAGES (4) of its data, and a gap. */
++#define STACK_TOP	(TASK_SIZE - 6 * PAGE_SIZE)
++#else
+ #define STACK_TOP	(TASK_SIZE - 2 * PAGE_SIZE)
++#endif
+ #define STACK_TOP_MAX	STACK_TOP
+ 
+ /* This decides where the kernel will search for a free chunk of vm
 diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
 index 2e1a1b2d0..cd23af75a 100644
 --- a/arch/um/kernel/Makefile
@@ -688,6 +993,55 @@ index caef1deef..346bd44b7 100644
  	n = buffer_op((unsigned long) str, len, 0, strnlen_chunk, &count);
  	if (n == 0)
  		return count + 1;
+diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
+index b344a36b4..774ddbba1 100644
+--- a/arch/um/kernel/time.c
++++ b/arch/um/kernel/time.c
+@@ -23,6 +23,9 @@
+ #include <linux/time-internal.h>
+ #include <linux/um_timetravel.h>
+ #include <shared/init.h>
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/os_linoxs.h>
++#endif
+ 
+ #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
+ #include <linux/sched/clock.h>
+@@ -901,7 +904,11 @@ static u64 timer_read(struct clocksource *cs)
+ 		return time_travel_time / TIMER_MULTIPLIER;
+ 	}
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++	return os_counter();
++#else
+ 	return os_nsecs() / TIMER_MULTIPLIER;
++#endif
+ }
+ 
+ static struct clocksource timer_clocksource = {
+@@ -910,6 +917,10 @@ static struct clocksource timer_clocksource = {
+ 	.read		= timer_read,
+ 	.mask		= CLOCKSOURCE_MASK(64),
+ 	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
++#ifdef CONFIG_UML_HOST_LINOXS
++	/* os_counter() is what user space reads as CNTVCT_EL0. */
++	.vdso_clock_mode = VDSO_CLOCKMODE_ARCHTIMER,
++#endif
+ };
+ 
+ int um_setup_timer(void)
+@@ -944,7 +955,11 @@ static void __init um_timer_init(void)
+ 		return;
+ 	}
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++	err = clocksource_register_hz(&timer_clocksource, os_counter_hz());
++#else
+ 	err = clocksource_register_hz(&timer_clocksource, NSEC_PER_SEC/TIMER_MULTIPLIER);
++#endif
+ 	if (err) {
+ 		printk(KERN_ERR "clocksource_register_hz returned %d\n", err);
+ 		return;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
 index a7098d59a..e80cbcf2a 100644
 --- a/arch/um/kernel/um_arch.c

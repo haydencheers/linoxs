@@ -342,13 +342,14 @@ publishing.
 
 Exit: alpine, nginx, postgres and node images run unmodified.
 
-**Started 19 Dec 2026** (decision 0007). `linoxs run --image` pulls,
+**Met 19 Dec 2026** (decision 0007). `linoxs run --image` pulls,
 caches and unpacks an image and applies its config
-(`tools/m6/exit-test.sh`). The unmodified postgres:17 image runs as a
-server behind a published port. Start to exit of `true` in an image
+(`tools/m6/exit-test.sh`). The unmodified alpine:3, nginx:latest,
+postgres:17 and node:22 images run; nginx and postgres as servers behind
+published ports (plan 6.4). Start to exit of `true` in an image
 already in the store, 10 runs each: debian:13 median 0.31 s, postgres:17
-0.41 s (wall clock, M4 Pro, macOS 26.7.3). Not yet run: alpine, nginx and
-node. No namespaces or cgroups yet.
+0.41 s (wall clock, M4 Pro, macOS 26.7.3). No namespaces or cgroups
+yet.
 
 ### M7: Multiple vCPUs, then performance
 

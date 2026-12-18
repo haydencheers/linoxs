@@ -93,7 +93,7 @@ exit codes, host directories and outbound networking.
 | 5.3 | Message instead of silent SIGSEGV for a misaligned ELF | Claude | | done: exec fails with ENOEXEC (ELIBBAD for the interpreter) and a kernel message; `linoxs run` says the program is built for smaller pages, exit 126 |
 | 5.4 | LTP syscall, mm and IPC suites | Claude | | done: `docs/m5-ltp.md`. 1268/1626 pass, same as a 4 KiB reference VM; nothing that passes there fails on linoxs; 0 kernel crashes. Fixed user CPU-time accounting, syscall(-1) and unknown syscall numbers, `strnlen_user` on fault; fanotify and landlock enabled |
 
-## M6: container images (in progress)
+## M6: container images (exit met 19 Dec 2026)
 
 Exit: alpine, nginx, postgres and node images run unmodified with
 `linoxs run --image`.
@@ -103,7 +103,7 @@ Exit: alpine, nginx, postgres and node images run unmodified with
 | 6.1 | Image store: pull, digests, cache, `load`, `images` | Claude | | done: decision 0007, `image/linoxs-image.swift` |
 | 6.2 | Unpack layers into an ext4 file in a linoxs guest | Claude | 6.1 | done: `guest/unpack/`. debian:13, eclipse-temurin:21 and postgres:17 match Apple `container` file by file (type, mode, owner, links, sha256) |
 | 6.3 | `linoxs run --image` with the image's config | Claude | 6.2 | done: `tools/m6/exit-test.sh` 10/10 |
-| 6.4 | Exit images from Docker Hub | Claude | download OK from the owner (alpine, nginx, node) | postgres:17 done (from a local copy): server, published port, SQL, clean shutdown |
+| 6.4 | Exit images | Claude | | done: alpine:3 (`apk add curl`, HTTPS), nginx:latest (300/300 requests through `-p`, clean shutdown), node:22 (workers, zlib, HTTP, WebAssembly, npm), pulled from Docker Hub by linoxs; postgres:17 from a local copy (server, `-p`, SQL, clean shutdown) |
 | 6.5 | 16 KiB sweep over popular images (`docs/m5-16k-compat.md`, next step 2) | Claude | 6.4 | not started |
 | 6.6 | Namespaces and cgroups; try stock runc (shared with B.2) | Claude | 6.3 | not started |
 | 6.7 | Remove images and unused layers; registry logins | Claude | 6.1 | not started |

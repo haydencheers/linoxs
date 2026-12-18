@@ -35,14 +35,19 @@ static const char *usage_text =
 	"Run a Linux arm64 program under linoxs.\n"
 	"\n"
 	"  -v, --volume HOST:GUEST[:ro]  make a host directory visible inside\n"
-	"  -e, --env NAME=VALUE          set a variable for the program\n"
+	"  -e, --env NAME[=VALUE]        set a variable for the program (NAME\n"
+	"                                alone: its value here, if set)\n"
+	"      --env-file FILE           variables from FILE, one NAME[=VALUE]\n"
+	"                                per line, as docker --env-file\n"
 	"  -w, --workdir DIR             working directory inside (default: the\n"
 	"                                current directory, which is mounted at the\n"
 	"                                same path)\n"
 	"      --no-cwd                  do not mount the current directory\n"
 	"      --root DIR                host directory with a Linux root file\n"
 	"                                system (for dynamically linked programs);\n"
-	"                                writes go to memory, not to DIR\n"
+	"                                writes go to memory, not to DIR; its\n"
+	"                                image's variables (DIR/.linoxs/env)\n"
+	"                                are set first\n"
 	"  -p, --publish [ADDR:]HOST:GUEST[/tcp|/udp]\n"
 	"                                forward port HOST on ADDR (default\n"
 	"                                127.0.0.1; 0.0.0.0 = all interfaces)\n"
@@ -186,9 +191,65 @@ static char *find_file(const char *env, const char *exe_dir, const char *rel)
 	return absolute(p);
 }
 
+/*
+ * Set NAME=VALUE in an environment list, replacing NAME if it is there.
+ * A bare NAME takes the value from our own environment, or is left out
+ * if we have none (docker run's -e NAME and --env-file rule).
+ */
+static void env_set(struct list *l, const char *kv, const char *what)
+{
+	const char *eq = strchr(kv, '=');
+	size_t n = eq ? (size_t)(eq - kv) : strlen(kv);
+
+	if (!n || strcspn(kv, " \t") < n)
+		fail("%s %s: want NAME=VALUE", what, kv);
+	if (!eq) {
+		const char *v = getenv(kv);
+		if (!v)
+			return;
+		kv = xasprintf("%s=%s", kv, v);
+	}
+	for (int k = 0; k < l->n; k++)
+		if (!strncmp(l->v[k], kv, n + 1)) {
+			l->v[k] = (char *)kv;
+			return;
+		}
+	add(l, kv);
+}
+
+/* docker's env-file format: NAME=VALUE or NAME per line, taken literally
+ * (no quotes or expansion); blank lines and lines starting with # skipped. */
+static void env_file(struct list *l, const char *path)
+{
+	FILE *f = fopen(path, "r");
+	char line[8192];
+	int ln = 0;
+
+	if (!f)
+		fail("--env-file %s: %s", path, strerror(errno));
+	while (fgets(line, sizeof(line), f)) {
+		ln++;
+		size_t len = strlen(line);
+		if (len && line[len - 1] == '\n')
+			line[--len] = 0;
+		else if (!feof(f))
+			fail("%s:%d: line too long", path, ln);
+		if (len && line[len - 1] == '\r')
+			line[--len] = 0;
+		char *p = line;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (!*p || *p == '#')
+			continue;
+		env_set(l, strdup(p), xasprintf("%s:%d:", path, ln));
+	}
+	fclose(f);
+}
+
 static int run(int argc, char **argv)
 {
 	struct list vols = { 0 }, env = { 0 }, args = { 0 }, ports = { 0 };
+	struct list env_files = { 0 };
 	const char *mem = "512M", *root = NULL, *workdir = NULL;
 	int no_cwd = 0, debug = 0, no_net = 0, i;
 
@@ -202,6 +263,8 @@ static int run(int argc, char **argv)
 			add(&vols, VALUE());
 		} else if (!strcmp(a, "-e") || !strcmp(a, "--env")) {
 			add(&env, VALUE());
+		} else if (!strcmp(a, "--env-file")) {
+			add(&env_files, VALUE());
 		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
 			workdir = VALUE();
 		} else if (!strcmp(a, "-p") || !strcmp(a, "--publish")) {
@@ -289,24 +352,30 @@ static int run(int argc, char **argv)
 	for (int k = i + 1; k < argc; k++)
 		add(&args, argv[k]);
 
-	/* The program's environment: a small default plus -e */
+	/*
+	 * The program's environment, later entries replacing earlier ones
+	 * with the same name, as docker run does:
+	 *   a default PATH and HOME (and TERM on a terminal);
+	 *   the root's image environment, ROOT/.linoxs/env, written by
+	 *     tools/m5/make-root.sh from the image's config (an image's
+	 *     PATH often adds its own directories, e.g. /opt/java/openjdk/bin);
+	 *   --env-file files, in order;
+	 *   -e, in order.
+	 */
 	struct list envv = { 0 };
-	int have_path = 0, have_home = 0, have_term = 0;
-	for (int k = 0; k < env.n; k++) {
-		if (!strchr(env.v[k], '='))
-			fail("--env %s: want NAME=VALUE", env.v[k]);
-		have_path |= !strncmp(env.v[k], "PATH=", 5);
-		have_home |= !strncmp(env.v[k], "HOME=", 5);
-		have_term |= !strncmp(env.v[k], "TERM=", 5);
+	env_set(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "");
+	env_set(&envv, "HOME=/root", "");
+	if (getenv("TERM") && isatty(1))
+		env_set(&envv, xasprintf("TERM=%s", getenv("TERM")), "");
+	if (root) {
+		char *img = xasprintf("%s/.linoxs/env", root);
+		if (!access(img, F_OK))
+			env_file(&envv, img);
 	}
-	if (!have_path)
-		add(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-	if (!have_home)
-		add(&envv, "HOME=/root");
-	if (!have_term && getenv("TERM") && isatty(1))
-		add(&envv, xasprintf("TERM=%s", getenv("TERM")));
+	for (int k = 0; k < env_files.n; k++)
+		env_file(&envv, env_files.v[k]);
 	for (int k = 0; k < env.n; k++)
-		add(&envv, env.v[k]);
+		env_set(&envv, env.v[k], "--env");
 
 	/* The kernel command line */
 	struct buf cmd = { 0 };

@@ -56,11 +56,11 @@ Three Linux-only pieces carry this, and macOS has none of them:
 | UML function(s) | Linux mechanism | macOS: what exists | Plan |
 |---|---|---|---|
 | `os_timer_create`, `os_timer_set_interval`, `os_timer_one_shot`, `os_timer_disable` (`time.c`) | `timer_create(CLOCK_MONOTONIC)` with `SIGEV_THREAD_ID`: a POSIX timer that signals one thread | No `timer_create` in the SDK. kqueue `EVFILT_TIMER` with `NOTE_NSECONDS`, or a dispatch timer source [V] | Timer thread: kqueue timer → `pthread_kill(cpu_thread, SIGALRM)` when the CPU is in kernel code, or `hv_vcpus_exit` when it is in guest code. M |
-| `os_idle_sleep`, `os_idle_prepare` | `signalfd` (the code says `sigsuspend` is not good enough here) | No `signalfd`. kqueue `EVFILT_SIGNAL` [V] | Idle = `kevent()` on one kqueue holding the timer, I/O fds and signals. Find out why `sigsuspend` was rejected first. M |
+| `os_idle_sleep`, `os_idle_prepare` | `signalfd`, only because the SMP IPI is a real-time signal carrying data, which `sigsuspend` cannot flag (comment in `time.c`) [V] | No `signalfd`. kqueue `EVFILT_SIGNAL` exists but only fires for signals sent to the *process*, not to a thread (`man kqueue`) [V], so it cannot see a `pthread_kill` | With `CONFIG_SMP=n` the reason for `signalfd` disappears. Idle = `kevent()` on one kqueue holding the timer, the I/O fds and an `EVFILT_USER` event that other threads trigger to wake the CPU. M |
 | `os_set_fd_async`, `os_clear_fd_async`, `add_sigio_fd`, `ignore_sigio_fd`, `maybe_sigio_broken`, `sigio_broken`, `os_check_bugs` (`file.c`, `sigio.c`) | `O_ASYNC` + `F_SETSIG` + `F_SETOWN`: SIGIO when an fd is ready | `O_ASYNC`/`F_SETOWN` exist for some fd types; **no `F_SETSIG`** [V] | Drop SIGIO entirely. One I/O thread waits in `kevent`, then raises the IRQ the same way as the timer. UML already has a "SIGIO is broken" fallback path that uses a helper thread; start from that. M |
-| `os_setup_epoll`, `os_add/mod/del_epoll_fd`, `os_waiting_for_events_epoll`, `os_epoll_triggered`, `os_epoll_get_data_pointer`, `os_event_mask`, `os_close_epoll_fd`, `os_set_ioignore` (`irq.c`) | epoll | kqueue `EVFILT_READ`/`EVFILT_WRITE` | Straight port. Check edge- vs level-triggered use. S |
+| `os_setup_epoll`, `os_add/mod/del_epoll_fd`, `os_waiting_for_events_epoll`, `os_epoll_triggered`, `os_epoll_get_data_pointer`, `os_event_mask`, `os_close_epoll_fd`, `os_set_ioignore` (`irq.c`) | epoll, always edge-triggered (`EPOLLET` in `irq.c` and `sigio.c`) [V] | kqueue `EVFILT_READ`/`EVFILT_WRITE` with `EV_CLEAR` | Straight port. `EPOLLRDHUP`/`EPOLLPRI` map to `EV_EOF` and nothing respectively. S |
 | `set_handler`, `change_sig`, `block_signals`, `unblock_signals`, `um_get_signals`, `um_set_signals`, `*_hard`, `*_trace`, `set_sigstack`, `timer_set_signal_handler`, `send_sigio_to_self`, `mark_sigio_pending`, `deliver_alarm`, `register_pm_wake_signal` (`signal.c`) | `sigaction`, `sigprocmask`, `sigaltstack`, `SIGRTMIN` | All POSIX parts exist; no real-time signals worth relying on [I] | Keep the "IRQs are signals on the CPU thread" model for M2, since all of UML's `local_irq_*` logic assumes it. Remove any `SIGRTMIN` use. M |
-| `os_nsecs`, `os_persistent_clock_emulation` | `clock_gettime` | `clock_gettime`, `mach_absolute_time`, `clock_gettime_nsec_np` | Use `CLOCK_UPTIME_RAW` for monotonic. macOS `CLOCK_MONOTONIC` keeps counting across sleep; Linux's does not [I, check]. S |
+| `os_nsecs`, `os_persistent_clock_emulation` | `clock_gettime` | `clock_gettime`, `mach_absolute_time`, `clock_gettime_nsec_np` | Use `CLOCK_UPTIME_RAW` for monotonic: macOS `CLOCK_MONOTONIC` "will continue to increment while the system is asleep", `CLOCK_UPTIME_RAW` does not (`man clock_gettime`) [V], matching Linux `CLOCK_MONOTONIC`. S |
 | `os_init_smp`, `os_start_cpu_thread`, `os_send_ipi`, ... (`smp.c`) | `pthread_create`, `pthread_sigqueue` | `pthread_kill` (no value payload) | Not needed until M7: build with `CONFIG_SMP=n`. |
 
 ### Memory (M)
@@ -136,11 +136,14 @@ Ordered by what blocks a boot to "VFS: mounted root":
 
 Not needed for M2: skas (replaced in M3), SMP, networking, hostfs, rtc.
 
-## Open items to check
+## Open items
 
-- Why `os_idle_sleep` uses `signalfd` instead of `sigsuspend` (comment in
-  `time.c`, around line 122).
-- Whether UML's epoll use is edge- or level-triggered.
-- macOS `CLOCK_MONOTONIC` behaviour across sleep vs Linux.
-- Whether `EVFILT_SIGNAL` reports signals that are blocked (it is documented
-  for ignored signals).
+Resolved 18 Dec 2026, folded into the tables above:
+
+- `signalfd` in idle sleep exists only for the SMP IPI signal.
+- UML's epoll use is edge-triggered throughout.
+- macOS `CLOCK_MONOTONIC` counts sleep; use `CLOCK_UPTIME_RAW`.
+- `EVFILT_SIGNAL` is process-directed only, so thread wake-ups go through
+  `EVFILT_USER`.
+
+None open.

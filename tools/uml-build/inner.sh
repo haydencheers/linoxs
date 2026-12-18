@@ -1,0 +1,68 @@
+# Runs inside an arm64 Debian 12 container (see build.sh). Builds the pinned
+# arm64 UML port, makes an Alpine ext4 root and boots it once.
+# /work is a host directory, so the source and build survive between runs.
+set -eu
+
+COMMIT=32e5e10b81d8882bdaf77b71e4106a941840c750
+ALPINE=https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.0-aarch64.tar.gz
+JOBS=${JOBS:-$(nproc)}
+cd /work
+
+echo "== packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+	clang lld llvm make bc flex bison libc6-dev ca-certificates curl \
+	e2fsprogs xz-utils perl python3 >/dev/null
+
+if [ ! -f src/.complete ]; then
+	echo "== source $COMMIT"
+	rm -rf src && mkdir src
+	curl -fsSL "https://codeload.github.com/zalexdev/linux-um-arm64/tar.gz/$COMMIT" |
+		tar -xz -C src --strip-components=1
+	touch src/.complete
+fi
+
+echo "== build (-j$JOBS)"
+cd src
+[ -f .config ] || make ARCH=um SUBARCH=arm64 LLVM=1 defconfig >/dev/null
+make ARCH=um SUBARCH=arm64 LLVM=1 -j"$JOBS" >/work/build.log 2>&1 ||
+	{ tail -30 /work/build.log; exit 1; }
+cp linux /work/linux
+file /work/linux || true
+cd /work
+
+if [ ! -f alpine.ext4 ]; then
+	echo "== rootfs"
+	rm -rf rootfs && mkdir rootfs
+	curl -fsSL "$ALPINE" | tar -xz -C rootfs
+	cat >rootfs/linoxs-init <<'EOF'
+#!/bin/sh
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs tmp /tmp
+echo "UML_BOOT_OK"
+uname -a
+# fork, exec, pipe, signal, exit status
+n=$(seq 1 1000 | sh -c 'cat | wc -l')
+[ "$n" = 1000 ] && echo "PIPE_OK" || echo "PIPE_BAD $n"
+sh -c 'kill -TERM $$'; [ $? = 143 ] && echo "SIGNAL_OK" || echo "SIGNAL_BAD"
+echo "PAGESIZE $(getconf PAGESIZE 2>/dev/null || echo ?)"
+poweroff -f
+EOF
+	chmod +x rootfs/linoxs-init
+	mkfs.ext4 -q -d rootfs alpine.ext4 256M
+fi
+
+echo "== boot"
+# UML wants its RAM file on tmpfs; /dev/shm may be too small in a container.
+export TMPDIR=/tmp
+timeout 180 ./linux mem=512M ubd0=alpine.ext4 root=/dev/ubda rw \
+	init=/linoxs-init con=null con0=null,fd:1 seccomp=on >boot.log 2>&1 || true
+grep -E 'UML_BOOT_OK|_OK|_BAD|PAGESIZE|Linux version' boot.log || true
+if grep -q UML_BOOT_OK boot.log; then
+	echo "VERDICT PASS"
+else
+	tail -30 boot.log
+	echo "VERDICT FAIL"
+fi

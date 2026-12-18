@@ -11,4 +11,5 @@ Status: **M0, research only.** Nothing runs yet.
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
 - [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`
 - [Decisions](docs/decisions/)
+- [Plan](docs/plan.md): M0 tasks, who does what, status
 - [Machine setup](docs/dev-setup.md)

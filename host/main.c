@@ -18,6 +18,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
 
 #include "os-darwin/internal.h"
 
@@ -95,6 +97,30 @@ static char **argv_in_range(int argc, char **argv)
 	return out;
 }
 
+/*
+ * hostfs keeps a host fd open for every guest file it has open or cached,
+ * so a guest that touches many files (dpkg reading its .list files) runs
+ * past Terminal's default soft limit of 256. Raise the soft limit to the
+ * most the system allows this process.
+ */
+static void raise_fd_limit(void)
+{
+	struct rlimit rl;
+	int max = 0;
+	size_t len = sizeof(max);
+
+	if (getrlimit(RLIMIT_NOFILE, &rl))
+		return;
+	rlim_t want = rl.rlim_max;
+	if (!sysctlbyname("kern.maxfilesperproc", &max, &len, NULL, 0) &&
+	    max > 0 && (rlim_t)max < want)
+		want = (rlim_t)max;
+	if (want > rl.rlim_cur) {
+		rl.rlim_cur = want;
+		setrlimit(RLIMIT_NOFILE, &rl);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *kernel = getenv("LINOXS_KERNEL");
@@ -106,6 +132,7 @@ int main(int argc, char **argv)
 
 	if (!kernel)
 		kernel = "build/uml-linoxs/linux.elf";
+	raise_fd_limit();
 
 	kargv = calloc(argc + 1, sizeof(char *));
 	kargv[kargc++] = "linux";

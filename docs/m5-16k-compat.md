@@ -100,9 +100,11 @@ aligned, so only running it finds this class.
 
 ## Next steps
 
-1. Make the misaligned case say why it fails instead of a silent SIGSEGV
-   (the kernel can check the alignment in `binfmt_elf` and print a
-   message).
+1. Done (plan 5.3): the kernel refuses a misaligned program before the
+   point of no return (ENOEXEC, or ELIBBAD for its interpreter) and logs
+   the segment; `linoxs run` prints "built for smaller pages than
+   linoxs's 16 KiB" and exits 126. Guest init no longer uses `execvpe`,
+   whose ENOEXEC fallback ran the binary through /bin/sh.
 2. At M6, repeat the sweep on popular images (alpine, nginx, postgres,
    node, python, redis, and common Rust CLI images).
 3. Return to 4 KiB pages (`docs/m5-4k-pages.md`) only if 2 finds a real

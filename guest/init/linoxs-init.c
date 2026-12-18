@@ -185,6 +185,100 @@ static void setup_stdio(void)
 	}
 }
 
+/* 1 if path is an ELF file with a PT_LOAD the kernel cannot map at this
+ * page size (p_vaddr and p_offset disagree modulo the page size): built
+ * for smaller pages. The kernel refuses it with ENOEXEC (fs/binfmt_elf.c,
+ * linoxs check); this lets us say why. */
+static int elf_misaligned(const char *path)
+{
+	unsigned char eh[64], ph[56];
+	long page = sysconf(_SC_PAGESIZE);
+	int fd = open(path, O_RDONLY | O_CLOEXEC), bad = 0;
+
+	if (fd < 0)
+		return 0;
+	if (pread(fd, eh, sizeof(eh), 0) == sizeof(eh) && !memcmp(eh, "\177ELF", 4) &&
+	    eh[4] == 2) {
+		unsigned long long phoff = *(unsigned long long *)(eh + 32);
+		unsigned phentsize = *(unsigned short *)(eh + 54), phnum = *(unsigned short *)(eh + 56);
+		for (unsigned i = 0; i < phnum && !bad; i++) {
+			if (pread(fd, ph, sizeof(ph), (off_t)(phoff + (unsigned long long)i * phentsize)) != sizeof(ph))
+				break;
+			if (*(unsigned *)ph == 1) {	/* PT_LOAD */
+				unsigned long long off = *(unsigned long long *)(ph + 8);
+				unsigned long long va = *(unsigned long long *)(ph + 16);
+				bad = ((va - off) & (unsigned long long)(page - 1)) != 0;
+			}
+		}
+	}
+	close(fd);
+	return bad;
+}
+
+/* The path exec_prog last tried, for error messages. */
+static char exec_path[4096];
+
+/* execve with a PATH search, like execvpe, except that an ELF file that
+ * fails with ENOEXEC is reported, not run as a shell script (execvpe's
+ * fallback would feed the binary to /bin/sh). Scripts without #! still
+ * run with /bin/sh. Returns only on failure, with errno set. */
+static void exec_one(const char *path, char **argv, char **env)
+{
+	snprintf(exec_path, sizeof(exec_path), "%s", path);
+	execve(path, argv, env);
+	if (errno == ENOEXEC) {
+		char magic[4] = { 0 };
+		int fd = open(path, O_RDONLY | O_CLOEXEC);
+		int elf = fd >= 0 && read(fd, magic, 4) == 4 && !memcmp(magic, "\177ELF", 4);
+		if (fd >= 0)
+			close(fd);
+		if (!elf) {
+			int n = 0;
+			while (argv[n])
+				n++;
+			char **sv = calloc(n + 2, sizeof(*sv));
+			sv[0] = "/bin/sh";
+			sv[1] = (char *)path;
+			for (int i = 1; i <= n; i++)
+				sv[i + 1] = argv[i];
+			execve("/bin/sh", sv, env);
+		}
+		errno = ENOEXEC;
+	}
+}
+
+static void exec_prog(char **argv, char **env)
+{
+	const char *path = NULL;
+	int eacces = 0;
+
+	if (strchr(argv[0], '/')) {
+		exec_one(argv[0], argv, env);
+		return;
+	}
+	for (char **e = env; *e; e++)
+		if (!strncmp(*e, "PATH=", 5))
+			path = *e + 5;
+	if (!path)
+		path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+	for (const char *p = path;; ) {
+		const char *c = strchr(p, ':');
+		size_t n = c ? (size_t)(c - p) : strlen(p);
+		char buf[4096];
+		snprintf(buf, sizeof(buf), "%.*s%s%s", (int)n, p, n ? "/" : "", argv[0]);
+		exec_one(buf, argv, env);
+		if (errno == EACCES)
+			eacces = 1;
+		else if (errno != ENOENT && errno != ENOTDIR)
+			return;		/* found but failed: report this one */
+		if (!c)
+			break;
+		p = c + 1;
+	}
+	snprintf(exec_path, sizeof(exec_path), "%s", argv[0]);
+	errno = eacces ? EACCES : ENOENT;
+}
+
 /* The ELF interpreter (PT_INTERP) a program asks for, if any. */
 static int elf_interp(const char *path, char *out, size_t len)
 {
@@ -404,19 +498,31 @@ int main(void)
 		if (isatty(0))
 			ioctl(0, TIOCSCTTY, 1);
 		say("exec %s", argv[0]);
-		execvpe(argv[0], argv, env);
+		exec_prog(argv, env);
 		int e = errno;
 		write(pfd[1], &e, sizeof(e));
+		write(pfd[1], exec_path, strlen(exec_path) + 1);
 		_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
 	}
 	close(pfd[1]);
 	int e;
 	if (read(pfd[0], &e, sizeof(e)) == sizeof(e)) {
-		char interp[256];
-		if (e == ENOENT && elf_interp(argv[0], interp, sizeof(interp)) &&
+		char interp[256], tried[4096] = "";
+		ssize_t tn = read(pfd[0], tried, sizeof(tried) - 1);
+		const char *prog = tn > 0 ? tried : argv[0];
+		if (e == ENOENT && elf_interp(prog, interp, sizeof(interp)) &&
 		    access(interp, F_OK))
 			fprintf(stderr, "linoxs: %s: needs %s, which is not in the "
 				"guest's root (give one with --root)\n", argv[0], interp);
+		else if (e == ENOEXEC && elf_misaligned(prog))
+			fprintf(stderr, "linoxs: %s: built for smaller pages than "
+				"linoxs's %ld KiB (link with -z max-page-size=65536)\n",
+				argv[0], sysconf(_SC_PAGESIZE) / 1024);
+		else if (e == ELIBBAD && elf_interp(prog, interp, sizeof(interp)) &&
+			 elf_misaligned(interp))
+			fprintf(stderr, "linoxs: %s: its interpreter %s is built for "
+				"smaller pages than linoxs's %ld KiB\n", argv[0], interp,
+				sysconf(_SC_PAGESIZE) / 1024);
 		else
 			fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
 	}

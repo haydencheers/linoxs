@@ -90,8 +90,8 @@ exit codes, host directories and outbound networking.
 |---|---|---|---|---|
 | 5.1 | 4 KiB guest pages spike | Claude | | stopped at kernel vmalloc mappings; design in `docs/m5-4k-pages.md` |
 | 5.2 | Measure 16 KiB compatibility first (owner, 19 Dec 2026) | Claude | | done: `docs/m5-16k-compat.md`. 1 failure in 2 wide roots (Alpine `fd`, jemalloc built for 4 KiB); 4 unrelated linoxs bugs found and fixed |
-| 5.3 | Message instead of silent SIGSEGV for a misaligned ELF | Claude | | next |
-| 5.4 | LTP syscall, mm and IPC suites | Claude | | not started |
+| 5.3 | Message instead of silent SIGSEGV for a misaligned ELF | Claude | | done: exec fails with ENOEXEC (ELIBBAD for the interpreter) and a kernel message; `linoxs run` says the program is built for smaller pages, exit 126 |
+| 5.4 | LTP syscall, mm and IPC suites | Claude | | in progress |
 
 ## Later (sketch only, not scaffolded)
 

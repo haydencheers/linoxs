@@ -16,10 +16,10 @@ index 9f128e5bd..c0c220693 100644
  ELF_ARCH	:= aarch64
  ELF_FORMAT	:= elf64-littleaarch64
 diff --git a/arch/arm64/um/Makefile b/arch/arm64/um/Makefile
-index 751ffdb72..375199dbf 100644
+index 751ffdb72..349f7b256 100644
 --- a/arch/arm64/um/Makefile
 +++ b/arch/arm64/um/Makefile
-@@ -4,9 +4,14 @@
+@@ -4,9 +4,19 @@
  #
  
  obj-y = bugs.o cpuinfo.o delay.o fault.o mem.o ptrace.o \
@@ -33,9 +33,88 @@ index 751ffdb72..375199dbf 100644
 +ifndef CONFIG_UML_HOST_LINOXS
 +obj-y += stub_segv.o os-Linux/
 +endif
++
++# Fast string routines, the parent architecture's (asm/string.h).
++subarch-$(CONFIG_UML_HOST_LINOXS) += ../lib/memcpy.o ../lib/memset.o \
++	../lib/memcmp.o ../lib/memchr.o ../lib/strcmp.o ../lib/strncmp.o \
++	../lib/strlen.o ../lib/strnlen.o
  
  # Module loading is the parent architecture's, reused rather than reimplemented.
  # The relocation types, the PLT veneers and the immediate-field encoders are
+diff --git a/arch/arm64/um/asm/assembler.h b/arch/arm64/um/asm/assembler.h
+new file mode 100644
+index 000000000..384201d47
+--- /dev/null
++++ b/arch/arm64/um/asm/assembler.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * The little of arch/arm64/include/asm/assembler.h that the string routines
++ * reused from arch/arm64/lib need. The rest of it is for EL1.
++ */
++#ifndef __UM_ARM64_ASSEMBLER_H
++#define __UM_ARM64_ASSEMBLER_H
++
++#include <linux/export.h>
++
++#define EXPORT_SYMBOL_NOKASAN(name)	EXPORT_SYMBOL(name)
++
++#ifdef CONFIG_CPU_BIG_ENDIAN
++#define CPU_BE(code...) code
++#define CPU_LE(code...)
++#else
++#define CPU_BE(code...)
++#define CPU_LE(code...) code
++#endif
++
++#endif /* __UM_ARM64_ASSEMBLER_H */
+diff --git a/arch/arm64/um/asm/mte-def.h b/arch/arm64/um/asm/mte-def.h
+new file mode 100644
+index 000000000..4321953ad
+--- /dev/null
++++ b/arch/arm64/um/asm/mte-def.h
+@@ -0,0 +1,6 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* For arch/arm64/lib/strlen.S, which uses it only with KASAN_HW_TAGS. */
++#ifndef __UM_ARM64_MTE_DEF_H
++#define __UM_ARM64_MTE_DEF_H
++#define MTE_GRANULE_SIZE	16
++#endif
+diff --git a/arch/arm64/um/asm/string.h b/arch/arm64/um/asm/string.h
+index 437043633..2d68542dc 100644
+--- a/arch/arm64/um/asm/string.h
++++ b/arch/arm64/um/asm/string.h
+@@ -66,4 +66,30 @@ int strncmp(const char *, const char *, __kernel_size_t);
+ __kernel_size_t strnlen(const char *, __kernel_size_t);
+ #endif
+ 
++/*
++ * Under the linoxs host no libc is linked in, so nothing above applies: use
++ * arch/arm64/lib's routines (see ../Makefile). lib/string.c's memcpy moves a
++ * byte at a time, and every copy between kernel and user space is a memcpy.
++ */
++#ifdef CONFIG_UML_HOST_LINOXS
++#define __HAVE_ARCH_MEMCPY
++#define __HAVE_ARCH_MEMSET
++#define __HAVE_ARCH_MEMMOVE
++#define __HAVE_ARCH_MEMCMP
++#define __HAVE_ARCH_MEMCHR
++#define __HAVE_ARCH_STRCMP
++#define __HAVE_ARCH_STRNCMP
++#define __HAVE_ARCH_STRLEN
++#define __HAVE_ARCH_STRNLEN
++void *memcpy(void *, const void *, __kernel_size_t);
++void *memset(void *, int, __kernel_size_t);
++void *memmove(void *, const void *, __kernel_size_t);
++int memcmp(const void *, const void *, __kernel_size_t);
++void *memchr(const void *, int, __kernel_size_t);
++int strcmp(const char *, const char *);
++int strncmp(const char *, const char *, __kernel_size_t);
++__kernel_size_t strlen(const char *);
++__kernel_size_t strnlen(const char *, __kernel_size_t);
++#endif
++
+ #endif /* __UM_ARM64_STRING_H */
 diff --git a/arch/arm64/um/cpuinfo.c b/arch/arm64/um/cpuinfo.c
 index e4b5b2207..0301f2af1 100644
 --- a/arch/arm64/um/cpuinfo.c

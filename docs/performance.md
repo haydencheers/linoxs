@@ -76,14 +76,37 @@ Limits of these figures:
    750 ns is macOS's own cost for that (M1). This is the design's known
    price. The way out is fewer trips, above all for reading the clock, which
    Linux normally answers without one (P.4).
-2. **Copying data between kernel and program** runs at about 3.4 GB/s where
-   Apple container reaches 28. That is inferred from `read_64KiB_dev_zero`,
-   and it caps file reads, loopback and large web responses alike. The cause
-   is not known yet (P.3).
+2. **Copying data between kernel and program** ran at about 3.4 GB/s where
+   Apple container reaches 28, and held back file reads, loopback and large
+   web responses. **Found and fixed the same day (P.3), see below;** the
+   tables above are from before.
 3. **Published ports** go through the userspace NAT, a packet of at most
    1,500 bytes at a time (P.5).
-4. **New processes and fresh memory** cost two to three times as much, as
-   linoxs fills the CPU's page tables on demand (decision 0002).
+4. **New processes and fresh memory** cost two to three times as much. Most
+   of that was the same slow copying and clearing of pages.
+
+## After the copy fix
+
+The kernel's `memcpy` moved one byte at a time: the arm64 port of UML does
+not build Linux's own arm64 routines and fell back to the generic C ones.
+They are now used (`arch/arm64/lib`). Old and new kernel, three alternating
+rounds on the same Mac (`results/perf/2026-12-19-copy/`):
+
+| | Before | After | |
+|---|---:|---:|---:|
+| Read a cached file (image) | 3.8 GB/s | 25.8 GB/s | 6.9x |
+| Read a cached file (Mac directory) | 3.9 GB/s | 42.6 GB/s | 10.8x |
+| Loopback TCP | 14.7 Gbit/s | 123 Gbit/s | 8.4x |
+| First use of 256 MiB of memory | 127 ms | 50 ms | 2.5x |
+| fork, exec, wait | 380 us | 147 us | 2.6x |
+| nginx, 1 MB page | 1,878/s | 3,585/s | 1.9x |
+| git commit, 2,000 files | 165 ms | 89 ms | 1.9x |
+| PostgreSQL, load | 346 ms | 240 ms | 1.4x |
+| nginx, 1 KB page | 45,740/s | 50,542/s | 1.1x |
+| Redis SET | 61,728/s | 63,191/s | 1.0x |
+
+Small requests hardly change: they are limited by the number of system
+calls, not by data.
 
 ## Carrick
 

@@ -401,27 +401,35 @@ index 8e8a8bf51..35db6a2f5 100644
 +#endif
  
 diff --git a/arch/um/include/asm/common.lds.S b/arch/um/include/asm/common.lds.S
-index 629300821..8f721a366 100644
+index 629300821..aeb8ab0e8 100644
 --- a/arch/um/include/asm/common.lds.S
 +++ b/arch/um/include/asm/common.lds.S
-@@ -74,6 +74,11 @@
+@@ -1,4 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
++#ifndef SEG_ALIGN	/* dyn.lds.S defines it; 16 KiB: the macOS host page */
++#define SEG_ALIGN 16384
++#endif
+ #include <asm-generic/vmlinux.lds.h>
+ 
+ /*
+@@ -74,6 +77,11 @@
    }
  
    . = ALIGN(4);
 +#ifdef CONFIG_UML_HOST_LINOXS
 +  /* The linoxs loader protects whole 16K host pages: keep this executable
 +     run of sections off the pages of the writable ones around it. */
-+  . = ALIGN(PAGE_SIZE);
++  . = ALIGN(SEG_ALIGN);
 +#endif
    .altinstructions : {
  	__alt_instructions = .;
  	*(.altinstructions)
-@@ -83,6 +88,9 @@
+@@ -83,6 +91,9 @@
    /* .exit.text is discard at runtime, not link time, to deal with references
       from .altinstructions and .eh_frame */
    .exit.text : { EXIT_TEXT }
 +#ifdef CONFIG_UML_HOST_LINOXS
-+  . = ALIGN(PAGE_SIZE);
++  . = ALIGN(SEG_ALIGN);
 +#endif
    .exit.data : { *(.exit.data) }
  
@@ -446,6 +454,50 @@ index 2e1a1b2d0..cd23af75a 100644
  include $(srctree)/arch/um/scripts/Makefile.rules
  
  targets := config.c config.tmp
+diff --git a/arch/um/kernel/dyn.lds.S b/arch/um/kernel/dyn.lds.S
+index cefd7e6f7..8ae05545a 100644
+--- a/arch/um/kernel/dyn.lds.S
++++ b/arch/um/kernel/dyn.lds.S
+@@ -12,17 +12,25 @@ VERSION {
+   };
+ }
+ 
++/* linoxs: W^X is applied per macOS host page (16 KiB), so executable
++ * sections start and end on one even when PAGE_SIZE is 4 KiB. */
++#ifdef CONFIG_UML_HOST_LINOXS
++#define SEG_ALIGN 16384
++#else
++#define SEG_ALIGN PAGE_SIZE
++#endif
++
+ SECTIONS
+ {
+   PROVIDE (__executable_start = START);
+   . = START + SIZEOF_HEADERS;
+   .interp         : { *(.interp) }
+   __binary_start = .;
+-  . = ALIGN((1 << CONFIG_PAGE_SHIFT));		/* Init code and data */
++  . = ALIGN(SEG_ALIGN);		/* Init code and data */
+   _text = .;
+   INIT_TEXT_SECTION(PAGE_SIZE)
+ 
+-  . = ALIGN(PAGE_SIZE);
++  . = ALIGN(SEG_ALIGN);
+ 
+   /* Read-only sections, merged into text segment: */
+   .hash           : { *(.hash) }
+@@ -82,9 +90,9 @@ SECTIONS
+     /* .gnu.warning sections are handled specially by elf32.em.  */
+     *(.gnu.warning)
+ 
+-    . = ALIGN(PAGE_SIZE);
++    . = ALIGN(SEG_ALIGN);
+   } =0x90909090
+-  . = ALIGN(PAGE_SIZE);
++  . = ALIGN(SEG_ALIGN);
+   .syscall_stub : {
+ 	__syscall_stub_start = .;
+ 	*(.__syscall_stub*)
 diff --git a/arch/um/kernel/ksyms.c b/arch/um/kernel/ksyms.c
 index 96314c31e..e9e2f2469 100644
 --- a/arch/um/kernel/ksyms.c

@@ -17,6 +17,7 @@
  */
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -61,12 +62,28 @@ int os_map_memory(void *virt, int fd, unsigned long long off, unsigned long len,
 	void *loc = mmap(virt, len, prot_of(r, w, x), MAP_SHARED | MAP_FIXED,
 			 fd, (off_t)off);
 
-	return loc == MAP_FAILED ? NEG_ERRNO() : 0;
+	if (loc == MAP_FAILED) {
+		int err = NEG_ERRNO();
+		/* LINOXS_TRACE_MAP=1: say which mapping the host refused (a
+		 * kernel that panics this early has no console yet) */
+		if (getenv("LINOXS_TRACE_MAP"))
+			fprintf(stderr, "linoxs: os_map_memory(%p, fd %d, off 0x%llx, "
+				"len 0x%lx, %c%c%c): %s\n", virt, fd, off, len,
+				r ? 'r' : '-', w ? 'w' : '-', x ? 'x' : '-',
+				strerror(errno));
+		return err;
+	}
+	return 0;
 }
 
 int os_protect_memory(void *addr, unsigned long len, int r, int w, int x)
 {
-	return mprotect(addr, len, prot_of(r, w, x)) < 0 ? NEG_ERRNO() : 0;
+	int ret = mprotect(addr, len, prot_of(r, w, x)) < 0 ? NEG_ERRNO() : 0;
+
+	if (getenv("LINOXS_TRACE_MAP"))	/* see os_map_memory */
+		fprintf(stderr, "linoxs: os_protect_memory(%p, len 0x%lx, %c%c%c): %d\n",
+			addr, len, r ? 'r' : '-', w ? 'w' : '-', x ? 'x' : '-', ret);
+	return ret;
 }
 
 int os_unmap_memory(void *addr, int len)

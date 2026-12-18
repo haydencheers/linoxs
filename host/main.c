@@ -142,6 +142,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "linoxs: %s\n", err);
 		return 1;
 	}
+	linoxs_klog_init(kernel, linoxs_image.base);
 
 	entry = (linoxs_kernel_entry_fn)linoxs_image.entry;
 	if (entry(&linoxs_downcalls, &linoxs_up) || !linoxs_up ||

@@ -84,6 +84,12 @@ exit codes, host directories and outbound networking.
 | 4.5 | eth0 datapath (kernel driver, socketpair, init config) | Claude | 4.2 | done: ping to `tools/m4/netpeer` |
 | 4.6 | Userspace NAT `linoxs-net` (libslirp), outbound TCP/UDP/DNS, `-p` | Claude | owner: install libslirp | **waiting**: libslirp is not installed |
 
+## M5: 4K pages and compatibility (spike only)
+
+4 KiB guest pages: `docs/m5-4k-pages.md`. The kernel loads and starts;
+it stops where the kernel maps vmalloc pages one 4 KiB page at a time,
+which a 16 KiB host cannot do. A design is proposed there; not started.
+
 ## Later (sketch only, not scaffolded)
 
-- **M5–M7**: as in DESIGN.md.
+- **M6–M7**: as in DESIGN.md.

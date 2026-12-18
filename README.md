@@ -32,6 +32,17 @@ build/host/linoxs images          # also: pull, load, rmi
 build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... --image postgres:17
 ```
 
+An environment is a Linux system that keeps its changes (decision 0008).
+It starts with the first program run in it and stops after the last:
+
+```sh
+build/host/linoxs create dev --image debian:13 -v ~/src:/src
+build/host/linoxs run dev apt-get install -y git
+build/host/linoxs shell dev      # in as many terminals as you like
+build/host/linoxs start dev      # keep it running; linoxs stop dev
+build/host/linoxs ls
+```
+
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
 - [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`

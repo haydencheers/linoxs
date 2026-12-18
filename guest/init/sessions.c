@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The guest end of an environment's sessions (session.h): pid 1 starts each
+ * program it is asked to, on a pty or on pipes, and carries its input,
+ * output, signals and exit status. fds 0 and 1 are the channel to the Mac
+ * (/dev/hostfd0 and 1), fd 2 is the environment's log.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "init.h"
+#include "session.h"
+
+#define MAX_SESSIONS 256
+
+struct session {
+	uint32_t id;
+	pid_t pid;
+	int tty;
+	int fd[3];		/* our ends of the program's 0-2; -1: closed */
+	uint32_t credit[3];	/* 1, 2: how much more we may send */
+	char *in;		/* stdin not yet taken by the program */
+	size_t in_len;
+	int in_eof;
+	int exited, status;
+	long long exit_ms;
+};
+
+static struct session *ses[MAX_SESSIONS];
+
+static long long now_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+static int write_all(int fd, const void *p, size_t n)
+{
+	while (n) {
+		ssize_t r = write(fd, p, n);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			return -1;
+		p = (const char *)p + r;
+		n -= (size_t)r;
+	}
+	return 0;
+}
+
+/* The keeper always reads, so this cannot block for long. */
+static void send_frame(uint32_t id, uint32_t type, uint32_t arg, const void *p, uint32_t len)
+{
+	static char buf[sizeof(struct ses_frame) + SES_CHUNK];
+	struct ses_frame f = { id, type, arg, len };
+
+	memcpy(buf, &f, sizeof(f));
+	if (len)
+		memcpy(buf + sizeof(f), p, len);
+	write_all(1, buf, sizeof(f) + len);
+}
+
+static void close_stream(struct session *s, int i)
+{
+	int fd = s->fd[i];
+
+	if (fd < 0)
+		return;
+	s->fd[i] = -1;
+	for (int k = 0; k < 3; k++)
+		if (s->fd[k] == fd)
+			return;		/* the pty master serves 0 and 1 */
+	close(fd);
+}
+
+static struct session *find(uint32_t id)
+{
+	for (int i = 0; i < MAX_SESSIONS; i++)
+		if (ses[i] && ses[i]->id == id)
+			return ses[i];
+	return NULL;
+}
+
+static void nonblock(int fd)
+{
+	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+}
+
+static char **push(char **v, int *n, char *s)
+{
+	v = realloc(v, (size_t)(*n + 2) * sizeof(*v));
+	v[(*n)++] = s;
+	v[*n] = NULL;
+	return v;
+}
+
+static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
+{
+	char **argv = NULL, **env = NULL, *user = "", *cwd = "";
+	int na = 0, ne = 0, slot, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
+	const char *why = NULL;
+
+	env = push(env, &ne, NULL);
+	ne = 0;
+	if (!len || p[len - 1])
+		len = 0;
+	for (char *s = p; s < p + len; s += strlen(s) + 1) {
+		if (*s == 'A')
+			argv = push(argv, &na, s + 1);
+		else if (*s == 'E')
+			env = push(env, &ne, s + 1);
+		else if (*s == 'U')
+			user = s + 1;
+		else if (*s == 'W')
+			cwd = s + 1;
+	}
+	for (slot = 0; slot < MAX_SESSIONS && ses[slot]; slot++)
+		;
+	if (!na)
+		why = "no program given";
+	else if (slot == MAX_SESSIONS)
+		why = "too many programs at once";
+
+	if (!why && (flags & SES_TTY)) {
+		int m = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC), zero = 0, s = -1;
+		if (m >= 0 && !ioctl(m, TIOCSPTLCK, &zero))
+			s = ioctl(m, TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC);
+		if (s < 0)
+			why = "cannot open a terminal";
+		theirs[0] = theirs[1] = s;
+		ours[0] = ours[1] = m;
+		if (flags & SES_TTY_ERR)
+			theirs[2] = s;
+	}
+	for (int i = 0; i < 3 && !why; i++) {
+		int pp[2];
+		if (theirs[i] >= 0)
+			continue;
+		if (pipe2(pp, O_CLOEXEC)) {
+			why = "cannot make a pipe";
+			break;
+		}
+		theirs[i] = pp[i ? 1 : 0];
+		ours[i] = pp[i ? 0 : 1];
+	}
+
+	pid_t pid = why ? -1 : fork();
+	if (pid == 0) {
+		sigset_t none;
+		/* theirs[] are all above 2: fds 0-2 are always open here */
+		for (int i = 0; i < 3; i++)
+			dup2(theirs[i], i);
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		become(argv, env, user, cwd);
+	}
+	if (pid < 0 && !why)
+		why = "cannot start a process";
+	for (int i = 0; i < 3; i++) {
+		int shared = i && theirs[i] == theirs[0];
+		if (theirs[i] >= 0 && !shared)
+			close(theirs[i]);
+	}
+	free(argv);
+	free(env);
+	if (why) {
+		char msg[128];
+		int n = snprintf(msg, sizeof(msg), "linoxs: %s\n", why);
+		for (int i = 0; i < 3; i++)
+			if (ours[i] >= 0 && !(i && ours[i] == ours[0]))
+				close(ours[i]);
+		send_frame(id, S_DATA, 2, msg, (uint32_t)n);
+		send_frame(id, S_EXIT, 126, NULL, 0);
+		return;
+	}
+	struct session *s = calloc(1, sizeof(*s));
+	s->id = id;
+	s->pid = pid;
+	s->tty = !!(flags & SES_TTY);
+	s->credit[1] = s->credit[2] = SES_WINDOW;
+	for (int i = 0; i < 3; i++) {
+		s->fd[i] = ours[i];
+		if (ours[i] >= 0)
+			nonblock(ours[i]);
+	}
+	ses[slot] = s;
+	say("session %u: pid %d, %s", id, (int)pid, s->tty ? "terminal" : "pipes");
+}
+
+/* Give the program what stdin we hold, and tell the client it was taken. */
+static void feed(struct session *s)
+{
+	while (s->in_len) {
+		ssize_t n = s->fd[0] < 0 ? (ssize_t)s->in_len : write(s->fd[0], s->in, s->in_len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && errno == EAGAIN)
+			return;
+		if (n < 0) {		/* it has closed its stdin */
+			close_stream(s, 0);
+			continue;
+		}
+		uint32_t used = (uint32_t)n;
+		say("%lld session %u: took %zd bytes", now_ms(), s->id, n);
+		s->in_len -= (size_t)n;
+		memmove(s->in, s->in + n, s->in_len);
+		send_frame(s->id, S_WINDOW, 0, &used, sizeof(used));
+	}
+	if (s->in_eof && !s->tty)
+		close_stream(s, 0);
+}
+
+/* Send on what the program has written. Returns 1 if there may be more:
+ * the client's window is full, or a terminal may still be delivering. */
+static int drain(struct session *s, int i)
+{
+	static char buf[SES_CHUNK];
+
+	while (s->fd[i] >= 0) {
+		if (!s->credit[i])
+			return 1;
+		size_t want = s->credit[i] < sizeof(buf) ? s->credit[i] : sizeof(buf);
+		ssize_t n = read(s->fd[i], buf, want);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && errno == EAGAIN)
+			return s->tty && i == 1;
+		if (n <= 0) {		/* EIO: the pty's last user has gone */
+			close_stream(s, i);
+			break;
+		}
+		s->credit[i] -= (uint32_t)n;
+		say("%lld session %u: %zd bytes from %d", now_ms(), s->id, n, i);
+		send_frame(s->id, S_DATA, (uint32_t)i, buf, (uint32_t)n);
+	}
+	return 0;
+}
+
+static void reap(void)
+{
+	int st;
+	pid_t p;
+
+	while ((p = waitpid(-1, &st, WNOHANG)) > 0)
+		for (int i = 0; i < MAX_SESSIONS; i++)
+			if (ses[i] && ses[i]->pid == p && !ses[i]->exited) {
+				ses[i]->exited = 1;
+				ses[i]->exit_ms = now_ms();
+				ses[i]->status = WIFEXITED(st) ? WEXITSTATUS(st) :
+					128 + WTERMSIG(st);
+			}
+}
+
+/* End every process and leave the disk clean, then power off. */
+static void shut_down(void) __attribute__((noreturn));
+static void shut_down(void)
+{
+	long long until = now_ms() + 5000;
+	struct timespec tick = { 0, 5000000 };
+	int killed = 0;
+
+	say("shutting down");
+	for (int i = 0; i < MAX_SESSIONS; i++)
+		if (ses[i])
+			for (int k = 0; k < 3; k++)
+				close_stream(ses[i], k);
+	kill(-1, SIGTERM);
+	kill(-1, SIGHUP);	/* shells ignore SIGTERM */
+	kill(-1, SIGCONT);
+	while (1) {
+		pid_t p = waitpid(-1, NULL, WNOHANG);
+		if (p < 0 && errno == ECHILD)
+			break;
+		if (p != 0)
+			continue;
+		if (now_ms() > until) {
+			if (killed)
+				break;	/* stuck in the kernel */
+			killed = 1;
+			until += 2000;
+			kill(-1, SIGKILL);
+		}
+		nanosleep(&tick, NULL);
+	}
+	sync();
+	if (mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL))
+		fprintf(stderr, "linoxs: the disk could not be unmounted cleanly "
+			"(%s); it is checked at the next start\n", strerror(errno));
+	finish(0);
+	_exit(0);
+}
+
+static void handle(struct ses_frame *f, char *p)
+{
+	struct session *s = find(f->id);
+
+	say("%lld frame %u: type %u arg %u len %u", now_ms(), f->id, f->type, f->arg, f->len);
+	if (f->type == S_SHUTDOWN)
+		shut_down();
+	if (f->type == S_OPEN) {
+		open_session(f->id, f->arg, p, f->len);
+		return;
+	}
+	if (!s)
+		return;		/* it has exited; the client will hear */
+	switch (f->type) {
+	case S_DATA:
+		if (s->in_len + f->len > SES_WINDOW)
+			return;		/* not from our client */
+		if (!s->in)
+			s->in = malloc(SES_WINDOW);
+		memcpy(s->in + s->in_len, p, f->len);
+		s->in_len += f->len;
+		feed(s);
+		break;
+	case S_EOF:
+		s->in_eof = 1;
+		feed(s);
+		break;
+	case S_WINDOW:
+		if ((f->arg == 1 || f->arg == 2) && f->len == sizeof(uint32_t)) {
+			uint32_t n;
+			memcpy(&n, p, sizeof(n));
+			s->credit[f->arg] += n;
+		}
+		break;
+	case S_SIGNAL:
+		if (!s->exited && f->arg > 0 && f->arg < 32)
+			kill(-s->pid, (int)f->arg);
+		break;
+	case S_SIZE: {
+		struct winsize w = { .ws_row = f->arg >> 16, .ws_col = f->arg & 0xffff };
+		if (s->tty && s->fd[1] >= 0)
+			ioctl(s->fd[1], TIOCSWINSZ, &w);
+		break;
+	}
+	case S_CLOSE:		/* as when a terminal window is closed */
+		if (!s->exited)
+			kill(-s->pid, SIGHUP);
+		for (int i = 0; i < 3; i++)
+			close_stream(s, i);
+		break;
+	}
+}
+
+static void on_child(int sig)
+{
+	(void)sig;
+}
+
+void serve_sessions(void)
+{
+	static char *buf;
+	static struct pollfd pf[1 + 3 * MAX_SESSIONS];
+	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
+	struct sigaction sa = { .sa_handler = on_child };
+	sigset_t block, open_mask;
+
+	buf = malloc(cap);
+	nonblock(0);		/* whatever poll says, never sleep in a read */
+	signal(SIGPIPE, SIG_IGN);
+	sigaction(SIGCHLD, &sa, NULL);
+	sigemptyset(&block);
+	sigaddset(&block, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &block, &open_mask);
+	sigdelset(&open_mask, SIGCHLD);
+	send_frame(0, S_READY, 0, NULL, 0);
+
+	while (1) {
+		int n = 1, wait_ms = -1;
+
+		pf[0] = (struct pollfd){ .fd = 0, .events = POLLIN };
+		for (int i = 0; i < MAX_SESSIONS; i++) {
+			struct session *s = ses[i];
+			if (!s)
+				continue;
+			if (s->exited && wait_ms < 0)
+				wait_ms = 20;
+			if (s->fd[0] >= 0 && s->in_len)
+				pf[n++] = (struct pollfd){ .fd = s->fd[0], .events = POLLOUT };
+			for (int k = 1; k < 3; k++)
+				if (s->fd[k] >= 0 && s->credit[k])
+					pf[n++] = (struct pollfd){ .fd = s->fd[k], .events = POLLIN };
+		}
+		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
+		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
+			shut_down();
+
+		if (pf[0].revents) {
+			ssize_t r = read(0, buf + len, cap - len);
+			if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN))
+				shut_down();	/* the keeper has gone */
+			if (r > 0)
+				len += (size_t)r;
+			size_t at = 0;
+			struct ses_frame f;
+			while (len - at >= sizeof(f)) {
+				memcpy(&f, buf + at, sizeof(f));
+				if (f.len > SES_MAX)
+					shut_down();
+				if (len - at < sizeof(f) + f.len)
+					break;
+				handle(&f, buf + at + sizeof(f));
+				at += sizeof(f) + f.len;
+			}
+			len -= at;
+			memmove(buf, buf + at, len);
+		}
+		pf[0].revents = 0;
+		reap();
+		for (int i = 0; i < MAX_SESSIONS; i++) {
+			struct session *s = ses[i];
+			if (!s)
+				continue;
+			int gone = s->exited;	/* seen before the last read */
+			feed(s);
+			int more = drain(s, 1) | drain(s, 2);
+			if (!gone)
+				continue;
+			/* A terminal's last output may still be on its way; it
+			 * ends with EIO, unless another process holds on to it. */
+			int full = (s->fd[1] >= 0 && !s->credit[1]) || (s->fd[2] >= 0 && !s->credit[2]);
+			if (more && (full || now_ms() - s->exit_ms < 200))
+				continue;
+			send_frame(s->id, S_EXIT, (uint32_t)s->status, NULL, 0);
+			for (int k = 0; k < 3; k++)
+				close_stream(s, k);
+			free(s->in);
+			free(s);
+			ses[i] = NULL;
+		}
+	}
+}

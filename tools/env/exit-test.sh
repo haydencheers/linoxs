@@ -1,0 +1,136 @@
+#!/bin/bash
+# Environments test (plan E.2 and E.3, decision 0008).
+#
+#   tools/env/exit-test.sh
+#
+# Offline, except that the first check installs a package from Debian's
+# mirror. Needs debian:13 in the store LINOXS_HOME (default: the M6 test
+# store), and makes its environments there, named t-PID-*; it removes them.
+# Prints PASS/FAIL per check, then PASS or FAIL.
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root" || exit 1
+export LINOXS_HOME="${LINOXS_HOME:-$root/build/m6/store2}"
+B="$root/build/host/linoxs"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-env.XXXXXX")
+E=t-$$-a
+F=t-$$-b
+port=$((20000 + $$ % 10000))
+fails=0
+L() { tools/lib/timeout.pl 90 "$B" "$@"; }
+cleanup() {
+	for e in $E $F; do
+		[ -d "$LINOXS_HOME/envs/$e" ] || continue
+		L stop $e 2>/dev/null; L rm $e 2>/dev/null
+	done
+}
+trap cleanup EXIT
+check() {	# check NAME GOT WANT
+	if [ "$2" = "$3" ]; then echo "PASS  $1"; else
+		echo "FAIL  $1"; echo "  got:  $2"; echo "  want: $3"; fails=$((fails + 1)); fi
+}
+fsck() {	# is the stopped environment's disk consistent as it lies?
+	L run --no-net --no-cwd --root build/guest/unpack-root --disk "$LINOXS_HOME/envs/$1/disk.ext4" \
+		e2fsck -fn /dev/ubda </dev/null >"$tmp/fsck" 2>&1
+	echo $?
+}
+wait_for() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
+
+L create $E --image debian:13 -p 127.0.0.1:$port:8000 -e SAVED=yes -v "$tmp:/mac" </dev/null 2>"$tmp/err"
+check "create" "$? $(tail -1 "$tmp/err")" "0 linoxs: created $E from debian:13"
+L create $E --image debian:13 </dev/null 2>"$tmp/err"
+check "a name is used once" "$? $(cat "$tmp/err")" "125 linoxs: $E already exists"
+
+# E.2
+L run $E sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends perl-doc figlet python3' </dev/null >"$tmp/apt" 2>&1
+check "install packages" "$?" 0
+check "the disk is clean after a normal exit" "$(fsck $E)" 0
+check "they are there in the next run" "$(L run $E figlet -f term hello </dev/null 2>&1)" "hello"
+check "create's options are kept; run's come after" \
+	"$(L run -e SAVED=no -e X=1 $E sh -c 'echo $SAVED $X $(hostname); ls /mac | head -1' </dev/null 2>&1 | tr '\n' ' ')" "no 1 $E apt "
+check "exit status" "$(L run $E sh -c 'exit 42' </dev/null; echo $?) $(L run $E sh -c 'kill -9 $$' </dev/null; echo $?) $(L run $E nosuch </dev/null 2>/dev/null; echo $?)" "42 137 127"
+check "stdin, stdout and stderr are separate pipes" "$(printf 'one\ntwo\n' | L run $E sh -c 'cat; echo err >&2' 2>"$tmp/e2") $(cat "$tmp/e2")" "one
+two err"
+head -c 30000000 /dev/urandom >"$tmp/big"
+check "30 MB through, unchanged" "$(L run $E cat <"$tmp/big" | shasum | cut -c1-40)" "$(shasum <"$tmp/big" | cut -c1-40)"
+
+L run $E sh -c 'echo before >/root/kept; sync; echo ready; while :; do date >>/root/junk; mkdir -p /root/d/$RANDOM; done' </dev/null >"$tmp/out" 2>&1 &
+run=$!
+wait_for grep -q ready "$tmp/out"
+vm=$(ps -axo pid=,command= | awk -v d="envs/$E/disk.ext4" '/linoxs-vm/ && index($0, d) && !/awk/ {print $1}')
+kill -9 $vm
+wait $run
+check "a killed VM is reported" "$? $(grep -c 'ended unexpectedly' "$tmp/out")" "125 1"
+check "and its disk recovers" "$(L run $E cat /root/kept </dev/null) $(fsck $E)" "before 0"
+
+# E.3
+L run $E sh -c 'echo up; exec sleep 31.7' </dev/null >"$tmp/a" 2>&1 & a=$!
+wait_for grep -q up "$tmp/a"
+check "a second program joins and sees the first" "$(L run $E sh -c 'cat /proc/[0-9]*/cmdline | tr "\0" " " | grep -o "[s]leep 31.7"' </dev/null)" "sleep 31.7"
+check "ls shows it running" "$(L ls | awk -v e=$E '$1==e{print $2, $3, $4, $5}')" "debian:13 running, 1 program"
+L run -m 1G $E true </dev/null 2>"$tmp/err"
+check "options that need a start are refused" "$? $(grep -c 'already running' "$tmp/err")" "125 1"
+L rm $E 2>"$tmp/err"
+check "a running environment is not removed" "$? $(grep -c 'is running' "$tmp/err")" "125 1"
+pkill -INT -P $a 2>/dev/null || kill -INT $a
+wait $a
+check "a signal reaches the program" "$?" 130
+wait_for sh -c "! '$B' ls | grep '^$E .*running'"
+check "it stops after the last program" "$(L ls | awk -v e=$E '$1==e{print $3}')" "stopped"
+
+python3 -I - "$B" $E >"$tmp/pty" 2>&1 <<'EOF'
+import os, pty, select, struct, fcntl, sys, termios, time
+def term(rows, cols, *cmd):
+    pid, fd = pty.fork()
+    if pid == 0:
+        time.sleep(0.3)
+        os.execv(sys.argv[1], [sys.argv[1], *cmd])
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    return pid, fd
+def until(fd, want, t=30):
+    got, end = b"", time.time() + t
+    while want not in got and time.time() < end:
+        if select.select([fd], [], [], 0.2)[0]:
+            try: got += os.read(fd, 65536)
+            except OSError: break
+    if want not in got: print("missing", want, "in", got[-300:]); sys.exit(1)
+    return got
+def status(pid, fd):	# read to the end: a client flushes its terminal as it leaves
+    while True:
+        try:
+            if not os.read(fd, 65536): break
+        except OSError: break
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+p1, t1 = term(33, 101, "shell", sys.argv[2])
+until(t1, b"# "); os.write(t1, b"stty size; tty; echo one-$((1+1))\n"); g = until(t1, b"one-2")
+assert b"33 101" in g, g
+p2, t2 = term(24, 80, "shell", sys.argv[2])
+until(t2, b"# "); os.write(t2, b"stty size; tty; echo two-$((1+1)); ps ax 2>/dev/null; ls /dev/pts\n"); g2 = until(t2, b"two-2")
+assert b"24 80" in g2 and b"/dev/pts/1" in g2, g2
+fcntl.ioctl(t1, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 120, 0, 0)); os.kill(p1, 28)
+time.sleep(0.3); os.write(t1, b"stty size; echo three-$((1+2))\n"); assert b"50 120" in until(t1, b"three-3")
+os.write(t1, b"sleep 1000\n"); time.sleep(0.5); os.write(t1, b"\x03"); time.sleep(0.2)
+os.write(t1, b"echo st-$?\n"); until(t1, b"st-130")
+os.write(t1, b"exit 7\n"); print(status(p1, t1))
+os.write(t2, b"echo still-$((2+2))\n"); until(t2, b"still-4")
+os.write(t2, b"exit\n"); print(status(p2, t2))
+EOF
+check "two terminals: sizes, resize, ^C, job end, status" "$(tr '\n' ' ' <"$tmp/pty")" "7 0 "
+
+L start $E </dev/null; st=$?
+L run $E sh -c 'mkdir -p /srv/w; echo served >/srv/w/i; cd /srv/w; setsid python3 -m http.server 8000 >/dev/null 2>&1 </dev/null &' </dev/null
+wait_for curl -sf -m 2 "http://127.0.0.1:$port/i"
+check "start: a server keeps running and is reachable" "$st $(curl -sf -m 5 "http://127.0.0.1:$port/i") $(L ls | awk -v e=$E '$1==e{print $3, $4}')" "0 served running, 0"
+L stop $E; st=$?
+check "stop, and the disk is clean" "$st $(fsck $E)" "0 0"
+
+for i in 1 2 3 4 5 6 7 8; do L run $E sh -c "echo $i >>/root/all" </dev/null & done >"$tmp/par" 2>&1
+wait
+check "eight at once, from stopped" "$(L run $E sort /root/all </dev/null | tr -d '\n') $(cat "$tmp/par")" "12345678 "
+
+L create $F --image debian:13 --size 40G </dev/null 2>/dev/null
+check "environments are separate; --size" "$(L run --no-net $F sh -c 'ls /root/kept 2>/dev/null; df -BG / | awk "END{print (\$2+0 > 36)}"' </dev/null)" "1"
+L rm $E $F 2>/dev/null
+check "rm" "$? $(ls "$LINOXS_HOME/envs" | grep -c "t-$$")" "0 0"
+
+if [ $fails = 0 ]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

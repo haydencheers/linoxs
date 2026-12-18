@@ -39,9 +39,9 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 	@$(SIGN) $@ 2>/dev/null
 
 # The CLI: a separate program that links nothing from the host or kernel.
-$(OUT)/linoxs: $(ROOT)/cli/linoxs.c
+$(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -Wall -Wextra $< -o $@
+	$(CC) -O2 -g -Wall -Wextra $(filter %.c,$^) -o $@
 
 # The image store (decision 0007): a separate program, system frameworks only.
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift

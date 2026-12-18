@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* What linoxs.c (options, one-off runs) and env.c (environments) share. */
+#ifndef LINOXS_CLI_H
+#define LINOXS_CLI_H
+
+#include <stddef.h>
+
+struct buf {
+	char *s;
+	size_t len, cap;
+};
+
+struct list {
+	const char **v;
+	int n;
+};
+
+/* The options of run and create; a later one replaces or adds to an earlier. */
+struct opts {
+	struct list vols, env, env_files, ports;
+	const char *mem, *root, *workdir, *user, *entrypoint, *image, *disk, *size;
+	int no_cwd, debug, no_net, rm;
+};
+
+void fail(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
+void put(struct buf *b, const void *s, size_t n);
+void puts_(struct buf *b, const char *s);
+void add(struct list *l, const char *s);
+void put_list(struct buf *b, const char *name, const struct list *l);
+char *absolute(const char *path);
+char *xasprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void env_set(struct list *l, const char *kv, const char *what);
+void env_file(struct list *l, const char *path);
+char *read_line(const char *path);
+void read_args(const char *path, struct list *l);
+const char *exe_dir(void);
+char *image_dir(const char *image);
+
+/* Parse options from V; returns the index of the first other word. */
+int parse(struct opts *o, int argc, char **argv);
+/* Check -v options and make their host paths absolute. */
+void volumes(const struct list *vols, struct list *out);
+/* The start of every kernel command line: memory and initramfs. */
+void kernel_words(struct buf *cmd, const char *mem);
+/* Start the network helper, then become linoxs-vm. KEEPER: our fds 0 and 1
+ * are a keeper's channel, which the helper must not hold. */
+void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((noreturn));
+
+/* env.c */
+int env_exists(const char *name);
+int env_run(const char *name, const struct opts *given, int nopts, char **optv,
+	    int argc, char **argv);
+int env_create(int argc, char **argv);
+int env_shell(int argc, char **argv);
+int env_start(int argc, char **argv);
+int env_stop(int argc, char **argv);
+int env_ls(int argc, char **argv);
+int env_rm(int argc, char **argv);
+
+#endif

@@ -357,7 +357,8 @@ void os_info_str(const char *msg)
 {
 	if (linoxs_quiet)
 		return;
-	write_fd(1, msg, strlen(msg));
+	/* not stdout: that is the program's, or an environment's channel */
+	write_fd(2, msg, strlen(msg));
 }
 
 void os_warn_str(const char *msg)

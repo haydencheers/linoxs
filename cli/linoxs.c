@@ -4,6 +4,9 @@
  *
  *   linoxs run [OPTIONS] [--] PROGRAM [ARGS...]
  *
+ * This file: options, and runs that leave nothing behind. Environments,
+ * which keep their changes, are env.c's.
+ *
  * Builds a kernel command line for one program and execs linoxs-vm (the
  * macOS host with the Linux kernel loaded into it). The guest's /init
  * (guest/init/linoxs-init.c) reads the LINOXS_* words, sets up the guest's
@@ -27,16 +30,35 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+#include "cli.h"
+
 #define CMDLINE_MAX 4000	/* UML COMMAND_LINE_SIZE is 4096 */
 
 static const char *usage_text =
-	"usage: linoxs run [OPTIONS] [--] [PROGRAM [ARGS...]]\n"
+	"usage: linoxs run [OPTIONS] [--] PROGRAM [ARGS...]\n"
+	"       linoxs run [OPTIONS] --image IMAGE [PROGRAM [ARGS...]]\n"
+	"\n"
+	"Environments: named Linux systems that keep their changes\n"
+	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
+	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
+	"       linoxs shell NAME        a shell in it\n"
+	"       linoxs ls                list them\n"
+	"       linoxs start NAME        keep it running until linoxs stop\n"
+	"       linoxs stop NAME...      end its programs and shut it down\n"
+	"       linoxs rm NAME...        delete it and everything in it\n"
+	"\n"
+	"Images\n"
 	"       linoxs pull IMAGE        fetch an image again\n"
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"       linoxs rmi IMAGE...      remove images from the store\n"
 	"\n"
 	"Run a Linux arm64 program or a container image under linoxs.\n"
+	"\n"
+	"An environment starts with the first program run in it and stops after\n"
+	"the last; programs run at the same time share it. Options given to\n"
+	"create are kept for every run. PROGRAM is a path in the environment and\n"
+	"runs without the image's entrypoint (as docker exec).\n"
 	"\n"
 	"  -v, --volume HOST:GUEST[:ro]  make a host directory visible inside\n"
 	"  -e, --env NAME[=VALUE]        set a variable for the program (NAME\n"
@@ -51,6 +73,8 @@ static const char *usage_text =
 	"                                image's user, else root)\n"
 	"      --entrypoint PROGRAM      replace the image's entrypoint (\"\" for\n"
 	"                                none); drops the image's command\n"
+	"      --rm                      accepted with --image, which never keeps\n"
+	"                                changes, for docker's sake\n"
 	"      --image IMAGE             run a container image, e.g. alpine:3;\n"
 	"                                pulled if it is not in the store. The\n"
 	"                                current directory is not mounted, and\n"
@@ -68,7 +92,8 @@ static const char *usage_text =
 	"                                to port GUEST inside, as docker -p\n"
 	"      --no-net                  no network (default: outbound access\n"
 	"                                through a userspace NAT, linoxs-net)\n"
-	"  -m, --mem SIZE                guest memory (default 512M)\n"
+	"  -m, --mem SIZE                guest memory (default 512M; 2G for an\n"
+	"                                environment)\n"
 	"      --debug                   show kernel and init messages\n"
 	"\n"
 	"As in docker run, the image's entrypoint runs with ARGS, or with the\n"
@@ -80,7 +105,7 @@ static const char *usage_text =
 	"override where linoxs-vm, the kernel image, the initramfs and the\n"
 	"network helper are found.\n";
 
-static void fail(const char *fmt, ...)
+void fail(const char *fmt, ...)
 {
 	va_list ap;
 
@@ -94,12 +119,7 @@ static void fail(const char *fmt, ...)
 
 /* ---- a growable string ---- */
 
-struct buf {
-	char *s;
-	size_t len, cap;
-};
-
-static void put(struct buf *b, const char *s, size_t n)
+void put(struct buf *b, const void *s, size_t n)
 {
 	if (b->len + n + 1 > b->cap) {
 		b->cap = (b->len + n + 1) * 2;
@@ -112,7 +132,7 @@ static void put(struct buf *b, const char *s, size_t n)
 	b->s[b->len] = 0;
 }
 
-static void puts_(struct buf *b, const char *s)
+void puts_(struct buf *b, const char *s)
 {
 	put(b, s, strlen(s));
 }
@@ -135,12 +155,7 @@ static void put_enc(struct buf *b, const char *s)
 	}
 }
 
-struct list {
-	const char **v;
-	int n;
-};
-
-static void add(struct list *l, const char *s)
+void add(struct list *l, const char *s)
 {
 	l->v = realloc(l->v, (size_t)(l->n + 1) * sizeof(*l->v));
 	if (!l->v)
@@ -148,7 +163,7 @@ static void add(struct list *l, const char *s)
 	l->v[l->n++] = s;
 }
 
-static void put_list(struct buf *b, const char *name, const struct list *l)
+void put_list(struct buf *b, const char *name, const struct list *l)
 {
 	if (!l->n)
 		return;
@@ -162,7 +177,7 @@ static void put_list(struct buf *b, const char *name, const struct list *l)
 	}
 }
 
-static char *absolute(const char *path)
+char *absolute(const char *path)
 {
 	char *r = realpath(path, NULL);
 
@@ -171,7 +186,7 @@ static char *absolute(const char *path)
 	return r;
 }
 
-static char *xasprintf(const char *fmt, ...)
+char *xasprintf(const char *fmt, ...)
 {
 	va_list ap;
 	char *s;
@@ -193,15 +208,31 @@ static int under(const char *path, const char *dir)
 	return !strncmp(path, dir, n) && (path[n] == '/' || path[n] == 0);
 }
 
+/* The directory this program is in. */
+const char *exe_dir(void)
+{
+	static char *dir;
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+
+	if (!dir) {
+		if (_NSGetExecutablePath(exe, &sz))
+			fail("executable path too long");
+		dir = absolute(exe);
+		*strrchr(dir, '/') = 0;
+	}
+	return dir;
+}
+
 /* Files the CLI needs, next to it or where the repository builds them. */
-static char *find_file(const char *env, const char *exe_dir, const char *rel)
+static char *find_file(const char *env, const char *rel)
 {
 	const char *e = getenv(env);
 	char *p;
 
 	if (e && *e)
 		return absolute(e);
-	p = xasprintf("%s/%s", exe_dir, rel);
+	p = xasprintf("%s/%s", exe_dir(), rel);
 	if (access(p, R_OK))
 		fail("%s not found (set %s)", p, env);
 	return absolute(p);
@@ -212,7 +243,7 @@ static char *find_file(const char *env, const char *exe_dir, const char *rel)
  * A bare NAME takes the value from our own environment, or is left out
  * if we have none (docker run's -e NAME and --env-file rule).
  */
-static void env_set(struct list *l, const char *kv, const char *what)
+void env_set(struct list *l, const char *kv, const char *what)
 {
 	const char *eq = strchr(kv, '=');
 	size_t n = eq ? (size_t)(eq - kv) : strlen(kv);
@@ -235,7 +266,7 @@ static void env_set(struct list *l, const char *kv, const char *what)
 
 /* docker's env-file format: NAME=VALUE or NAME per line, taken literally
  * (no quotes or expansion); blank lines and lines starting with # skipped. */
-static void env_file(struct list *l, const char *path)
+void env_file(struct list *l, const char *path)
 {
 	FILE *f = fopen(path, "r");
 	char line[8192];
@@ -263,7 +294,7 @@ static void env_file(struct list *l, const char *path)
 }
 
 /* The first line of PATH without its newline, or NULL if there is none. */
-static char *read_line(const char *path)
+char *read_line(const char *path)
 {
 	FILE *f = fopen(path, "r");
 	char line[4096];
@@ -278,7 +309,7 @@ static char *read_line(const char *path)
 }
 
 /* Arguments from PATH, each ending in a NUL byte; none if it is missing. */
-static void read_args(const char *path, struct list *l)
+void read_args(const char *path, struct list *l)
 {
 	FILE *f = fopen(path, "r");
 	char *a = NULL;
@@ -297,9 +328,9 @@ static void read_args(const char *path, struct list *l)
 }
 
 /* Ask linoxs-image for IMAGE's directory; it pulls the image if needed. */
-static char *image_dir(const char *exe_dir, const char *image)
+char *image_dir(const char *image)
 {
-	char *helper = xasprintf("%s/linoxs-image", exe_dir);
+	char *helper = xasprintf("%s/linoxs-image", exe_dir());
 	int p[2], st;
 
 	if (pipe(p))
@@ -330,13 +361,9 @@ static char *image_dir(const char *exe_dir, const char *image)
 	return dir;
 }
 
-static int run(int argc, char **argv)
+int parse(struct opts *o, int argc, char **argv)
 {
-	struct list vols = { 0 }, env = { 0 }, args = { 0 }, ports = { 0 };
-	struct list env_files = { 0 };
-	const char *mem = "512M", *root = NULL, *workdir = NULL, *user = NULL;
-	const char *entrypoint = NULL, *image = NULL, *disk = NULL;
-	int no_cwd = 0, debug = 0, no_net = 0, i;
+	int i;
 
 	for (i = 0; i < argc; i++) {
 		const char *a = argv[i];
@@ -345,36 +372,40 @@ static int run(int argc, char **argv)
 			i++;
 			break;
 		} else if (!strcmp(a, "-v") || !strcmp(a, "--volume")) {
-			add(&vols, VALUE());
+			add(&o->vols, VALUE());
 		} else if (!strcmp(a, "-e") || !strcmp(a, "--env")) {
-			add(&env, VALUE());
+			add(&o->env, VALUE());
 		} else if (!strcmp(a, "--env-file")) {
-			add(&env_files, VALUE());
+			add(&o->env_files, VALUE());
 		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
-			workdir = VALUE();
+			o->workdir = VALUE();
 		} else if (!strcmp(a, "-u") || !strcmp(a, "--user")) {
-			user = VALUE();
+			o->user = VALUE();
 		} else if (!strcmp(a, "--entrypoint")) {
-			entrypoint = VALUE();
+			o->entrypoint = VALUE();
 		} else if (!strcmp(a, "-p") || !strcmp(a, "--publish")) {
-			add(&ports, VALUE());
+			add(&o->ports, VALUE());
 		} else if (!strcmp(a, "--no-net")) {
-			no_net = 1;
+			o->no_net = 1;
 		} else if (!strcmp(a, "--no-cwd")) {
-			no_cwd = 1;
+			o->no_cwd = 1;
 		} else if (!strcmp(a, "--image")) {
-			image = VALUE();
+			o->image = VALUE();
 		} else if (!strcmp(a, "--disk")) {
-			disk = VALUE();	/* linoxs-image: a writable /dev/ubda */
+			o->disk = VALUE();	/* linoxs-image: a writable /dev/ubda */
 		} else if (!strcmp(a, "--root")) {
-			root = VALUE();
+			o->root = VALUE();
 		} else if (!strcmp(a, "-m") || !strcmp(a, "--mem")) {
-			mem = VALUE();
+			o->mem = VALUE();
+		} else if (!strcmp(a, "--size")) {
+			o->size = VALUE();
+		} else if (!strcmp(a, "--rm")) {
+			o->rm = 1;
 		} else if (!strcmp(a, "--debug")) {
-			debug = 1;
+			o->debug = 1;
 		} else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
 			fputs(usage_text, stdout);
-			return 0;
+			exit(0);
 		} else if (a[0] == '-') {
 			fail("unknown option %s (see linoxs run --help)", a);
 		} else {
@@ -382,13 +413,169 @@ static int run(int argc, char **argv)
 		}
 #undef VALUE
 	}
-	/* Where we are */
-	char exe[PATH_MAX];
-	uint32_t sz = sizeof(exe);
-	if (_NSGetExecutablePath(exe, &sz))
-		fail("executable path too long");
-	char *self = absolute(exe), *exe_dir = strdup(self);
-	*strrchr(exe_dir, '/') = 0;
+	return i;
+}
+
+void volumes(const struct list *vols, struct list *out)
+{
+	for (int v = 0; v < vols->n; v++) {
+		char *spec = strdup(vols->v[v]), *guest = strchr(spec, ':'), *opt;
+		if (!guest || !guest[1])
+			fail("--volume %s: want HOST:GUEST[:ro]", vols->v[v]);
+		*guest++ = 0;
+		opt = strchr(guest, ':');
+		if (opt && strcmp(opt, ":ro") && strcmp(opt, ":rw"))
+			fail("--volume %s: option must be ro or rw", vols->v[v]);
+		if (guest[0] != '/')
+			fail("--volume %s: guest path must be absolute", vols->v[v]);
+		char *h = absolute(spec);
+		if (strchr(h, ':'))
+			fail("--volume %s: host path contains ':'", vols->v[v]);
+		add(out, xasprintf("%s:%s", h, guest));
+	}
+}
+
+void kernel_words(struct buf *cmd, const char *mem)
+{
+	char *initrd = find_file("LINOXS_INITRD", "../guest/initramfs.cpio");
+
+	if (strchr(initrd, ' '))
+		fail("%s: the initramfs path must not contain spaces", initrd);
+	puts_(cmd, "mem=");
+	puts_(cmd, mem);
+	puts_(cmd, " initrd=");
+	puts_(cmd, initrd);
+}
+
+void boot(struct buf *cmd, const struct opts *o, int keeper)
+{
+	char *vm = find_file("LINOXS_VM", "linoxs-vm");
+	char *kernel = find_file("LINOXS_KERNEL", "../uml-linoxs/linux.elf");
+
+	if (cmd->len > CMDLINE_MAX)
+		fail("arguments too long for the kernel command line (%zu bytes, max %d)",
+		     cmd->len, CMDLINE_MAX);
+
+	/*
+	 * Network: a datagram socketpair carries Ethernet frames between the
+	 * kernel's eth0 (os-linoxs/net.c) and the userspace NAT, a separate
+	 * process that ends when we do (it watches our pid, which linoxs-vm
+	 * keeps: we exec it).
+	 */
+	if (!o->no_net) {
+		const char *e = getenv("LINOXS_NET_HELPER");
+		char *helper = e && *e ? strdup(e) : xasprintf("%s/linoxs-net", exe_dir());
+		int sv[2], rp[2];
+
+		if (access(helper, X_OK)) {
+			if (o->ports.n)
+				fail("--publish needs the network helper %s", helper);
+			if (o->debug)
+				fprintf(stderr, "linoxs: no network: %s not found\n", helper);
+		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) || pipe(rp)) {
+			fail("socketpair: %s", strerror(errno));
+		} else {
+			int big = 1 << 20;
+			for (int k = 0; k < 2; k++) {
+				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
+				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
+			}
+			pid_t parent = getpid(), pid = fork();
+			if (pid < 0)
+				fail("fork: %s", strerror(errno));
+			if (pid == 0) {
+				struct list h = { 0 };
+				close(sv[0]);
+				close(rp[0]);
+				if (keeper) {
+					int null = open("/dev/null", O_RDWR);
+					dup2(null, 0);
+					dup2(null, 1);
+				}
+				add(&h, helper);
+				add(&h, "--ready");
+				add(&h, xasprintf("%d", rp[1]));
+				add(&h, "--fd");
+				add(&h, xasprintf("%d", sv[1]));
+				add(&h, "--parent");
+				add(&h, xasprintf("%d", (int)parent));
+				for (int k = 0; k < o->ports.n; k++) {
+					add(&h, "-p");
+					add(&h, o->ports.v[k]);
+				}
+				add(&h, NULL);
+				setsid();	/* our ^C is for the program, not for it */
+				execv(helper, (char *const *)h.v);
+				fprintf(stderr, "linoxs: %s: %s\n", helper, strerror(errno));
+				_exit(127);
+			}
+			close(sv[1]);
+			close(rp[1]);
+			/* Fail fast, as docker run does: wait until the helper
+			 * says every -p is listening; it has printed why if not. */
+			char ok;
+			ssize_t rn;
+			while ((rn = read(rp[0], &ok, 1)) < 0 && errno == EINTR)
+				;
+			close(rp[0]);
+			if (rn != 1) {
+				int st;
+				waitpid(pid, &st, 0);
+				fail("network setup failed");
+			}
+			fcntl(sv[0], F_SETFD, 0);	/* linoxs-vm keeps it */
+			char w[48];
+			snprintf(w, sizeof(w), " linoxs_net=%d LINOXS_NET=1", sv[0]);
+			puts_(cmd, w);
+		}
+	}
+	if (cmd->len > CMDLINE_MAX)
+		fail("arguments too long for the kernel command line");
+
+	/* linoxs-vm --kernel K word... (it passes the words to the kernel) */
+	struct list vargv = { 0 };
+	add(&vargv, vm);
+	add(&vargv, "--kernel");
+	add(&vargv, kernel);
+	if (o->debug)
+		fprintf(stderr, "linoxs: %s --kernel %s %s\n", vm, kernel, cmd->s);
+	for (char *w = strtok(cmd->s, " "); w; w = strtok(NULL, " "))
+		add(&vargv, w);
+	add(&vargv, NULL);
+	execv(vm, (char *const *)vargv.v);
+	fail("%s: %s", vm, strerror(errno));
+}
+
+/* Does W name an environment, where a PROGRAM could stand? */
+static int names_env(const struct opts *o, const char *w)
+{
+	if (o->root || o->image || o->disk || strchr(w, '/'))
+		return 0;
+	if (env_exists(w))
+		return 1;
+	/* Without a root there is no PATH to find a bare name in, unless
+	 * volumes bring one. */
+	if (!o->vols.n)
+		fail("no environment called %s (see linoxs ls); a program of this Mac's "
+		     "is given with its path, e.g. ./%s", w, w);
+	return 0;
+}
+
+static int run(int argc, char **argv)
+{
+	struct opts o = { 0 };
+	struct list args = { 0 };
+	int i = parse(&o, argc, argv);
+	const char *root = o.root, *workdir = o.workdir, *user = o.user, *image = o.image, *disk = o.disk;
+	int no_cwd = o.no_cwd;
+
+	if (o.size)
+		fail("--size is for linoxs create");
+	/* After "--" it is a PROGRAM */
+	if (i < argc && !(i && !strcmp(argv[i - 1], "--")) && names_env(&o, argv[i]))
+		return env_run(argv[i], &o, i, argv, argc - i - 1, argv + i + 1);
+	if (o.rm && !image)
+		fail("--rm is for --image");
 
 	/*
 	 * --image: linoxs-image gives us the image's directory, with its
@@ -399,7 +586,7 @@ static int run(int argc, char **argv)
 	if (image) {
 		if (root || disk)
 			fail("--image cannot be used with --root or --disk");
-		conf = image_dir(exe_dir, image);
+		conf = image_dir(image);
 		no_cwd = 1;
 	}
 
@@ -414,38 +601,17 @@ static int run(int argc, char **argv)
 	}
 	/* As docker run: --entrypoint replaces the image's entrypoint and
 	 * drops its command; "" means none. */
-	if (entrypoint) {
+	if (o.entrypoint) {
 		img_ep.n = 0;
 		img_cmd.n = 0;
-		if (*entrypoint)
-			add(&img_ep, entrypoint);
+		if (*o.entrypoint)
+			add(&img_ep, o.entrypoint);
 	}
 	if (i >= argc && !img_ep.n && !img_cmd.n)
 		fail("no program given (see linoxs run --help)");
 
-	char *vm = find_file("LINOXS_VM", exe_dir, "linoxs-vm");
-	char *kernel = find_file("LINOXS_KERNEL", exe_dir, "../uml-linoxs/linux.elf");
-	char *initrd = find_file("LINOXS_INITRD", exe_dir, "../guest/initramfs.cpio");
-	if (strchr(initrd, ' '))
-		fail("%s: the initramfs path must not contain spaces", initrd);
-
-	/* Volumes: host paths made absolute, checked */
 	struct list vabs = { 0 };
-	for (int v = 0; v < vols.n; v++) {
-		char *spec = strdup(vols.v[v]), *guest = strchr(spec, ':'), *opt;
-		if (!guest || !guest[1])
-			fail("--volume %s: want HOST:GUEST[:ro]", vols.v[v]);
-		*guest++ = 0;
-		opt = strchr(guest, ':');
-		if (opt && strcmp(opt, ":ro") && strcmp(opt, ":rw"))
-			fail("--volume %s: option must be ro or rw", vols.v[v]);
-		if (guest[0] != '/')
-			fail("--volume %s: guest path must be absolute", vols.v[v]);
-		char *h = absolute(spec);
-		if (strchr(h, ':'))
-			fail("--volume %s: host path contains ':'", vols.v[v]);
-		add(&vabs, xasprintf("%s:%s", h, guest));
-	}
+	volumes(&o.vols, &vabs);
 
 	char cwd[PATH_MAX];
 	if (!getcwd(cwd, sizeof(cwd)))
@@ -512,17 +678,14 @@ static int run(int argc, char **argv)
 		if (!access(img, F_OK))
 			env_file(&envv, img);
 	}
-	for (int k = 0; k < env_files.n; k++)
-		env_file(&envv, env_files.v[k]);
-	for (int k = 0; k < env.n; k++)
-		env_set(&envv, env.v[k], "--env");
+	for (int k = 0; k < o.env_files.n; k++)
+		env_file(&envv, o.env_files.v[k]);
+	for (int k = 0; k < o.env.n; k++)
+		env_set(&envv, o.env.v[k], "--env");
 
 	/* The kernel command line */
 	struct buf cmd = { 0 };
-	puts_(&cmd, "mem=");
-	puts_(&cmd, mem);
-	puts_(&cmd, " initrd=");
-	puts_(&cmd, initrd);
+	kernel_words(&cmd, o.mem ? o.mem : "512M");
 	/*
 	 * Terminals go through the console tty (con0, /dev/console: line
 	 * editing, ^C, job control); anything else (pipes, files, /dev/null)
@@ -548,7 +711,7 @@ static int run(int argc, char **argv)
 	/* Quiet: the kernel's console is tty1, a null channel, so not even
 	 * emergency messages ("reboot: Power down") reach the user's
 	 * terminal; linoxs-vm says when the kernel panics. */
-	puts_(&cmd, debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
+	puts_(&cmd, o.debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
 	put_list(&cmd, "LINOXS_ARGV", &args);
 	put_list(&cmd, "LINOXS_ENV", &envv);
 	put_list(&cmd, "LINOXS_VOL", &vabs);
@@ -576,100 +739,27 @@ static int run(int argc, char **argv)
 		add(&w, workdir);
 		put_list(&cmd, "LINOXS_CWD", &w);
 	}
-	if (cmd.len > CMDLINE_MAX)
-		fail("arguments too long for the kernel command line (%zu bytes, max %d)",
-		     cmd.len, CMDLINE_MAX);
-
-	/*
-	 * Network: a datagram socketpair carries Ethernet frames between the
-	 * kernel's eth0 (os-linoxs/net.c) and the userspace NAT, a separate
-	 * process that ends when we do (it watches our pid, which linoxs-vm
-	 * keeps: we exec it).
-	 */
-	if (!no_net) {
-		const char *e = getenv("LINOXS_NET_HELPER");
-		char *helper = e && *e ? strdup(e) : xasprintf("%s/linoxs-net", exe_dir);
-		int sv[2], rp[2];
-
-		if (access(helper, X_OK)) {
-			if (ports.n)
-				fail("--publish needs the network helper %s", helper);
-			if (debug)
-				fprintf(stderr, "linoxs: no network: %s not found\n", helper);
-		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) || pipe(rp)) {
-			fail("socketpair: %s", strerror(errno));
-		} else {
-			int big = 1 << 20;
-			for (int k = 0; k < 2; k++) {
-				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
-				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
-			}
-			pid_t parent = getpid(), pid = fork();
-			if (pid < 0)
-				fail("fork: %s", strerror(errno));
-			if (pid == 0) {
-				struct list h = { 0 };
-				close(sv[0]);
-				close(rp[0]);
-				add(&h, helper);
-				add(&h, "--ready");
-				add(&h, xasprintf("%d", rp[1]));
-				add(&h, "--fd");
-				add(&h, xasprintf("%d", sv[1]));
-				add(&h, "--parent");
-				add(&h, xasprintf("%d", (int)parent));
-				for (int k = 0; k < ports.n; k++) {
-					add(&h, "-p");
-					add(&h, ports.v[k]);
-				}
-				add(&h, NULL);
-				setsid();	/* our ^C is for the program, not for it */
-				execv(helper, (char *const *)h.v);
-				fprintf(stderr, "linoxs: %s: %s\n", helper, strerror(errno));
-				_exit(127);
-			}
-			close(sv[1]);
-			close(rp[1]);
-			/* Fail fast, as docker run does: wait until the helper
-			 * says every -p is listening; it has printed why if not. */
-			char ok;
-			ssize_t rn;
-			while ((rn = read(rp[0], &ok, 1)) < 0 && errno == EINTR)
-				;
-			close(rp[0]);
-			if (rn != 1) {
-				int st;
-				waitpid(pid, &st, 0);
-				fail("network setup failed");
-			}
-			fcntl(sv[0], F_SETFD, 0);	/* linoxs-vm keeps it */
-			char w[48];
-			snprintf(w, sizeof(w), " linoxs_net=%d LINOXS_NET=1", sv[0]);
-			puts_(&cmd, w);
-		}
-	}
-	if (cmd.len > CMDLINE_MAX)
-		fail("arguments too long for the kernel command line");
-
-	/* linoxs-vm --kernel K word... (it passes the words to the kernel) */
-	struct list vargv = { 0 };
-	add(&vargv, vm);
-	add(&vargv, "--kernel");
-	add(&vargv, kernel);
-	if (debug)
-		fprintf(stderr, "linoxs: %s --kernel %s %s\n", vm, kernel, cmd.s);
-	for (char *w = strtok(cmd.s, " "); w; w = strtok(NULL, " "))
-		add(&vargv, w);
-	add(&vargv, NULL);
-	execv(vm, (char *const *)vargv.v);
-	fail("%s: %s", vm, strerror(errno));
-	return 125;
+	boot(&cmd, &o, 0);
 }
 
 int main(int argc, char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
+	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
+		{ "create", env_create }, { "shell", env_shell }, { "start", env_start },
+		{ "stop", env_stop }, { "ls", env_ls }, { "rm", env_rm },
+	};
+	for (size_t i = 0; argc >= 2 && i < sizeof(cmds) / sizeof(*cmds); i++)
+		if (!strcmp(argv[1], cmds[i].name)) {
+			if (argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help")))
+				break;
+			return cmds[i].f(argc - 2, argv + 2);
+		}
+	if (argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"))) {
+		fputs(usage_text, stdout);
+		return 0;
+	}
 	if (argc >= 2 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help") ||
 			  !strcmp(argv[1], "help"))) {
 		fputs(usage_text, stdout);
@@ -677,13 +767,7 @@ int main(int argc, char **argv)
 	}
 	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
 			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi"))) {
-		char exe[PATH_MAX];
-		uint32_t sz = sizeof(exe);
-		if (_NSGetExecutablePath(exe, &sz))
-			fail("executable path too long");
-		char *self = absolute(exe);
-		*strrchr(self, '/') = 0;
-		char *helper = xasprintf("%s/linoxs-image", self);
+		char *helper = xasprintf("%s/linoxs-image", exe_dir());
 		if (!strcmp(argv[1], "images"))
 			argv[1] = "list";
 		else if (!strcmp(argv[1], "rmi"))

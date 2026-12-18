@@ -23,6 +23,12 @@
  *                10.0.2.2, DNS 10.0.2.3)
  *   LINOXS_DEBUG 1: say what init does, on stderr
  *
+ * An environment (decision 0008) has no LINOXS_ARGV, ENV, USER or CWD, but:
+ *
+ *   LINOXS_SESSIONS 1: take programs to run from fds 0 and 1 (sessions.c)
+ *   LINOXS_ROOTRW   1: LINOXS_ROOTDEV is / itself, and keeps its changes
+ *   LINOXS_NAME     the host name
+ *
  * Lists are comma-separated; each element is percent-encoded (the command
  * line is split on spaces and has no other quoting the CLI can rely on).
  *
@@ -52,10 +58,12 @@
 #include <unistd.h>
 #include <termios.h>
 
+#include "init.h"
+
 static int debug;
 static volatile pid_t child;
 
-static void say(const char *fmt, ...)
+void say(const char *fmt, ...)
 {
 	va_list ap;
 
@@ -68,7 +76,7 @@ static void say(const char *fmt, ...)
 	va_end(ap);
 }
 
-static void finish(int status)
+void finish(int status)
 {
 	char buf[16];
 	int fd;
@@ -565,18 +573,92 @@ static void forward(int sig)
 		kill(child, sig);
 }
 
+void become(char **argv, char **env, const char *user, const char *cwd)
+{
+	static struct ident id;
+	struct sigaction dfl = { 0 };
+	const char *uerr;
+
+	dfl.sa_handler = SIG_DFL;
+	for (int s = 1; s < 32; s++)
+		sigaction(s, &dfl, NULL);
+	setsid();
+	if (isatty(0))
+		ioctl(0, TIOCSCTTY, 1);
+	uerr = resolve_user(user, &id);
+	if (uerr) {
+		fprintf(stderr, "linoxs: %s\n", uerr);
+		if (isatty(2))
+			tcdrain(2);
+		_exit(126);
+	}
+	env = with_home(env, id.home);
+	if (cwd && chdir(*cwd ? cwd : id.home)) {
+		if (*cwd)
+			fprintf(stderr, "linoxs: %s: %s; starting in /\n", cwd, strerror(errno));
+		chdir("/");
+	}
+	/* so that the user can reopen them (/dev/stdout, /dev/tty) */
+	for (int fd = 0; id.uid && fd <= 2; fd++)
+		fchown(fd, id.uid, -1);
+	if (setgroups(id.ngroups, id.groups) || setgid(id.gid) ||
+	    setuid(id.uid)) {
+		fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
+			strerror(errno));
+		_exit(126);
+	}
+	say("exec %s as %d:%d", argv[0], id.uid, id.gid);
+	exec_prog(argv, env);
+	/* Report from here: we hold the terminal. Once this session
+	 * leader exits the kernel hangs the tty up, so pid 1 could no
+	 * longer write to it. */
+	int e = errno;
+	const char *prog = exec_path[0] ? exec_path : argv[0];
+	char interp[256];
+	if (e == ENOENT && elf_interp(prog, interp, sizeof(interp)) &&
+	    access(interp, F_OK))
+		fprintf(stderr, "linoxs: %s: needs %s, which is not in the "
+			"guest's root (give one with --root)\n", argv[0], interp);
+	else if (e == ENOEXEC && is_macho_file(prog))
+		fprintf(stderr, "linoxs: %s: is a macOS program; linoxs runs Linux "
+			"(arm64 ELF) programs\n", argv[0]);
+	else if (e == ENOEXEC && elf_misaligned(prog))
+		fprintf(stderr, "linoxs: %s: built for smaller pages than "
+			"linoxs's %ld KiB (link with -z max-page-size=65536)\n",
+			argv[0], sysconf(_SC_PAGESIZE) / 1024);
+	else if (e == ELIBBAD && elf_interp(prog, interp, sizeof(interp)) &&
+		 elf_misaligned(interp))
+		fprintf(stderr, "linoxs: %s: its interpreter %s is built for "
+			"smaller pages than linoxs's %ld KiB\n", argv[0], interp,
+			sysconf(_SC_PAGESIZE) / 1024);
+	else if (e == ENOENT && !strchr(argv[0], '/')) {
+		const char *path = "";
+		for (char **v = env; *v; v++)
+			if (!strncmp(*v, "PATH=", 5))
+				path = *v + 5;
+		fprintf(stderr, "linoxs: %s: command not found in the guest "
+			"(PATH=%s)\n", argv[0], path);
+	}
+	else
+		fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
+	fflush(stderr);
+	if (isatty(2))
+		tcdrain(2);
+	_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
+}
+
 int main(void)
 {
 	char **argv, **env, **vols;
 	const char *root = getenv("LINOXS_ROOT"), *cwd = getenv("LINOXS_CWD");
-	const char *rootdev = getenv("LINOXS_ROOTDEV");
-	int status;
+	const char *rootdev = getenv("LINOXS_ROOTDEV"), *name = getenv("LINOXS_NAME");
+	int sessions = getenv("LINOXS_SESSIONS") != NULL, status;
 
 	debug = getenv("LINOXS_DEBUG") && !strcmp(getenv("LINOXS_DEBUG"), "1");
 	argv = decode_list(getenv("LINOXS_ARGV"));
 	env = decode_list(getenv("LINOXS_ENV"));
 	vols = decode_list(getenv("LINOXS_VOL"));
-	if (!argv[0])
+	if (!argv[0] && !sessions)
 		die("no program to run (LINOXS_ARGV is empty)");
 
 	mkdir("/dev", 0755);
@@ -584,11 +666,17 @@ int main(void)
 	setup_stdio();
 
 	loopback_up();
-	sethostname("linoxs", 6);
+	if (!name || !*name)
+		name = "linoxs";
+	sethostname(name, strlen(name));
 
 	/* The new root */
 	mkdir("/newroot", 0755);
-	if ((root && *root) || rootdev) {
+	if (rootdev && getenv("LINOXS_ROOTRW")) {
+		/* noinit_itable: do not fill the Mac's sparse file with zeros;
+		 * discard: give deleted files' space back to it */
+		must_mount(rootdev, "/newroot", "ext4", 0, "noinit_itable,discard");
+	} else if ((root && *root) || rootdev) {
 		mkdir("/lower", 0755);
 		mkdir("/rw", 0755);
 		if (rootdev)
@@ -666,20 +754,14 @@ int main(void)
 	    chroot(".") || chdir("/"))
 		die("switching to the new root: %s", strerror(errno));
 	setup_stdio();	/* again, from the new root's /dev, for ttyname() */
+	if (sessions)
+		serve_sessions();
 	if (cwd && *cwd) {
 		char **c = decode_list(cwd);
 		if (chdir(c[0]))
 			say("chdir %s: %s; staying in /", c[0], strerror(errno));
 	}
-
-	static struct ident id;
 	char **u = decode_list(getenv("LINOXS_USER"));
-	const char *uerr = resolve_user(u[0], &id);
-	if (uerr) {
-		fprintf(stderr, "linoxs: %s\n", uerr);
-		finish(126);
-	}
-	env = with_home(env, id.home);
 
 	struct sigaction sa = { 0 };
 	sa.sa_handler = forward;
@@ -693,62 +775,8 @@ int main(void)
 	child = fork();
 	if (child < 0)
 		die("fork: %s", strerror(errno));
-	if (child == 0) {
-		struct sigaction dfl = { 0 };
-		dfl.sa_handler = SIG_DFL;
-		for (int s = 1; s < 32; s++)
-			sigaction(s, &dfl, NULL);
-		setsid();
-		if (isatty(0))
-			ioctl(0, TIOCSCTTY, 1);
-		/* so that the user can reopen them (/dev/stdout, /dev/tty) */
-		for (int fd = 0; id.uid && fd <= 2; fd++)
-			fchown(fd, id.uid, -1);
-		if (setgroups(id.ngroups, id.groups) || setgid(id.gid) ||
-		    setuid(id.uid)) {
-			fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
-				strerror(errno));
-			_exit(126);
-		}
-		say("exec %s as %d:%d", argv[0], id.uid, id.gid);
-		exec_prog(argv, env);
-		/* Report from here: we hold the terminal. Once this session
-		 * leader exits the kernel hangs the tty up, so pid 1 could no
-		 * longer write to it. */
-		int e = errno;
-		const char *prog = exec_path[0] ? exec_path : argv[0];
-		char interp[256];
-		if (e == ENOENT && elf_interp(prog, interp, sizeof(interp)) &&
-		    access(interp, F_OK))
-			fprintf(stderr, "linoxs: %s: needs %s, which is not in the "
-				"guest's root (give one with --root)\n", argv[0], interp);
-		else if (e == ENOEXEC && is_macho_file(prog))
-			fprintf(stderr, "linoxs: %s: is a macOS program; linoxs runs Linux "
-				"(arm64 ELF) programs\n", argv[0]);
-		else if (e == ENOEXEC && elf_misaligned(prog))
-			fprintf(stderr, "linoxs: %s: built for smaller pages than "
-				"linoxs's %ld KiB (link with -z max-page-size=65536)\n",
-				argv[0], sysconf(_SC_PAGESIZE) / 1024);
-		else if (e == ELIBBAD && elf_interp(prog, interp, sizeof(interp)) &&
-			 elf_misaligned(interp))
-			fprintf(stderr, "linoxs: %s: its interpreter %s is built for "
-				"smaller pages than linoxs's %ld KiB\n", argv[0], interp,
-				sysconf(_SC_PAGESIZE) / 1024);
-		else if (e == ENOENT && !strchr(argv[0], '/')) {
-			const char *path = "";
-			for (char **v = env; *v; v++)
-				if (!strncmp(*v, "PATH=", 5))
-					path = *v + 5;
-			fprintf(stderr, "linoxs: %s: command not found in the guest "
-				"(PATH=%s)\n", argv[0], path);
-		}
-		else
-			fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
-		fflush(stderr);
-		if (isatty(2))
-			tcdrain(2);
-		_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
-	}
+	if (child == 0)
+		become(argv, env, u[0] ? u[0] : "", NULL);
 	close(pfd[1]);
 	char ignore;
 	while (read(pfd[0], &ignore, 1) > 0)

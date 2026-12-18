@@ -251,11 +251,43 @@ static void apply_layer(int fd, const char *name)
 	seen = NULL;
 }
 
+static void tool(const char *path, char *const *argv)
+{
+	int st;
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		execv(path, argv);
+		die("%s: %s", path, strerror(errno));
+	}
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || st)
+		die("%s failed", argv[0]);
+}
+
+/*
+ * linoxs-unpack --writable DEVICE: turn a copy of an image's filesystem into
+ * an environment's disk (decision 0008): fill the device, if it is larger,
+ * and add a journal, so that a VM that is killed leaves it consistent.
+ */
+static int make_writable(char *dev)
+{
+	/* -f: do not insist on e2fsck first; the image was never mounted
+	 * writable since it was made */
+	tool("/usr/sbin/resize2fs", (char *[]){ "resize2fs", "-f", dev, NULL });
+	tool("/usr/sbin/tune2fs", (char *[]){ "tune2fs", "-J", "size=64", dev, NULL });
+	int fd = open(dev, O_RDWR);
+	if (fd < 0 || fsync(fd) || close(fd))
+		die("%s: %s", dev, strerror(errno));
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	char line[512], *names[512];
 	int fds[512], n = 0, st;
 
+	if (argc == 3 && !strcmp(argv[1], "--writable"))
+		return make_writable(argv[2]);
 	if (argc != 4)
 		die("usage: linoxs-unpack DEVICE LIST BLOBDIR");
 	FILE *f = fopen(argv[2], "r");

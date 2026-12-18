@@ -130,4 +130,57 @@ _Static_assert(offsetof(struct uml_pt_regs, fp) == 8 * UM_MAX_REG_NR + 24 + 8 + 
 _Static_assert(sizeof(struct linux_siginfo) == 128, "siginfo layout");
 _Static_assert(offsetof(struct linux_siginfo, _sifields) == 16, "siginfo layout");
 
+
+/* fs/hostfs/hostfs.h (kernel types spelled out: uid_t/gid_t are 32-bit,
+ * loff_t 64-bit). kernel/overlay/arch/um/os-linoxs/layout.c asserts the
+ * same offsets on the kernel side. */
+struct hostfs_timespec {
+	long long tv_sec;
+	long long tv_nsec;
+};
+
+struct hostfs_iattr {
+	unsigned int ia_valid;		/* Linux ATTR_* bits */
+	unsigned short ia_mode;
+	unsigned int ia_uid;
+	unsigned int ia_gid;
+	long long ia_size;
+	struct hostfs_timespec ia_atime;
+	struct hostfs_timespec ia_mtime;
+	struct hostfs_timespec ia_ctime;
+};
+
+struct hostfs_stat {
+	unsigned long long ino;
+	unsigned int mode;
+	unsigned int nlink;
+	unsigned int uid;
+	unsigned int gid;
+	unsigned long long size;
+	struct hostfs_timespec atime, mtime, ctime, btime;
+	unsigned int blksize;
+	unsigned long long blocks;
+	struct {
+		unsigned int maj;
+		unsigned int min;
+	} rdev, dev;
+};
+
+#define LINUX_ATTR_MODE		(1 << 0)
+#define LINUX_ATTR_UID		(1 << 1)
+#define LINUX_ATTR_GID		(1 << 2)
+#define LINUX_ATTR_SIZE		(1 << 3)
+#define LINUX_ATTR_ATIME	(1 << 4)
+#define LINUX_ATTR_MTIME	(1 << 5)
+#define LINUX_ATTR_ATIME_SET	(1 << 7)
+#define LINUX_ATTR_MTIME_SET	(1 << 8)
+#define LINUX_RENAME_NOREPLACE	(1 << 0)
+#define LINUX_RENAME_EXCHANGE	(1 << 1)
+
+_Static_assert(sizeof(struct hostfs_iattr) == 72, "hostfs_iattr layout");
+_Static_assert(offsetof(struct hostfs_iattr, ia_size) == 16, "hostfs_iattr layout");
+_Static_assert(sizeof(struct hostfs_stat) == 128, "hostfs_stat layout");
+_Static_assert(offsetof(struct hostfs_stat, blksize) == 96, "hostfs_stat layout");
+_Static_assert(offsetof(struct hostfs_stat, dev) == 120, "hostfs_stat layout");
+
 #endif

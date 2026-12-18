@@ -672,6 +672,131 @@ int os_vm_run(int id, struct uml_pt_regs *regs)
 	return linoxs_down->os_vm_run(id, regs);
 }
 
+int stat_file(const char *path, struct hostfs_stat *p, int fd)
+{
+	return linoxs_down->stat_file(path, p, fd);
+}
+
+int access_file(char *path, int r, int w, int x)
+{
+	return linoxs_down->access_file(path, r, w, x);
+}
+
+int open_file(char *path, int r, int w, int append)
+{
+	return linoxs_down->open_file(path, r, w, append);
+}
+
+void *open_dir(char *path, int *err_out)
+{
+	return linoxs_down->open_dir(path, err_out);
+}
+
+void seek_dir(void *stream, unsigned long long pos)
+{
+	linoxs_down->seek_dir(stream, pos);
+}
+
+char *read_dir(void *stream, unsigned long long *pos_out, unsigned long long *ino_out, int *len_out, unsigned int *type_out)
+{
+	return linoxs_down->read_dir(stream, pos_out, ino_out, len_out, type_out);
+}
+
+void close_file(void *stream)
+{
+	linoxs_down->close_file(stream);
+}
+
+int replace_file(int oldfd, int fd)
+{
+	return linoxs_down->replace_file(oldfd, fd);
+}
+
+void close_dir(void *stream)
+{
+	linoxs_down->close_dir(stream);
+}
+
+int read_file(int fd, unsigned long long *offset, char *buf, int len)
+{
+	return linoxs_down->read_file(fd, offset, buf, len);
+}
+
+int write_file(int fd, unsigned long long *offset, const char *buf, int len)
+{
+	return linoxs_down->write_file(fd, offset, buf, len);
+}
+
+int lseek_file(int fd, long long offset, int whence)
+{
+	return linoxs_down->lseek_file(fd, offset, whence);
+}
+
+int fsync_file(int fd, int datasync)
+{
+	return linoxs_down->fsync_file(fd, datasync);
+}
+
+int file_create(char *name, int mode)
+{
+	return linoxs_down->file_create(name, mode);
+}
+
+int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
+{
+	return linoxs_down->set_attr(file, attrs, fd);
+}
+
+int make_symlink(const char *from, const char *to)
+{
+	return linoxs_down->make_symlink(from, to);
+}
+
+int unlink_file(const char *file)
+{
+	return linoxs_down->unlink_file(file);
+}
+
+int do_mkdir(const char *file, int mode)
+{
+	return linoxs_down->do_mkdir(file, mode);
+}
+
+int hostfs_do_rmdir(const char *file)
+{
+	return linoxs_down->hostfs_do_rmdir(file);
+}
+
+int do_mknod(const char *file, int mode, unsigned int major, unsigned int minor)
+{
+	return linoxs_down->do_mknod(file, mode, major, minor);
+}
+
+int link_file(const char *to, const char *from)
+{
+	return linoxs_down->link_file(to, from);
+}
+
+int hostfs_do_readlink(char *file, char *buf, int size)
+{
+	return linoxs_down->hostfs_do_readlink(file, buf, size);
+}
+
+int rename_file(char *from, char *to)
+{
+	return linoxs_down->rename_file(from, to);
+}
+
+int rename2_file(char *from, char *to, unsigned int flags)
+{
+	return linoxs_down->rename2_file(from, to, flags);
+}
+
+int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out)
+{
+	return linoxs_down->do_statfs(root, bsize_out, blocks_out, bfree_out, bavail_out, files_out, ffree_out, fsid_out, fsid_size, namelen_out);
+}
+
 void os_info(const char *fmt, ...)
 {
 	char buf[1024];

@@ -35,5 +35,55 @@ int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned 
 int os_vm_unmap(int id, unsigned long virt, unsigned long len);
 /* run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno */
 int os_vm_run(int id, struct uml_pt_regs *regs);
+/* hostfs: lstat(path), or fstat(fd) if fd >= 0; 0 or -errno */
+int stat_file(const char *path, struct hostfs_stat *p, int fd);
+/* hostfs: access(2) */
+int access_file(char *path, int r, int w, int x);
+/* hostfs: open; host fd or -errno */
+int open_file(char *path, int r, int w, int append);
+/* hostfs: opendir; NULL and *err_out = Linux errno (positive) on failure */
+void *open_dir(char *path, int *err_out);
+/* hostfs: seek to a cookie read_dir returned (0 = start) */
+void seek_dir(void *stream, unsigned long long pos);
+/* hostfs: next entry's name (host memory, valid until the next call), its inode and DT_ type, and the cookie of the position after it; NULL at the end */
+char *read_dir(void *stream, unsigned long long *pos_out, unsigned long long *ino_out, int *len_out, unsigned int *type_out);
+/* hostfs: close(*(int *)stream) */
+void close_file(void *stream);
+/* hostfs: dup2 */
+int replace_file(int oldfd, int fd);
+/* hostfs: closedir */
+void close_dir(void *stream);
+/* hostfs: pread, advancing *offset */
+int read_file(int fd, unsigned long long *offset, char *buf, int len);
+/* hostfs: pwrite, advancing *offset */
+int write_file(int fd, unsigned long long *offset, const char *buf, int len);
+/* hostfs: lseek; 0 or -errno */
+int lseek_file(int fd, long long offset, int whence);
+/* hostfs: fsync */
+int fsync_file(int fd, int datasync);
+/* hostfs: open O_CREAT|O_RDWR */
+int file_create(char *name, int mode);
+/* hostfs: chmod/chown/truncate/utimes per ia_valid (Linux ATTR_* bits) */
+int set_attr(const char *file, struct hostfs_iattr *attrs, int fd);
+/* hostfs: symlink(to, from) */
+int make_symlink(const char *from, const char *to);
+/* hostfs: unlink */
+int unlink_file(const char *file);
+/* hostfs: mkdir */
+int do_mkdir(const char *file, int mode);
+/* hostfs: rmdir */
+int hostfs_do_rmdir(const char *file);
+/* hostfs: mknod */
+int do_mknod(const char *file, int mode, unsigned int major, unsigned int minor);
+/* hostfs: link */
+int link_file(const char *to, const char *from);
+/* hostfs: readlink, NUL-terminated if it fits */
+int hostfs_do_readlink(char *file, char *buf, int size);
+/* hostfs: rename */
+int rename_file(char *from, char *to);
+/* hostfs: renameat2 flags (RENAME_NOREPLACE, RENAME_EXCHANGE) via renamex_np */
+int rename2_file(char *from, char *to, unsigned int flags);
+/* hostfs: statfs */
+int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out);
 
 #endif

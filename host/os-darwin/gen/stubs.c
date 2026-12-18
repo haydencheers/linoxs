@@ -685,3 +685,128 @@ __attribute__((weak)) int os_vm_run(int id, struct uml_pt_regs *regs)
 	missing("os_vm_run");
 }
 
+__attribute__((weak)) int stat_file(const char *path, struct hostfs_stat *p, int fd)
+{
+	missing("stat_file");
+}
+
+__attribute__((weak)) int access_file(char *path, int r, int w, int x)
+{
+	missing("access_file");
+}
+
+__attribute__((weak)) int open_file(char *path, int r, int w, int append)
+{
+	missing("open_file");
+}
+
+__attribute__((weak)) void * open_dir(char *path, int *err_out)
+{
+	missing("open_dir");
+}
+
+__attribute__((weak)) void seek_dir(void *stream, unsigned long long pos)
+{
+	missing("seek_dir");
+}
+
+__attribute__((weak)) char * read_dir(void *stream, unsigned long long *pos_out, unsigned long long *ino_out, int *len_out, unsigned int *type_out)
+{
+	missing("read_dir");
+}
+
+__attribute__((weak)) void close_file(void *stream)
+{
+	missing("close_file");
+}
+
+__attribute__((weak)) int replace_file(int oldfd, int fd)
+{
+	missing("replace_file");
+}
+
+__attribute__((weak)) void close_dir(void *stream)
+{
+	missing("close_dir");
+}
+
+__attribute__((weak)) int read_file(int fd, unsigned long long *offset, char *buf, int len)
+{
+	missing("read_file");
+}
+
+__attribute__((weak)) int write_file(int fd, unsigned long long *offset, const char *buf, int len)
+{
+	missing("write_file");
+}
+
+__attribute__((weak)) int lseek_file(int fd, long long offset, int whence)
+{
+	missing("lseek_file");
+}
+
+__attribute__((weak)) int fsync_file(int fd, int datasync)
+{
+	missing("fsync_file");
+}
+
+__attribute__((weak)) int file_create(char *name, int mode)
+{
+	missing("file_create");
+}
+
+__attribute__((weak)) int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
+{
+	missing("set_attr");
+}
+
+__attribute__((weak)) int make_symlink(const char *from, const char *to)
+{
+	missing("make_symlink");
+}
+
+__attribute__((weak)) int unlink_file(const char *file)
+{
+	missing("unlink_file");
+}
+
+__attribute__((weak)) int do_mkdir(const char *file, int mode)
+{
+	missing("do_mkdir");
+}
+
+__attribute__((weak)) int hostfs_do_rmdir(const char *file)
+{
+	missing("hostfs_do_rmdir");
+}
+
+__attribute__((weak)) int do_mknod(const char *file, int mode, unsigned int major, unsigned int minor)
+{
+	missing("do_mknod");
+}
+
+__attribute__((weak)) int link_file(const char *to, const char *from)
+{
+	missing("link_file");
+}
+
+__attribute__((weak)) int hostfs_do_readlink(char *file, char *buf, int size)
+{
+	missing("hostfs_do_readlink");
+}
+
+__attribute__((weak)) int rename_file(char *from, char *to)
+{
+	missing("rename_file");
+}
+
+__attribute__((weak)) int rename2_file(char *from, char *to, unsigned int flags)
+{
+	missing("rename2_file");
+}
+
+__attribute__((weak)) int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out)
+{
+	missing("do_statfs");
+}
+

@@ -18,7 +18,7 @@
 #ifndef LINOXS_HOSTABI_H
 #define LINOXS_HOSTABI_H
 
-#define LINOXS_HOSTABI_VERSION 2
+#define LINOXS_HOSTABI_VERSION 3
 
 /* Types from arch/um/include/shared; the host build provides the same
  * definitions (host/include/linoxs/um_types.h). */
@@ -29,6 +29,8 @@ struct siginfo;
 struct mm_id;
 struct os_helper_thread;
 struct stub_syscall;
+struct hostfs_stat;
+struct hostfs_iattr;
 
 struct linoxs_sigctx {
 	unsigned long pc;
@@ -179,6 +181,31 @@ struct linoxs_downcalls {
 	int (*os_vm_map)(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
 	int (*os_vm_unmap)(int id, unsigned long virt, unsigned long len);
 	int (*os_vm_run)(int id, struct uml_pt_regs *regs);
+	int (*stat_file)(const char *path, struct hostfs_stat *p, int fd);
+	int (*access_file)(char *path, int r, int w, int x);
+	int (*open_file)(char *path, int r, int w, int append);
+	void * (*open_dir)(char *path, int *err_out);
+	void (*seek_dir)(void *stream, unsigned long long pos);
+	char * (*read_dir)(void *stream, unsigned long long *pos_out, unsigned long long *ino_out, int *len_out, unsigned int *type_out);
+	void (*close_file)(void *stream);
+	int (*replace_file)(int oldfd, int fd);
+	void (*close_dir)(void *stream);
+	int (*read_file)(int fd, unsigned long long *offset, char *buf, int len);
+	int (*write_file)(int fd, unsigned long long *offset, const char *buf, int len);
+	int (*lseek_file)(int fd, long long offset, int whence);
+	int (*fsync_file)(int fd, int datasync);
+	int (*file_create)(char *name, int mode);
+	int (*set_attr)(const char *file, struct hostfs_iattr *attrs, int fd);
+	int (*make_symlink)(const char *from, const char *to);
+	int (*unlink_file)(const char *file);
+	int (*do_mkdir)(const char *file, int mode);
+	int (*hostfs_do_rmdir)(const char *file);
+	int (*do_mknod)(const char *file, int mode, unsigned int major, unsigned int minor);
+	int (*link_file)(const char *to, const char *from);
+	int (*hostfs_do_readlink)(char *file, char *buf, int size);
+	int (*rename_file)(char *from, char *to);
+	int (*rename2_file)(char *from, char *to, unsigned int flags);
+	int (*do_statfs)(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out);
 };
 
 struct linoxs_upcalls {
@@ -227,7 +254,7 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 1080,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1280,
 	       "linoxs_downcalls layout");
 _Static_assert(sizeof(struct linoxs_upcalls) == 336,
 	       "linoxs_upcalls layout");

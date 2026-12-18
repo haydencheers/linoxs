@@ -8,16 +8,20 @@
 # Carrick accepts seccomp as a no-op and supports namespaces partially.
 
 apt_install bubblewrap iproute2 python3
+unmask_proc
 
+sleep 300 &
+outside=$!
 out=$(bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev \
-	sh -c 'echo pid=$$; echo procs=$(ls -d /proc/[0-9]* | wc -l); echo links=$(ip -o link | wc -l)' 2>&1) ||
+	sh -c "echo pid=\$\$; [ -e /proc/$outside ] && echo outside=visible || echo outside=hidden; echo links=\$(ip -o link | wc -l)" 2>&1) ||
 	fail "bwrap failed: $(echo "$out" | tail -1)"
+kill $outside 2>/dev/null
 pid=$(echo "$out" | sed -n 's/^pid=//p')
-procs=$(echo "$out" | sed -n 's/^procs=//p')
+seen=$(echo "$out" | sed -n 's/^outside=//p')
 links=$(echo "$out" | sed -n 's/^links=//p')
-metric ns_pid "$pid"; metric ns_procs "$procs"; metric ns_links "$links"
+metric ns_pid "$pid"; metric ns_outside_pid "$seen"; metric ns_links "$links"
 [ "${pid:-99}" -le 2 ] || fail "not in a new PID namespace (pid=$pid)"
-[ "${procs:-99}" -le 4 ] || fail "PID namespace leaks processes ($procs visible)"
+[ "$seen" = hidden ] || fail "PID namespace shows an outside process ($outside)"
 [ "${links:-99}" -eq 1 ] || fail "network namespace not empty ($links links)"
 
 # 22 = PR_SET_SECCOMP, 1 = SECCOMP_MODE_STRICT: only read/write/exit/sigreturn.

@@ -1,6 +1,7 @@
-# Runs inside an arm64 Debian 12 container (see build.sh). Builds the pinned
+# Runs inside an arm64 Debian 13 container (Linux 7.2 needs clang >= 17; Debian 12 has 14) (see build.sh). Builds the pinned
 # arm64 UML port, makes an Alpine ext4 root and boots it once.
-# /work is a host directory, so the source and build survive between runs.
+# /work is a container volume (case-sensitive, kept between runs) holding the
+# source and build; /out is a Mac folder that receives the results.
 set -eu
 
 COMMIT=32e5e10b81d8882bdaf77b71e4106a941840c750
@@ -18,18 +19,20 @@ apt-get install -y -qq --no-install-recommends \
 if [ ! -f src/.complete ]; then
 	echo "== source $COMMIT"
 	rm -rf src && mkdir src
-	curl -fsSL "https://codeload.github.com/zalexdev/linux-um-arm64/tar.gz/$COMMIT" |
-		tar -xz -C src --strip-components=1
+	curl -fsSL "https://codeload.github.com/zalexdev/linux-um-arm64/tar.gz/$COMMIT" -o src.tgz
+	tar -xzf src.tgz -C src --strip-components=1
+	rm src.tgz
 	touch src/.complete
 fi
 
 echo "== build (-j$JOBS)"
 cd src
 [ -f .config ] || make ARCH=um SUBARCH=arm64 LLVM=1 defconfig >/dev/null
-make ARCH=um SUBARCH=arm64 LLVM=1 -j"$JOBS" >/work/build.log 2>&1 ||
-	{ tail -30 /work/build.log; exit 1; }
-cp linux /work/linux
-file /work/linux || true
+make ARCH=um SUBARCH=arm64 LLVM=1 -j"$JOBS" >/out/build.log 2>&1 ||
+	{ tail -30 /out/build.log; echo "VERDICT FAIL build"; exit 1; }
+cp linux .config /work/
+cp linux /out/linux
+cp .config /out/config
 cd /work
 
 if [ ! -f alpine.ext4 ]; then
@@ -57,9 +60,10 @@ fi
 echo "== boot"
 # UML wants its RAM file on tmpfs; /dev/shm may be too small in a container.
 export TMPDIR=/tmp
-timeout 180 ./linux mem=512M ubd0=alpine.ext4 root=/dev/ubda rw \
+timeout 180 /work/linux mem=512M ubd0=alpine.ext4 root=/dev/ubda rw \
 	init=/linoxs-init con=null con0=null,fd:1 seccomp=on >boot.log 2>&1 || true
-grep -E 'UML_BOOT_OK|_OK|_BAD|PAGESIZE|Linux version' boot.log || true
+cp boot.log /out/boot.log
+grep -E '_OK|_BAD|PAGESIZE|Linux version' boot.log || true
 if grep -q UML_BOOT_OK boot.log; then
 	echo "VERDICT PASS"
 else

@@ -1,20 +1,30 @@
 #!/bin/sh
-# Task 0.11: build and boot the pinned arm64 UML port inside a Debian 12
-# container under Apple container. Output (source, kernel, rootfs, logs) goes
-# to build/uml and is reused on the next run.
+# Task 0.11: build and boot the pinned arm64 UML port inside a Debian 13
+# container under Apple container.
 #
-# Unverified until first run: the --cpus/--memory/--volume flag names, and
-# whether seccomp=on works inside an Apple container (if not, try
-# EXTRA="seccomp=off" by editing inner.sh).
+# The kernel source cannot live on a macOS folder: the tree has file names
+# that differ only by case (xt_CONNMARK.h / xt_connmark.h) and APFS is
+# case-insensitive by default. So source and build live on a container
+# volume ("linoxs-uml", ext4, kept between runs), and only results are copied
+# to build/uml on the Mac.
+#
+# Exit status: 0 only if the guest printed its boot marker.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/../../build/uml"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
+vol=${VOLUME:-linoxs-uml}
+
+container volume inspect "$vol" >/dev/null 2>&1 ||
+	container volume create -s "${VOLUME_SIZE:-20G}" "$vol" >/dev/null
 
 # Wrapped in { } so the shell reads the whole script before running it and
 # apt-get cannot swallow the rest of it from stdin (same as bench/m0/run.sh).
 { echo "{"; cat "$here/inner.sh"; echo "} </dev/null"; } |
-	container run -i --rm --cpus "${CPUS:-8}" --memory "${MEMORY:-8G}" \
-		--volume "$out:/work" debian:12 /bin/sh -s 2>&1 |
-	tee "$out/run.log"
+	container run -i --rm -c "${CPUS:-8}" -m "${MEMORY:-12G}" \
+		--volume "$vol:/work" --volume "$out:/out" \
+		debian:13 /bin/sh -s >"$out/run.log" 2>&1 || true
+
+tail -25 "$out/run.log"
+grep -q '^VERDICT PASS' "$out/run.log"

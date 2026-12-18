@@ -6,6 +6,7 @@
 # network namespaces, veth, netfilter all at once. Needs registry access.
 
 apt_install docker.io ca-certificates
+unmask_proc
 
 dockerd >/tmp/dockerd.log 2>&1 &
 i=0

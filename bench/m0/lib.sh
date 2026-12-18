@@ -26,6 +26,17 @@ apt_install() {
 		fail "apt-get install $* failed"
 }
 
+# unmask_proc: undo the runtime's /proc masking (read-only /proc/sys, files
+# covered by other mounts), as Docker's --privileged does. Without it dockerd
+# cannot enable forwarding and the kernel refuses new proc mounts (bwrap).
+# A no-op where nothing is masked.
+unmask_proc() {
+	for m in $(awk '$2 ~ "^/proc/" { print $2 }' /proc/self/mounts | sort -r); do
+		umount -l "$m" 2>/dev/null
+	done
+	metric proc_masks_left "$(awk '$2 ~ "^/proc/"' /proc/self/mounts | wc -l)"
+}
+
 # core cmd...: run the measured part. With LINOXS_STRACE=1 it runs under
 # strace -c -f instead, to count syscalls (timing is then meaningless).
 core() {

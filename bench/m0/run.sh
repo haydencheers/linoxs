@@ -32,9 +32,12 @@ wdir=${WORKLOADS:-$here/workloads}
 
 case "$runtime" in
 container)
-	run_prefix="container run -i --rm"
-	# Unverified: how Apple container grants privileges. Set in 0.9.
-	priv_args=${PRIV_ARGS:-}
+	# 4 CPUs / 4 GB: Apple container's defaults are smaller than some
+	# workloads need. Same sizes for every run, so timings compare.
+	run_prefix="container run -i --rm -c 4 -m 4G"
+	# Apple container 1.8 has no --privileged; each container is its own
+	# VM, so all capabilities is the equivalent.
+	priv_args=${PRIV_ARGS:---cap-add ALL}
 	;;
 carrick)
 	run_prefix="${CARRICK:-carrick} run"

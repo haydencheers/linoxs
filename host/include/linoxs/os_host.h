@@ -134,5 +134,10 @@ void sigio_broken(void);
 int __add_sigio_fd(int fd);
 int __ignore_sigio_fd(int fd);
 int get_pty(void);
+int os_isatty(int fd);
+int os_window_size(int fd, int *rows_out, int *cols_out);
+int os_tty_save(int fd, void *buf, int len);
+int os_tty_restore(int fd, const void *buf, int len);
+int os_console_write(int fd, const char *buf, int n);
 
 #endif

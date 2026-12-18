@@ -39,6 +39,10 @@ struct linoxs_sigctx {
 	unsigned long pstate;
 };
 
+/* Size of the opaque buffer for os_tty_save/os_tty_restore (Darwin's
+ * struct termios is 72 bytes, Linux's 60). */
+#define OS_TTY_STATE_SIZE 128
+
 struct linoxs_downcalls {
 	long version;
 	int (*os_stat_file)(const char *file_name, struct uml_stat *buf);
@@ -161,6 +165,11 @@ struct linoxs_downcalls {
 	int (*__add_sigio_fd)(int fd);
 	int (*__ignore_sigio_fd)(int fd);
 	int (*get_pty)(void);
+	int (*os_isatty)(int fd);
+	int (*os_window_size)(int fd, int *rows_out, int *cols_out);
+	int (*os_tty_save)(int fd, void *buf, int len);
+	int (*os_tty_restore)(int fd, const void *buf, int len);
+	int (*os_console_write)(int fd, const char *buf, int n);
 };
 
 struct linoxs_upcalls {
@@ -209,7 +218,7 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 968,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1008,
 	       "linoxs_downcalls layout");
 _Static_assert(sizeof(struct linoxs_upcalls) == 336,
 	       "linoxs_upcalls layout");

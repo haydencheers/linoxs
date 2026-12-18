@@ -79,3 +79,20 @@ backend in M3.
   `os-Linux` cannot live in the host (they are ELF sections). The ones that
   survive (`uml_dir=`, `quiet`, umid cleanup, sigio cleanup) move to a small
   kernel-side file that calls the host.
+
+## Addendum (18 Dec 2026): driver host code
+
+`os-Linux` is not the only host code. The kernel build compiles 17 more
+"user" objects against host libc (`-D__UM_HOST__`). For M2 they are handled
+like this, so the host side stays exactly the downcall table:
+
+| Objects | Libc use | M2 treatment |
+|---|---|---|
+| `arch/arm64/um/fault.o`, `bugs.o`, `arch/um/kernel/config.o` | none (config: `printf`/`exit` for `--showconfig`) | kernel side; drop `--showconfig` |
+| `drivers/ubd_user.o`, `cow_user.o`, `null.o` | `poll`, `pread`, `open`, `chdir`/`getcwd` | kernel side, patched to call existing `os_*` downcalls |
+| `drivers/fd.o`, `chan_user.o` (console) | `isatty`, `tcgetattr`/`tcsetattr`, `TIOCGWINSZ`, `read`/`write` | kernel side, patched; five new downcalls: `os_isatty`, `os_window_size`, `os_tty_save`, `os_tty_restore`, `os_console_write`. `register_winch` (SIGWINCH helper) is disabled in M2 |
+| `drivers/tty.o`, `pty.o`, `xterm.o`, `port_user.o`, `mconsole_user.o` | terminals, sockets | configured out for M2 |
+| `fs/hostfs/hostfs_user.o` | file system calls | configured out until M4 |
+| `kernel/skas/stub*.o`, `arch/arm64/um/stub_segv.o` | the stub process | replaced by the M2 backend stub, then HVF in M3 |
+
+The contract now has 125 downcalls.

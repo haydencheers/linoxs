@@ -615,3 +615,28 @@ __attribute__((weak)) int get_pty(void)
 	missing("get_pty");
 }
 
+__attribute__((weak)) int os_isatty(int fd)
+{
+	missing("os_isatty");
+}
+
+__attribute__((weak)) int os_window_size(int fd, int *rows_out, int *cols_out)
+{
+	missing("os_window_size");
+}
+
+__attribute__((weak)) int os_tty_save(int fd, void *buf, int len)
+{
+	missing("os_tty_save");
+}
+
+__attribute__((weak)) int os_tty_restore(int fd, const void *buf, int len)
+{
+	missing("os_tty_restore");
+}
+
+__attribute__((weak)) int os_console_write(int fd, const char *buf, int n)
+{
+	missing("os_console_write");
+}
+

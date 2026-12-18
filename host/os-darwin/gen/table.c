@@ -124,4 +124,9 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.__add_sigio_fd = __add_sigio_fd,
 	.__ignore_sigio_fd = __ignore_sigio_fd,
 	.get_pty = get_pty,
+	.os_isatty = os_isatty,
+	.os_window_size = os_window_size,
+	.os_tty_save = os_tty_save,
+	.os_tty_restore = os_tty_restore,
+	.os_console_write = os_console_write,
 };

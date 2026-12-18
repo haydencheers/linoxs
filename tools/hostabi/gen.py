@@ -42,6 +42,23 @@ REPLACED = {
 }
 
 
+# Downcalls beyond os.h (decision 0004, addendum): host-side terminal
+# operations the console drivers (arch/um/drivers/fd.c, chan_user.c) need,
+# so those drivers can stay kernel code instead of moving to the host.
+EXTRA = [
+    ("os_isatty", "int os_isatty(int fd);",
+     "1 if fd is a terminal, else 0"),
+    ("os_window_size", "int os_window_size(int fd, int *rows_out, int *cols_out);",
+     "TIOCGWINSZ; 0 or -errno"),
+    ("os_tty_save", "int os_tty_save(int fd, void *buf, int len);",
+     "save terminal state into an opaque buffer of OS_TTY_STATE_SIZE bytes; 0 or -errno"),
+    ("os_tty_restore", "int os_tty_restore(int fd, const void *buf, int len);",
+     "restore state saved by os_tty_save (TCSAFLUSH); 0 or -errno"),
+    ("os_console_write", "int os_console_write(int fd, const char *buf, int n);",
+     "generic_console_write: write with output processing (OPOST) off if fd is a tty; bytes written or -errno"),
+]
+
+
 def read_tsv(name):
     with open(os.path.join(here, name)) as f:
         lines = [l.rstrip("\n") for l in f if l.strip()]
@@ -99,6 +116,10 @@ def main():
         else:
             down.append("\t" + to_member(proto))
 
+    for name, proto, what in EXTRA:
+        down.append("\t" + to_member(proto))
+        doc_down.append((name, "host (addition for console drivers)", "-", "", proto + " /* " + what + " */"))
+
     up, doc_up = [], []
     for sym, kind, group, proto in ups:
         doc_up.append((sym, kind, group, proto))
@@ -154,6 +175,10 @@ struct linoxs_sigctx {{
 	unsigned long regs[31];
 	unsigned long pstate;
 }};
+
+/* Size of the opaque buffer for os_tty_save/os_tty_restore (Darwin's
+ * struct termios is 72 bytes, Linux's 60). */
+#define OS_TTY_STATE_SIZE 128
 
 struct linoxs_downcalls {{
 	long version;

@@ -5,7 +5,9 @@ programs run natively inside a kernel-less Hypervisor.framework VM; their
 syscalls and page faults trap out to a User-mode Linux kernel in macOS
 userspace.
 
-Status: **M0 done** (exit test met); M1 trap prototype on a branch. Nothing user-facing runs yet.
+Status: **M2 done**: the UML kernel boots as a macOS process to mounting an
+ext4 root (`tools/m2/boot-test.sh`); it cannot run user programs until the
+HVF backend (M3). M0 and the M1 trap prototype are done too.
 
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent

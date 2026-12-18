@@ -15,15 +15,28 @@
  * host gave it. The kernel maps those itself with MAP_FIXED; the loader only
  * makes sure the whole range is ours.
  *
- * The range ends at 1 TiB, not wherever mmap would put it, because UML
- * derives TASK_SIZE from the top address rounded down to a 64 GiB PUD
- * (16K pages, 4 levels): a top below 64 GiB would give TASK_SIZE 0. macOS
- * arm64 processes have a 47-bit address space, so 1 TiB is free.
+ * Where the range goes is dictated by UML's layout rules:
+ *
+ *  - TASK_SIZE is the top address minus the stub pages, rounded down to
+ *    UML's top page-table granule (512 GiB here);
+ *  - the fixmap sits just below TASK_SIZE and vmalloc runs from above
+ *    physmem up to the fixmap, so the image, physmem and every vmalloc
+ *    address must lie below TASK_SIZE, and all of it must be ours.
+ *
+ * So the range is [LINOXS_TASK_SIZE - reserve, LINOXS_TASK_SIZE + 1 GiB):
+ * the top is 1 GiB above a 512 GiB boundary (TASK_SIZE comes out as that
+ * boundary), and everything the kernel maps below TASK_SIZE is inside the
+ * reservation. 1 TiB is free in a macOS arm64 process (47-bit addresses),
+ * where mmap's own choices stay far lower.
+ *
+ * Guest user addresses (0..TASK_SIZE) never live in this process: under
+ * UML they were other host processes, under linoxs they are the HVF VM.
  */
 #include <fcntl.h>
 #include <libkern/OSCacheControl.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
@@ -33,7 +46,8 @@
 
 struct linoxs_image linoxs_image;
 
-#define LINOXS_TOP	(1UL << 40)
+#define LINOXS_TASK_SIZE	(1UL << 40)
+#define LINOXS_ABOVE	(1UL << 30)
 #define KPAGE		16384UL
 
 typedef struct {
@@ -98,8 +112,9 @@ int linoxs_load_kernel(const char *path, unsigned long reserve,
 		     (unsigned long long)span, reserve);
 
 	/* The whole range, inaccessible until something maps into it. */
-	void *want = (void *)(LINOXS_TOP - reserve);
-	base = mmap(want, reserve, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	void *want = (void *)(LINOXS_TASK_SIZE - reserve);
+	base = mmap(want, reserve + LINOXS_ABOVE, PROT_NONE,
+		    MAP_ANON | MAP_PRIVATE, -1, 0);
 	if (base == MAP_FAILED)
 		FAIL("reserving %lu bytes: %s", reserve, strerror(errno));
 	if ((void *)base != want)
@@ -145,26 +160,52 @@ int linoxs_load_kernel(const char *path, unsigned long reserve,
 	if (nrel == 0)
 		FAIL("no relocations: not the static-pie kernel image?");
 
-	/* W^X per 16K page; the linker script keeps W and X sections apart. */
+	/*
+	 * Protections per 16K page: the union of every segment that touches
+	 * the page. Segments are not page-aligned (the last .bss page also
+	 * holds the start of .eh_frame_hdr, for one), so setting them one
+	 * segment at a time would let a read-only segment take write access
+	 * away from its neighbour. The linker script keeps W and X sections
+	 * off shared pages; a page that would need both is refused.
+	 */
+	unsigned long npages = span / KPAGE;
+	unsigned char *pprot = calloc(npages, 1);
+	if (!pprot)
+		FAIL("out of memory");
 	for (int i = 0; i < eh->e_phnum; i++) {
-		if (ph[i].p_type != PT_LOAD)
+		if (ph[i].p_type != PT_LOAD || ph[i].p_memsz == 0)
 			continue;
-		uint64_t lo = ph[i].p_vaddr & ~(KPAGE - 1);
-		uint64_t hi = round_up(ph[i].p_vaddr + ph[i].p_memsz, KPAGE);
 		int prot = (ph[i].p_flags & PF_R ? PROT_READ : 0) |
 			   (ph[i].p_flags & PF_W ? PROT_WRITE : 0) |
 			   (ph[i].p_flags & PF_X ? PROT_EXEC : 0);
-		if ((prot & PROT_WRITE) && (prot & PROT_EXEC))
-			FAIL("segment %d is writable and executable", i);
-		if (mprotect(base + lo, hi - lo, prot))
-			FAIL("mprotect segment %d: %s", i, strerror(errno));
-		if (prot & PROT_EXEC)
-			sys_icache_invalidate(base + lo, hi - lo);
+		for (uint64_t pg = ph[i].p_vaddr / KPAGE;
+		     pg <= (ph[i].p_vaddr + ph[i].p_memsz - 1) / KPAGE; pg++)
+			pprot[pg] |= prot;
 	}
+	for (unsigned long pg = 0; pg < npages;) {
+		unsigned long end = pg + 1;
+		int prot = pprot[pg];
+
+		while (end < npages && pprot[end] == prot)
+			end++;
+		if ((prot & PROT_WRITE) && (prot & PROT_EXEC)) {
+			free(pprot);
+			FAIL("page at +0x%lx would be writable and executable",
+			     pg * KPAGE);
+		}
+		if (mprotect(base + pg * KPAGE, (end - pg) * KPAGE, prot)) {
+			free(pprot);
+			FAIL("mprotect +0x%lx: %s", pg * KPAGE, strerror(errno));
+		}
+		if (prot & PROT_EXEC)
+			sys_icache_invalidate(base + pg * KPAGE, (end - pg) * KPAGE);
+		pg = end;
+	}
+	free(pprot);
 
 	out->base = (unsigned long)base;
 	out->image_end = (unsigned long)base + span;
-	out->top = (unsigned long)base + reserve;
+	out->top = (unsigned long)base + reserve + LINOXS_ABOVE;
 	out->entry = (unsigned long)base + eh->e_entry;
 	out->nrelocs = nrel;
 	ret = 0;
@@ -174,6 +215,6 @@ out:
 	if (fd >= 0)
 		close(fd);
 	if (ret && base != MAP_FAILED)
-		munmap(base, reserve);
+		munmap(base, reserve + LINOXS_ABOVE);
 	return ret;
 }

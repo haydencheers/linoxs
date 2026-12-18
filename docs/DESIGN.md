@@ -282,6 +282,14 @@ block I/O.
 Exit: kernel boots to mounting an ext4 root and panics only because init
 cannot run.
 
+**Met 18 Dec 2026.** `tools/m2/boot-test.sh` boots the
+UML kernel (decision 0003 image, decision 0004 boundary) as a macOS process:
+"VFS: Mounted root (ext4 filesystem) readonly on device 98:0", then
+`init_new_context: start_userspace failed: -38` and "Kernel panic - not
+syncing: No working init found". About 0.4 s from start to the panic (5
+runs, 0.39-0.41 s, wall clock from the script; M4 Pro, 24 GB, macOS 26.7.3).
+Risk 2 resolved as decision 0003 predicted.
+
 ### M3: First user process
 
 Join M1 and M2: HVF backend for UML, single vCPU, 16K guest pages if needed.

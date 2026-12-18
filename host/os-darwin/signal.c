@@ -244,7 +244,7 @@ static void kernel_segv(int dsig, const siginfo_t *si, const ucontext_t *uc)
 	snprintf(msg, sizeof(msg),
 		 "linoxs: kernel-mode %s at pc 0x%llx (image+0x%llx), "
 		 "lr 0x%llx (image+0x%llx), addr %p, esr 0x%x\n",
-		 dsig == SIGSEGV ? "SIGSEGV" : "fault", ss->__pc,
+		 dsig == SIGSEGV ? "SIGSEGV" : "SIGBUS", ss->__pc,
 		 ss->__pc - base, ss->__lr, ss->__lr - base, si->si_addr,
 		 uc->uc_mcontext->__es.__esr);
 	write(2, msg, strlen(msg));
@@ -259,6 +259,9 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 
 	switch (sig) {
 	case LINUX_SIGSEGV:
+	case LINUX_SIGBUS:
+		/* Darwin reports a protection fault (KERN_PROTECTION_FAILURE)
+		 * as SIGBUS where Linux says SIGSEGV: both are memory faults. */
 		kernel_segv(dsig, si, uc);
 		break;
 	case LINUX_SIGALRM:

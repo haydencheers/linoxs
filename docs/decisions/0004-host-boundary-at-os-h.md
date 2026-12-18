@@ -118,3 +118,34 @@ Found while making the kernel link (task 2.2):
   the kernel puts physical memory and vmalloc between them. Protections
   are set per 16K page; the linker script keeps writable and executable
   sections off shared pages (`common.lds.S`), so no page needs W+X.
+
+## Addendum 3 (18 Dec 2026): what booting the kernel settled
+
+Found while bringing the kernel up on macOS (tasks 2.3-2.5):
+
+- **Address range.** UML puts the fixmap just below TASK_SIZE and vmalloc
+  between physmem and the fixmap, and derives TASK_SIZE from the top
+  address rounded down to its top page-table granule (512 GiB with 16K
+  pages). So the image, physmem and vmalloc must all lie below TASK_SIZE.
+  The loader reserves `[1 TiB - 64 GiB, 1 TiB + 1 GiB)`; TASK_SIZE comes
+  out as 1 TiB and everything the kernel maps is inside the reservation.
+  The kernel's argv is copied into the top of the range, because UML bounds
+  vmalloc by the address of argv.
+- **Page protections are per page, not per segment.** The image's segments
+  share 16K pages (the last `.bss` page also holds `.eh_frame_hdr`), so the
+  loader gives each page the union of the segments on it and refuses a page
+  that would need W and X. Setting them segment by segment made the `.bss`
+  tail read-only.
+- **SIGBUS is a memory fault too.** Darwin reports a protection fault as
+  SIGBUS where Linux sends SIGSEGV. Until `segv_handler` joins the upcall
+  table with the HVF backend (M3), both are fatal in the host, which prints
+  pc, lr, fault address and ESR relative to the image.
+- **Interrupts.** SIGALRM from `setitimer` (one CPU); SIGIO from an irq
+  thread watching the kernel's kqueue; idle is `sigsuspend` with the IRQ
+  signals briefly blocked so a wake-up between the check and the sleep is
+  not lost. Every host thread except the kernel's blocks the IRQ signals.
+- **Unmapping keeps the reservation**: `os_unmap_memory` maps PROT_NONE
+  anonymous memory over the range instead of `munmap`, so the host's own
+  allocator never lands inside the kernel's range.
+- **Physical memory** is a POSIX shared-memory object, unlinked once open;
+  `can_drop_memory` reports no (there is no `MADV_REMOVE` for it).

@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <termios.h>
 
 static int debug;
 static volatile pid_t child;
@@ -67,6 +68,12 @@ static void finish(int status)
 	char buf[16];
 	int fd;
 
+	/* On a terminal our messages go through the console tty: let it
+	 * drain to the host before powering off, or they are lost. */
+	fflush(NULL);
+	for (fd = 0; fd <= 2; fd++)
+		if (isatty(fd))
+			tcdrain(fd);
 	sync();
 	fd = open("/proc/exitcode", O_WRONLY);
 	if (fd >= 0) {
@@ -222,16 +229,51 @@ static char exec_path[4096];
  * fails with ENOEXEC is reported, not run as a shell script (execvpe's
  * fallback would feed the binary to /bin/sh). Scripts without #! still
  * run with /bin/sh. Returns only on failure, with errno set. */
+/* A macOS (Mach-O) program: thin 32/64-bit, either byte order, or a
+ * universal ("fat") binary. Java class files share the fat magic; a fat
+ * header's architecture count is small, a class file's version is not. */
+static int is_macho(const unsigned char *m)
+{
+	static const unsigned char thin[][4] = {
+		{ 0xcf, 0xfa, 0xed, 0xfe }, { 0xce, 0xfa, 0xed, 0xfe },
+		{ 0xfe, 0xed, 0xfa, 0xcf }, { 0xfe, 0xed, 0xfa, 0xce },
+	};
+	for (unsigned i = 0; i < sizeof(thin) / sizeof(thin[0]); i++)
+		if (!memcmp(m, thin[i], 4))
+			return 1;
+	if (m[0] == 0xca && m[1] == 0xfe && m[2] == 0xba && (m[3] == 0xbe || m[3] == 0xbf)) {
+		unsigned n = (unsigned)m[4] << 24 | m[5] << 16 | m[6] << 8 | m[7];
+		return n > 0 && n < 32;
+	}
+	return 0;
+}
+
+static int is_macho_file(const char *path)
+{
+	unsigned char m[8];
+	int fd = open(path, O_RDONLY | O_CLOEXEC), ok;
+
+	if (fd < 0)
+		return 0;
+	ok = read(fd, m, sizeof(m)) == sizeof(m) && is_macho(m);
+	close(fd);
+	return ok;
+}
+
 static void exec_one(const char *path, char **argv, char **env)
 {
 	snprintf(exec_path, sizeof(exec_path), "%s", path);
 	execve(path, argv, env);
 	if (errno == ENOEXEC) {
-		char magic[4] = { 0 };
+		unsigned char magic[8] = { 0 };
 		int fd = open(path, O_RDONLY | O_CLOEXEC);
-		int elf = fd >= 0 && read(fd, magic, 4) == 4 && !memcmp(magic, "\177ELF", 4);
+		int got = fd >= 0 ? (int)read(fd, magic, sizeof(magic)) : 0;
+		int elf = got >= 4 && !memcmp(magic, "\177ELF", 4);
 		if (fd >= 0)
 			close(fd);
+		/* not a script either: report it rather than feed it to sh */
+		if (!elf && got == 8 && is_macho(magic))
+			elf = 1;
 		if (!elf) {
 			int n = 0;
 			while (argv[n])
@@ -499,21 +541,19 @@ int main(void)
 			ioctl(0, TIOCSCTTY, 1);
 		say("exec %s", argv[0]);
 		exec_prog(argv, env);
+		/* Report from here: we hold the terminal. Once this session
+		 * leader exits the kernel hangs the tty up, so pid 1 could no
+		 * longer write to it. */
 		int e = errno;
-		write(pfd[1], &e, sizeof(e));
-		write(pfd[1], exec_path, strlen(exec_path) + 1);
-		_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
-	}
-	close(pfd[1]);
-	int e;
-	if (read(pfd[0], &e, sizeof(e)) == sizeof(e)) {
-		char interp[256], tried[4096] = "";
-		ssize_t tn = read(pfd[0], tried, sizeof(tried) - 1);
-		const char *prog = tn > 0 ? tried : argv[0];
+		const char *prog = exec_path[0] ? exec_path : argv[0];
+		char interp[256];
 		if (e == ENOENT && elf_interp(prog, interp, sizeof(interp)) &&
 		    access(interp, F_OK))
 			fprintf(stderr, "linoxs: %s: needs %s, which is not in the "
 				"guest's root (give one with --root)\n", argv[0], interp);
+		else if (e == ENOEXEC && is_macho_file(prog))
+			fprintf(stderr, "linoxs: %s: is a macOS program; linoxs runs Linux "
+				"(arm64 ELF) programs\n", argv[0]);
 		else if (e == ENOEXEC && elf_misaligned(prog))
 			fprintf(stderr, "linoxs: %s: built for smaller pages than "
 				"linoxs's %ld KiB (link with -z max-page-size=65536)\n",
@@ -523,9 +563,25 @@ int main(void)
 			fprintf(stderr, "linoxs: %s: its interpreter %s is built for "
 				"smaller pages than linoxs's %ld KiB\n", argv[0], interp,
 				sysconf(_SC_PAGESIZE) / 1024);
+		else if (e == ENOENT && !strchr(argv[0], '/')) {
+			const char *path = "";
+			for (char **v = env; *v; v++)
+				if (!strncmp(*v, "PATH=", 5))
+					path = *v + 5;
+			fprintf(stderr, "linoxs: %s: command not found in the guest "
+				"(PATH=%s)\n", argv[0], path);
+		}
 		else
 			fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(e));
+		fflush(stderr);
+		if (isatty(2))
+			tcdrain(2);
+		_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
 	}
+	close(pfd[1]);
+	char ignore;
+	while (read(pfd[0], &ignore, 1) > 0)
+		;
 
 	/* Reap everything (we are pid 1) until the program itself exits. */
 	while (1) {

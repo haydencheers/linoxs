@@ -1,0 +1,71 @@
+symbol	kind	group	prototype
+__uml_cant_sleep	func	m2	extern int __uml_cant_sleep(void);
+_printk	func	m2	int _printk(const char *fmt, ...); /* replaced: host calls printk_str(const char *msg) */
+alloc_stack	func	m2	extern unsigned long alloc_stack(int order, int atomic);
+block_signals_trace	func	m2	extern void block_signals_trace(void);
+current_mm_id	func	backend	extern struct mm_id *current_mm_id(void);
+current_mm_sync	func	backend	extern void current_mm_sync(void);
+current_stub_stack	func	backend	extern unsigned long current_stub_stack(void);
+deactivate_all_fds	func	m2	extern int deactivate_all_fds(void);
+end_vm	data	m2	extern unsigned long end_vm;
+enter_turnstile	func	backend	void enter_turnstile(struct mm_id *mm_id) __acquires(__get_turnstile(mm_id));
+exit_turnstile	func	backend	void exit_turnstile(struct mm_id *mm_id) __releases(__get_turnstile(mm_id));
+fatal_sigsegv	func	backend	extern void fatal_sigsegv(void) __attribute__ ((noreturn));
+free_stack	func	m2	extern void free_stack(unsigned long stack, int order);
+handle_syscall	func	backend	extern void handle_syscall(struct uml_pt_regs *regs);
+high_physmem	data	m2	extern unsigned long high_physmem;
+initial_jmpbuf_lock	func	m2	void initial_jmpbuf_lock(void);
+initial_jmpbuf_unlock	func	m2	void initial_jmpbuf_unlock(void);
+initial_thread_cb	func	m2	extern void initial_thread_cb(void (*proc)(void *), void *arg);
+interrupt_end	func	m2	extern void interrupt_end(void);
+kernel_longjmp	func	m2	void kernel_longjmp(jmp_buf *buf, int val);
+kernel_setjmp	func	m2	int kernel_setjmp(jmp_buf *buf);
+kfree	func	m2	void kfree(const void *p);
+kmalloc_ok	data	m2	extern int kmalloc_ok;
+linux_main	func	m2	extern int linux_main(int argc, char **argv, char **envp);
+memcpy	func	libc	?
+memset	func	libc	?
+panic	func	m2	void panic(const char *fmt, ...); /* replaced: host calls panic_str(const char *msg) */
+phys_mapping	func	m2	extern int phys_mapping(unsigned long phys, unsigned long long *offset_out);
+print_hex_dump	func	m2	(debug only; not exported)
+relay_signal	func	m2	extern void relay_signal(int sig, struct siginfo *si, struct uml_pt_regs *regs, void *mc);
+report_enomem	func	m2	extern void report_enomem(void);
+reserved_address	func	m2	extern int reserved_address(void *addr);
+segv_handler	func	backend	extern void segv_handler(int sig, struct siginfo *si, struct uml_pt_regs *regs, void *mc);
+sigchld_handler	func	m2	extern void sigchld_handler(int sig, struct siginfo *si, struct uml_pt_regs *regs, void *mc);
+sigio_handler	func	m2	extern void sigio_handler(int sig, struct siginfo *si, struct uml_pt_regs *regs, void *mc);
+sigio_lock	func	m2	extern void sigio_lock(void);
+sigio_unlock	func	m2	extern void sigio_unlock(void);
+singlestepping	func	backend	extern int singlestepping(void);
+sized_strscpy	func	libc	extern size_t sized_strscpy(char *, const char *, size_t);
+snprintf	func	libc	?
+sprintf	func	libc	?
+start_vm	data	m2	extern unsigned long start_vm;
+strchr	func	libc	?
+strcmp	func	libc	?
+strcpy	func	libc	?
+strlcat	func	libc	extern size_t strlcat(char *, const char *, size_t);
+strlen	func	libc	?
+stub_exe_end	data	backend	extern char stub_exe_end[];
+stub_exe_start	data	backend	extern char stub_exe_start[];
+stub_segv_handler	func	backend	extern void stub_segv_handler(int, siginfo_t *, void *);
+stub_signal_interrupt	func	backend	extern void stub_signal_interrupt(int, siginfo_t *, void *);
+stub_signal_restorer	func	backend	extern void stub_signal_restorer(void);
+stub_start	data	backend	extern unsigned long stub_start;
+stub_syscall_handler	func	backend	extern void stub_syscall_handler(void);
+timer_handler	func	m2	extern void timer_handler(int sig, struct siginfo *unused_si, struct uml_pt_regs *regs);
+um_trace_signals_off	func	m2	extern void um_trace_signals_off(void);
+um_trace_signals_on	func	m2	extern void um_trace_signals_on(void);
+uml_cleanup	func	m2	extern void uml_cleanup(void);
+uml_exitcode	data	m2	extern int uml_exitcode;
+uml_finishsetup	func	m2	extern void uml_finishsetup(void);
+uml_kmalloc	func	m2	extern void *uml_kmalloc(int size, int flags);
+uml_need_resched	func	m2	int uml_need_resched(void);
+uml_physmem	data	m2	extern unsigned long uml_physmem;
+uml_pm_wake	func	m2	extern void uml_pm_wake(void);
+unblock_signals_trace	func	m2	extern void unblock_signals_trace(void);
+vfree	func	m2	void vfree(const void *p);
+vmalloc_noprof	func	m2	void *vmalloc_noprof(unsigned long size);
+vscnprintf	func	libc	?
+vsnprintf	func	libc	?
+winch	func	m2	extern void winch(int sig, struct siginfo *si, struct uml_pt_regs *regs, void *mc);

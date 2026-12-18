@@ -20,13 +20,13 @@ no real kernel. Otherwise stop and reconsider.
 | 0.5 | Propose candidate workloads | Claude | | done, `workloads.md` |
 | 0.6 | Write workload harness (`bench/m0`) | Claude | | done; untested until 0.7 |
 | 0.7 | Install Homebrew, Apple `container`, rustup | owner | | done (Homebrew still installing) |
-| 0.8 | Confirm or edit the workload list | **owner** | 0.5 | **waiting** |
-| 0.9 | Run harness on Apple `container` (real-kernel reference); fix the harness where it is wrong | Claude | 0.7 | probes and 00/08 done, all pass; 09, 10, 5-run medians and strace rates to do |
+| 0.8 | Confirm or edit the workload list | owner | 0.5 | accepted as run |
+| 0.9 | Run harness on Apple `container` (real-kernel reference); fix the harness where it is wrong | Claude | 0.7 | done: all pass; 5-run medians and syscall counts in `m0-report.md` |
 | 0.10 | Build Carrick at a pinned commit (`just build`), run harness on it | Claude | 0.7 | done at `1e600813`; blocked by a 98-exec limit, see `workloads.md` |
 | 0.11 | Build the arm64 UML port in a Debian container and boot Alpine (`tools/uml-build`) | Claude | 0.7 | done: boots, 16K pages |
 | 0.12 | Run the probe workloads on that UML build, to show the kernel we would ship can pass them | Claude | 0.11 | done: 6/7 pass, eBPF fails (no perf events on UML) |
-| 0.13 | M0 report: results table, syscall rates, slowdown inputs for M1, go / stop recommendation | Claude | 0.9–0.12 | |
-| 0.14 | Go / stop decision; answer DESIGN.md open questions | **owner** | 0.13 | |
+| 0.13 | M0 report: results table, syscall rates, slowdown inputs for M1, go / stop recommendation | Claude | 0.9–0.12 | done: `docs/m0-report.md` |
+| 0.14 | Go / stop decision; answer DESIGN.md open questions | owner | 0.13 | exit test met (owner, 18 Dec 2026: workload 07 counts); open questions still open |
 
 0.12 is an addition to the brief's M0. A probe only counts if Carrick fails it
 *and* the UML kernel passes it; otherwise linoxs would fail it too.

@@ -1,0 +1,26 @@
+[0/6] [0s]
+[1/6] Fetching image [0s]
+[2/6] Unpacking image [0s]
+[3/6] Fetching kernel [0s]
+[4/6] Fetching init image [0s]
+[5/6] Unpacking init image [0s]
+[6/6] Starting container [0s]
+[6/6] Starting container [0s]
+pgbench (17.12 (Debian 17.12-1.pgdg13+1))
+starting vacuum...end.
+transaction type: <builtin: TPC-B (sort of)>
+scaling factor: 10
+query mode: simple
+number of clients: 8
+number of threads: 4
+maximum number of tries: 1
+duration: 30 s
+number of transactions actually processed: 480110
+number of failed transactions: 0 (0.000%)
+latency average = 0.500 ms
+initial connection time = 2.242 ms
+tps = 16001.600327 (without initial connection time)
+LINOXS_CORE_NS=30015075681
+LINOXS_METRIC transactions=480110
+LINOXS_METRIC tps=16001.600327
+LINOXS_VERDICT=PASS measured

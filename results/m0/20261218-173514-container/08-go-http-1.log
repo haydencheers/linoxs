@@ -1,0 +1,52 @@
+[0/6] [0s]
+[1/6] Fetching image [0s]
+[2/6] Unpacking image [0s]
+[3/6] Fetching kernel [0s]
+[4/6] Fetching init image [0s]
+[5/6] Unpacking init image [0s]
+[6/6] Starting container [0s]
+[6/6] Starting container [0s]
+LINOXS_METRIC requests_per_s=12096
+LINOXS_METRIC errors=0
+LINOXS_STRACE_BEGIN
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+ 38.42    7.272971         955      7611      1136 futex
+ 25.56    4.839078          24    200158    100141 read
+ 18.61    3.522496        3909       901           nanosleep
+ 15.05    2.849994          28    100003           write
+  1.51    0.285449          24     11579           epoll_pwait
+  0.20    0.037327          17      2130           sched_yield
+  0.12    0.021883          25       862         2 madvise
+  0.10    0.019067         307        62         1 accept4
+  0.10    0.018540          30       611           setsockopt
+  0.08    0.014941         240        62           socket
+  0.06    0.010999          20       535           tgkill
+  0.05    0.009236          17       535        58 rt_sigreturn
+  0.05    0.009158          17       535           getpid
+  0.04    0.006889         112        61        61 connect
+  0.02    0.003910          26       149         1 epoll_ctl
+  0.02    0.003641          29       123           getsockname
+  0.01    0.001842          30        61           getpeername
+  0.01    0.001657          27        61           getsockopt
+  0.00    0.000779          97         8           clone
+  0.00    0.000394          13        30           mmap
+  0.00    0.000171           9        18           sigaltstack
+  0.00    0.000156           6        26           rt_sigprocmask
+  0.00    0.000103           6        17           gettid
+  0.00    0.000000           0         1           eventfd2
+  0.00    0.000000           0         1           epoll_create1
+  0.00    0.000000           0        12           fcntl
+  0.00    0.000000           0         3         1 openat
+  0.00    0.000000           0        24           close
+  0.00    0.000000           0         1           fstat
+  0.00    0.000000           0         1           sched_getaffinity
+  0.00    0.000000           0       114           rt_sigaction
+  0.00    0.000000           0         1           bind
+  0.00    0.000000           0         1           listen
+  0.00    0.000000           0         1           execve
+  0.00    0.000000           0         1           prlimit64
+------ ----------- ----------- --------- --------- ------------------
+100.00   18.930681          58    326299    101401 total
+LINOXS_STRACE_END
+LINOXS_VERDICT=PASS measured

@@ -101,7 +101,7 @@ for want in "$@"; do
 		name=$(basename "$wl" .sh)
 		image=$(header image "$wl")
 		kind=$(header kind "$wl")
-		priv=$(header privileged "$wl")
+		priv=$(header privileged "$wl" | awk '{ print $1 }')
 		n=1
 		[ "$kind" = baseline ] && n=$reps
 		args=${RUN_ARGS:-}

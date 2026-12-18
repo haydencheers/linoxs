@@ -1,6 +1,6 @@
 # Linux kernel in macOS userspace: design brief
 
-Status: M0 in progress. Brief written 18 December 2026; first verification
+Status: M0 exit test met (18 Dec 2026, see below); M0 report and M1 in progress. Brief written 18 December 2026; first verification
 pass the same day (see "Verification log" at the end). Project name: **linoxs**.
 
 ## Summary
@@ -224,6 +224,11 @@ Each has an exit test. Do not start the next until it passes.
 
 Exit: at least one worthwhile workload that Carrick fails because it has no
 real kernel. Otherwise stop and reconsider.
+
+**Met, 18 Dec 2026.** A cgroup v2 memory limit (workload 07) is enforced by
+Apple container's kernel and by the UML kernel, and fails on Carrick
+`1e600813` ("memory controller not available"). The owner counted it as
+worthwhile. Results in `docs/workloads.md`.
 
 ### M1: HVF trap prototype (no Linux kernel)
 

@@ -5,8 +5,8 @@ has no real kernel* (M0 exit test). Each workload also gives a baseline on
 Apple `container` (a real Linux kernel in a lightweight VM) for later
 performance comparison.
 
-Status: first full pass done 18 Dec 2026 (results below). Baselines 09 and
-10, the 5-run medians and the syscall-rate (strace) runs are still to do.
+Status: done 18 Dec 2026. Probe results below; baseline medians, syscall
+counts and the slowdown estimate are in `docs/m0-report.md`.
 
 ## Results, 18 Dec 2026
 

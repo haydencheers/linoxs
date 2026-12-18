@@ -1,0 +1,6 @@
+workload	kind	rep	verdict	reason	wall_ns	core_ns
+00-syscall	baseline	1	PASS	measured	7325060096	7190681709
+00-syscall	baseline	2	PASS	measured	7188574976	7123371500
+00-syscall	baseline	3	PASS	measured	7189572096	7123410500
+00-syscall	baseline	4	PASS	measured	7196572928	7131613417
+00-syscall	baseline	5	PASS	measured	7162664960	7098598542

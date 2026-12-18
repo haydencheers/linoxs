@@ -1,0 +1,137 @@
+[0/6] [0s]
+[1/6] Fetching image [0s]
+[2/6] Unpacking image [0s]
+[3/6] Fetching kernel [0s]
+[4/6] Fetching init image [0s]
+[5/6] Unpacking init image [0s]
+[6/6] Starting container [0s]
+[6/6] Starting container [0s]
+pgbench (17.12 (Debian 17.12-1.pgdg13+1))
+starting vacuum...end.
+transaction type: <builtin: TPC-B (sort of)>
+scaling factor: 10
+query mode: simple
+number of clients: 8
+number of threads: 4
+maximum number of tries: 1
+duration: 30 s
+number of transactions actually processed: 71162
+number of failed transactions: 0 (0.000%)
+latency average = 3.372 ms
+initial connection time = 19.062 ms
+tps = 2372.780399 (without initial connection time)
+LINOXS_STRACE_BEGIN
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 47.59   33.656540     8414135         4         1 wait4
+ 20.90   14.777570          14    991034    492874 recvfrom
+ 19.03   13.459478          29    455227           ppoll
+ 12.47    8.817696          17    498163           sendto
+  0.00    0.000824           5       138           close
+  0.00    0.000808           4       173           mmap
+  0.00    0.000771          77        10           futex
+  0.00    0.000749           6       115        11 openat
+  0.00    0.000741           5       124           read
+  0.00    0.000731           7       100           mprotect
+  0.00    0.000533           5       106           fstat
+  0.00    0.000531           4       117           munmap
+  0.00    0.000267           7        35           newfstatat
+  0.00    0.000194           7        26           socket
+  0.00    0.000163          54         3           clone
+  0.00    0.000146           7        20        11 connect
+  0.00    0.000144           6        22        22 ioctl
+  0.00    0.000142          10        14         4 prctl
+  0.00    0.000142           5        28           prlimit64
+  0.00    0.000114           5        22           lseek
+  0.00    0.000089           3        23           rt_sigaction
+  0.00    0.000088           9         9           getsockopt
+  0.00    0.000072           7        10           getuid
+  0.00    0.000071           2        26           rt_sigprocmask
+  0.00    0.000062          15         4         4 statfs
+  0.00    0.000050           4        12           geteuid
+  0.00    0.000046           3        12           brk
+  0.00    0.000046           9         5           getrandom
+  0.00    0.000041           4         9           getsockname
+  0.00    0.000031          31         1           readlinkat
+  0.00    0.000022          11         2           fstatfs
+  0.00    0.000021           7         3           madvise
+  0.00    0.000018           9         2           getdents64
+  0.00    0.000017           2         6         6 faccessat
+  0.00    0.000016           3         5           write
+  0.00    0.000016           3         5           getpid
+  0.00    0.000012           1         9           set_robust_list
+  0.00    0.000011           2         4           set_tid_address
+  0.00    0.000011          11         1           setgroups
+  0.00    0.000011           1         7           rseq
+  0.00    0.000010           3         3           pipe2
+  0.00    0.000010           5         2           umask
+  0.00    0.000008           4         2           rt_sigreturn
+  0.00    0.000007           3         2           dup
+  0.00    0.000006           6         1           getpriority
+  0.00    0.000005           5         1           setpriority
+  0.00    0.000004           4         1           chdir
+  0.00    0.000000           0         3           dup3
+  0.00    0.000000           0         3           fcntl
+  0.00    0.000000           0         1           setitimer
+  0.00    0.000000           0         1           setgid
+  0.00    0.000000           0         2           setuid
+  0.00    0.000000           0         1           setsid
+  0.00    0.000000           0         1           getppid
+  0.00    0.000000           0         1           getgid
+  0.00    0.000000           0         1           getegid
+  0.00    0.000000           0         4           execve
+  0.00    0.000000           0         3           clone3
+  0.00    0.000000           0         1           close_range
+------ ----------- ----------- --------- --------- ----------------
+100.00   70.719085          36   1945670    492933 total
+LINOXS_STRACE_END
+LINOXS_STRACE_SERVER_BEGIN
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 71.56   19.351980     1290132        15           wait4
+  7.81    2.111727           2    985868    487711 recvfrom
+  6.38    1.724235           3    505507        59 epoll_pwait
+  5.18    1.399869           1    712467           lseek
+  4.75    1.283265           2    498148           sendto
+  2.12    0.574513           8     65804           fdatasync
+  0.80    0.215344           3     65786      5107 futex
+  0.72    0.193733           2     66702           pwrite64
+  0.30    0.082129           3     23212           pread64
+  0.22    0.059024           3     17954           kill
+  0.14    0.037542           2     18428           read
+  0.02    0.004252          30       139           pwritev
+  0.01    0.001432         179         8           fsync
+  0.00    0.000965           2       472           setitimer
+  0.00    0.000673          74         9           clone
+  0.00    0.000545           1       294           getpid
+  0.00    0.000544           2       238        94 rt_sigreturn
+  0.00    0.000257           1       251        17 openat
+  0.00    0.000117           0       135           close
+  0.00    0.000086           0        90           rt_sigprocmask
+  0.00    0.000072           7        10           munmap
+  0.00    0.000061           0        67           brk
+  0.00    0.000035           3         9           accept
+  0.00    0.000029          14         2           renameat
+  0.00    0.000011           2         4         2 newfstatat
+  0.00    0.000006           3         2         2 unlinkat
+  0.00    0.000006           2         3           clock_nanosleep
+  0.00    0.000005           0        54           epoll_ctl
+  0.00    0.000000           0        18           epoll_create1
+  0.00    0.000000           0        36           fcntl
+  0.00    0.000000           0         5         4 truncate
+  0.00    0.000000           0        10         1 faccessat
+  0.00    0.000000           0         9           signalfd4
+  0.00    0.000000           0        36           fstat
+  0.00    0.000000           0         9           set_robust_list
+  0.00    0.000000           0       126           rt_sigaction
+  0.00    0.000000           0         9           setsid
+  0.00    0.000000           0         9           prctl
+  0.00    0.000000           0         9           getsockname
+  0.00    0.000000           0        29           mmap
+  0.00    0.000000           0        18           getrandom
+------ ----------- ----------- --------- --------- ----------------
+100.00   27.042457           9   2962001    492997 total
+LINOXS_STRACE_SERVER_END
+LINOXS_METRIC transactions=71162
+LINOXS_METRIC tps=2372.780399
+LINOXS_VERDICT=PASS measured

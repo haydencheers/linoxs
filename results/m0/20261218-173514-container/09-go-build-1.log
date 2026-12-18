@@ -1,0 +1,79 @@
+[0/6] [0s]
+[1/6] Fetching image [0s]
+[2/6] Unpacking image [0s]
+[3/6] Fetching kernel [0s]
+[4/6] Fetching init image [0s]
+[5/6] Unpacking init image [0s]
+[6/6] Starting container [0s]
+[6/6] Starting container [0s]
+LINOXS_STRACE_BEGIN
+243   ???( <detached ...>
+578   ???( <detached ...>
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ------------------
+ 57.27   13.273835         948     13991      1488 futex
+ 18.84    4.366942       21406       204         9 waitid
+  8.14    1.885388          75     24987        21 nanosleep
+  3.65    0.846865         472      1793         1 epoll_pwait
+  3.30    0.764903        8894        86           wait4
+  1.72    0.399397          18     21829       436 read
+  1.41    0.325940          10     31308           fcntl
+  0.82    0.189726         198       955           clone
+  0.81    0.186820           7     25759     13794 openat
+  0.73    0.169352           9     17686      2639 newfstatat
+  0.60    0.138180           2     48114     47909 readlinkat
+  0.47    0.108304           8     13084           close
+  0.37    0.086537          10      8248      7158 epoll_ctl
+  0.34    0.078275           4     18519           write
+  0.31    0.072281          36      1958           sched_yield
+  0.22    0.051507          49      1049        63 rt_sigreturn
+  0.17    0.038990           4      8266           mmap
+  0.13    0.030887          89       344           mkdirat
+  0.09    0.021658          19      1108           getdents64
+  0.08    0.017867           5      3074           rt_sigprocmask
+  0.07    0.015709          24       635           utimensat
+  0.06    0.014298           0     27850           rt_sigaction
+  0.06    0.013476           2      5462           lseek
+  0.06    0.013262          12      1053           getpid
+  0.05    0.012702          14       858           tgkill
+  0.05    0.010557           6      1632           sigaltstack
+  0.03    0.007388          13       553        93 unlinkat
+  0.03    0.006881           4      1490           gettid
+  0.02    0.004489          12       364           ftruncate
+  0.02    0.003764           5       736           pread64
+  0.02    0.003635           7       515           pipe2
+  0.01    0.002377           1      1370           brk
+  0.01    0.002184           4       484       284 madvise
+  0.01    0.001675           9       178           pwrite64
+  0.01    0.001588           2       747           fstat
+  0.01    0.001485           1      1041       656 faccessat
+  0.01    0.001452           0      1574           mprotect
+  0.00    0.001052           0      1441           munmap
+  0.00    0.001001           2       449       170 execve
+  0.00    0.000926           1       648           prlimit64
+  0.00    0.000292           2       142           epoll_create1
+  0.00    0.000280           1       142           eventfd2
+  0.00    0.000229           1       164       164 ioctl
+  0.00    0.000229          22        10           restart_syscall
+  0.00    0.000226           2        88           faccessat2
+  0.00    0.000207           1       142           sysinfo
+  0.00    0.000155          11        14           flock
+  0.00    0.000148           0       581           dup3
+  0.00    0.000131           0       139           getrandom
+  0.00    0.000097           0       137           set_tid_address
+  0.00    0.000091           0       137           rseq
+  0.00    0.000089           0       137           set_robust_list
+  0.00    0.000077           1        67           getcwd
+  0.00    0.000061           0       142           sched_getaffinity
+  0.00    0.000055           0       165           chdir
+  0.00    0.000042           1        37           getrusage
+  0.00    0.000038           9         4           copy_file_range
+  0.00    0.000027           9         3           pidfd_send_signal
+  0.00    0.000025           8         3           pidfd_open
+  0.00    0.000016           4         4           umask
+  0.00    0.000012           6         2           fchmodat
+  0.00    0.000004           2         2           uname
+------ ----------- ----------- --------- --------- ------------------
+100.00   23.176086          78    293704     74885 total
+LINOXS_STRACE_END
+LINOXS_VERDICT=PASS measured

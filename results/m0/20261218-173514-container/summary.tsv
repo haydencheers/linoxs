@@ -1,0 +1,4 @@
+workload	kind	rep	verdict	reason	wall_ns	core_ns
+08-go-http	baseline	1	PASS	measured	4741275904	-
+09-go-build	baseline	1	PASS	measured	18035265280	-
+10-postgres	baseline	1	PASS	measured	39837358848	-

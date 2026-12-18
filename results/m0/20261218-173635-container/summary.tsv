@@ -1,0 +1,2 @@
+workload	kind	rep	verdict	reason	wall_ns	core_ns
+10-postgres	baseline	1	PASS	measured	42889614848	-

@@ -1,0 +1,25 @@
+[2m2026-12-18T06:23:17.470880Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mKILL
+[2m2026-12-18T06:23:17.470915Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETGID
+[2m2026-12-18T06:23:17.470922Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETUID
+[2m2026-12-18T06:23:17.470925Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BIND_SERVICE
+[2m2026-12-18T06:23:17.470928Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BROADCAST
+[2m2026-12-18T06:23:17.470930Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_ADMIN
+[2m2026-12-18T06:23:17.470932Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mIPC_LOCK
+[2m2026-12-18T06:23:17.470934Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_MODULE
+[2m2026-12-18T06:23:17.470937Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_RAWIO
+[2m2026-12-18T06:23:17.470939Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_CHROOT
+[2m2026-12-18T06:23:17.470941Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_PACCT
+[2m2026-12-18T06:23:17.470943Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_BOOT
+[2m2026-12-18T06:23:17.470945Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_TTY_CONFIG
+[2m2026-12-18T06:23:17.470947Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mLEASE
+[2m2026-12-18T06:23:17.470950Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_WRITE
+[2m2026-12-18T06:23:17.470952Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_CONTROL
+[2m2026-12-18T06:23:17.470954Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETFCAP
+[2m2026-12-18T06:23:17.470956Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mMAC_ADMIN
+[2m2026-12-18T06:23:17.470958Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBLOCK_SUSPEND
+[2m2026-12-18T06:23:17.470960Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_READ
+[2m2026-12-18T06:23:17.470962Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mPERFMON
+[2m2026-12-18T06:23:17.470964Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBPF
+[2m2026-12-18T06:23:17.470966Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mCHECKPOINT_RESTORE
+grep: /sys/fs/cgroup/cgroup.controllers: Function not implemented
+LINOXS_VERDICT=FAIL memory controller not available

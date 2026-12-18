@@ -5,9 +5,55 @@ has no real kernel* (M0 exit test). Each workload also gives a baseline on
 Apple `container` (a real Linux kernel in a lightweight VM) for later
 performance comparison.
 
-Status: scripts written; the driver passes its self-test
-(`bench/m0/run.sh selftest`), but no workload has run on a real runtime yet.
-Nothing here is a measurement.
+Status: first full pass done 18 Dec 2026 (results below). Baselines 09 and
+10, the 5-run medians and the syscall-rate (strace) runs are still to do.
+
+## Results, 18 Dec 2026
+
+Single runs (REPS=1), Apple M4 Pro, 12 cores, 24 GB, macOS 26.7.3 (25G342).
+All three runtimes used the same Debian 12 package set; Apple container and
+Carrick ran the identical image `linoxs-m0:1` (`bench/m0/image/build.sh`).
+
+- Apple container 1.8.0: `results/m0/20261218-171647-container`
+- Carrick `1e600813` (HEAD, 18 Dec): `results/m0/20261218-171709-carrick`
+- UML kernel (`tools/uml-build`, pinned `32e5e10b` + `linoxs.config`, 16K
+  pages, seccomp userspace mode, booted inside Apple container):
+  `build/uml/probes-boot.log` (not committed)
+
+| # | Workload | Apple container | UML | Carrick | Counts for M0? |
+|---|---|---|---|---|---|
+| 0 | getppid cost | 71.8 ns median of batches | (not run) | 7,416 ns | baseline |
+| 1 | strace / gdb | PASS | PASS | FAIL: `strace` could not be exec'd (ENOMEM, see below) | not yet |
+| 2 | fork with threads, Redis BGSAVE | PASS | PASS | FAIL: `grep`/`sleep` could not be exec'd | not yet |
+| 3 | dockerd + hello-world | PASS | PASS | FAIL: exec ENOMEM before dockerd answered | not yet |
+| 4 | iptables filters traffic | PASS | PASS | FAIL: no output (crash or hang) | not yet |
+| 5 | bpftrace tracepoint | PASS | **FAIL**: UML has no `HAVE_PERF_EVENTS` | FAIL: could not attach | **no**: linoxs fails too |
+| 6 | bwrap namespaces + seccomp | PASS | PASS | FAIL: cannot create a veth | probably |
+| 7 | cgroup v2 memory limit | PASS | PASS | FAIL: "memory controller not available" | **yes** |
+| 8 | Go HTTP load, 50k requests | PASS | (not run) | FAIL: no output | baseline |
+
+### Carrick failures that are not about missing kernel features
+
+Found while getting the workloads to reach their feature; each reproduced on
+plain `debian:12` (and the first on `alpine:3`) with Carrick `1e600813`:
+
+- **A container can exec only 98 processes.** The 99th and every later
+  `execve` fails with ENOMEM (`/bin/true` loop). This is what failed 01–03,
+  so they say nothing yet about ptrace, fork-with-threads or Docker.
+- **`apt-get update` fails**: apt grows its cache with `mremap`, which fails
+  ("Dynamic MMap ran out of room"). Worked around by presizing
+  `APT::Cache-Start` (`bench/m0/lib.sh`).
+- **The Go toolchain fails**: the linker reports "mapping output file failed:
+  function not implemented", and `fork/exec` of the compiler returns ENOMEM.
+  Worked around by prebuilding Go binaries into the image.
+- **`apt-get install` livelocks** (200% CPU for 10+ minutes). Worked around
+  by preinstalling packages into the image.
+- `/proc/self/status` returns ENOSYS.
+
+A week-old Carrick (`2b5eb1ef`, 11 Dec) aborts on every run on this Mac
+("native physical grant admission mismatch"), so the exec limit could not be
+checked against an earlier build. Carrick's docs refer to macOS 27; this Mac
+runs 26.7.3, which may explain both [I].
 
 ## Selection
 

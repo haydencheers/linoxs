@@ -1,0 +1,10 @@
+workload	kind	rep	verdict	reason	wall_ns	core_ns
+00-syscall	baseline	1	PASS	measured	655538944	74792417
+01-ptrace	probe	1	PASS	strace and gdb single-step work	711927808	-
+02-fork-threads	probe	1	PASS	fork with threads and Redis BGSAVE work	938670848	-
+03-docker-in-docker	probe	1	PASS	dockerd runs hello-world	11538845184	-
+04-netfilter	probe	1	PASS	iptables rule filters and unfilters traffic	875363072	-
+05-bpf	probe	1	PASS	BPF program attached and ran	5008925952	-
+06-sandbox	probe	1	PASS	namespaces isolate and seccomp enforces	641485056	-
+07-cgroup-memory	probe	1	PASS	memory limit enforced by OOM kill	600368128	-
+08-go-http	baseline	1	PASS	measured	811873024	247848084

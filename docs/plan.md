@@ -19,12 +19,12 @@ no real kernel. Otherwise stop and reconsider.
 | 0.4 | UML host-function inventory | Claude | | done, `host-inventory.md` |
 | 0.5 | Propose candidate workloads | Claude | | done, `workloads.md` |
 | 0.6 | Write workload harness (`bench/m0`) | Claude | | done; untested until 0.7 |
-| 0.7 | Install Homebrew, Apple `container`, rustup | **owner** (admin rights, downloads) | | **waiting** |
+| 0.7 | Install Homebrew, Apple `container`, rustup | owner | | done (Homebrew still installing) |
 | 0.8 | Confirm or edit the workload list | **owner** | 0.5 | **waiting** |
-| 0.9 | Run harness on Apple `container` (real-kernel reference); fix the harness where it is wrong | Claude | 0.7 | |
-| 0.10 | Build Carrick at a pinned commit (`just build`), run harness on it | Claude | 0.7 | |
-| 0.11 | Build the arm64 UML port in a Debian container and boot Alpine (`tools/uml-build`) | Claude | 0.7 | script written, untested |
-| 0.12 | Run the probe workloads on that UML build, to show the kernel we would ship can pass them | Claude | 0.11 | |
+| 0.9 | Run harness on Apple `container` (real-kernel reference); fix the harness where it is wrong | Claude | 0.7 | probes and 00/08 done, all pass; 09, 10, 5-run medians and strace rates to do |
+| 0.10 | Build Carrick at a pinned commit (`just build`), run harness on it | Claude | 0.7 | done at `1e600813`; blocked by a 98-exec limit, see `workloads.md` |
+| 0.11 | Build the arm64 UML port in a Debian container and boot Alpine (`tools/uml-build`) | Claude | 0.7 | done: boots, 16K pages |
+| 0.12 | Run the probe workloads on that UML build, to show the kernel we would ship can pass them | Claude | 0.11 | done: 6/7 pass, eBPF fails (no perf events on UML) |
 | 0.13 | M0 report: results table, syscall rates, slowdown inputs for M1, go / stop recommendation | Claude | 0.9–0.12 | |
 | 0.14 | Go / stop decision; answer DESIGN.md open questions | **owner** | 0.13 | |
 
@@ -33,7 +33,8 @@ no real kernel. Otherwise stop and reconsider.
 
 ## After M0 (sketch only, not scaffolded)
 
-- **M1**, HVF trap prototype: grows out of `tools/hvf-check` into
+- **M1**, HVF trap prototype: started 18 Dec 2026 in parallel with M0 at the
+  owner's request (own worktree/branch). Grows out of `tools/hvf-check` into
   `spikes/hvf-trap`. First numbers: trap round trip vs the native syscall
   cost measured by workload `00-syscall` in 0.9.
 - **M2**, kernel boots on macOS: starts with the kernel-binary-format spike

@@ -1,4 +1,4 @@
-# image: debian:12
+# image: linoxs-m0:1
 # kind: probe
 # privileged: no
 #

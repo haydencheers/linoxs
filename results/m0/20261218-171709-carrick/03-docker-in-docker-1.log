@@ -1,0 +1,43 @@
+[2m2026-12-18T06:17:26.681739Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mKILL
+[2m2026-12-18T06:17:26.681780Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETGID
+[2m2026-12-18T06:17:26.681786Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETUID
+[2m2026-12-18T06:17:26.681788Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BIND_SERVICE
+[2m2026-12-18T06:17:26.681791Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BROADCAST
+[2m2026-12-18T06:17:26.681794Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_ADMIN
+[2m2026-12-18T06:17:26.681796Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mIPC_LOCK
+[2m2026-12-18T06:17:26.681799Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_MODULE
+[2m2026-12-18T06:17:26.681801Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_RAWIO
+[2m2026-12-18T06:17:26.681803Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_CHROOT
+[2m2026-12-18T06:17:26.681805Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_PACCT
+[2m2026-12-18T06:17:26.681807Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_BOOT
+[2m2026-12-18T06:17:26.681809Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_TTY_CONFIG
+[2m2026-12-18T06:17:26.681811Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mLEASE
+[2m2026-12-18T06:17:26.681813Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_WRITE
+[2m2026-12-18T06:17:26.681815Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_CONTROL
+[2m2026-12-18T06:17:26.681817Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETFCAP
+[2m2026-12-18T06:17:26.681819Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mMAC_ADMIN
+[2m2026-12-18T06:17:26.681821Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBLOCK_SUSPEND
+[2m2026-12-18T06:17:26.681823Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_READ
+[2m2026-12-18T06:17:26.681825Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mPERFMON
+[2m2026-12-18T06:17:26.681827Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBPF
+[2m2026-12-18T06:17:26.681829Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mCHECKPOINT_RESTORE
+awk: cannot open /proc/self/mounts (Function not implemented)
+awk: cannot open /proc/self/mounts (Function not implemented)
+LINOXS_METRIC proc_masks_left=0
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 82: sleep: Cannot allocate memory
+/bin/sh: 81: tail: Cannot allocate memory
+LINOXS_VERDICT=FAIL dockerd did not start: 

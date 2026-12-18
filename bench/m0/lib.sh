@@ -20,7 +20,12 @@ now_ns() {
 
 # apt_install pkg...: quiet install, fails the workload if it cannot.
 apt_install() {
+	# Pre-built offline guests (the UML probe image) already have them.
+	dpkg -s "$@" >/dev/null 2>&1 && return 0
 	export DEBIAN_FRONTEND=noninteractive
+	# Pre-size apt's cache map: apt grows it with mremap, which fails under
+	# Carrick ("Dynamic MMap ran out of room"). Harmless on a real kernel.
+	echo 'APT::Cache-Start "268435456";' >/etc/apt/apt.conf.d/99linoxs-cache 2>/dev/null
 	apt-get update -qq >/dev/null 2>&1 || fail "apt-get update failed (network?)"
 	apt-get install -y -qq --no-install-recommends "$@" >/dev/null 2>&1 ||
 		fail "apt-get install $* failed"

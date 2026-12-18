@@ -27,7 +27,19 @@ fi
 
 echo "== build (-j$JOBS)"
 cd src
-[ -f .config ] || make ARCH=um SUBARCH=arm64 LLVM=1 defconfig >/dev/null
+# Always regenerate: defconfig, then the linoxs fragment, then resolve.
+# Options the fragment asks for that Kconfig dropped (not available on UML,
+# or missing dependencies) are recorded rather than silently lost.
+make ARCH=um SUBARCH=arm64 LLVM=1 defconfig >/dev/null
+if [ -f /out/linoxs.config ]; then
+	ARCH=um SUBARCH=arm64 LLVM=1 scripts/kconfig/merge_config.sh -m .config /out/linoxs.config >/dev/null
+	make ARCH=um SUBARCH=arm64 LLVM=1 olddefconfig >/dev/null
+	: >/out/config-dropped.txt
+	grep '^CONFIG_' /out/linoxs.config | while IFS= read -r want; do
+		grep -qx "$want" .config || echo "$want  (got: $(grep -E "^(# )?${want%%=*}[= ]" .config || echo absent))" >>/out/config-dropped.txt
+	done
+	echo "config: $(wc -l </out/config-dropped.txt) requested options dropped (see config-dropped.txt)"
+fi
 make ARCH=um SUBARCH=arm64 LLVM=1 -j"$JOBS" >/out/build.log 2>&1 ||
 	{ tail -30 /out/build.log; echo "VERDICT FAIL build"; exit 1; }
 cp linux .config /work/

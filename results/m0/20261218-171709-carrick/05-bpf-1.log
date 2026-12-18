@@ -1,0 +1,24 @@
+[2m2026-12-18T06:23:14.966114Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mKILL
+[2m2026-12-18T06:23:14.966160Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETGID
+[2m2026-12-18T06:23:14.966166Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETUID
+[2m2026-12-18T06:23:14.966170Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BIND_SERVICE
+[2m2026-12-18T06:23:14.966172Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BROADCAST
+[2m2026-12-18T06:23:14.966175Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_ADMIN
+[2m2026-12-18T06:23:14.966177Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mIPC_LOCK
+[2m2026-12-18T06:23:14.966179Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_MODULE
+[2m2026-12-18T06:23:14.966181Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_RAWIO
+[2m2026-12-18T06:23:14.966183Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_CHROOT
+[2m2026-12-18T06:23:14.966185Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_PACCT
+[2m2026-12-18T06:23:14.966187Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_BOOT
+[2m2026-12-18T06:23:14.966189Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_TTY_CONFIG
+[2m2026-12-18T06:23:14.966191Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mLEASE
+[2m2026-12-18T06:23:14.966193Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_WRITE
+[2m2026-12-18T06:23:14.966195Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_CONTROL
+[2m2026-12-18T06:23:14.966198Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETFCAP
+[2m2026-12-18T06:23:14.966199Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mMAC_ADMIN
+[2m2026-12-18T06:23:14.966202Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBLOCK_SUSPEND
+[2m2026-12-18T06:23:14.966204Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_READ
+[2m2026-12-18T06:23:14.966206Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mPERFMON
+[2m2026-12-18T06:23:14.966208Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBPF
+[2m2026-12-18T06:23:14.966210Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mCHECKPOINT_RESTORE
+LINOXS_VERDICT=FAIL bpftrace counted nothing: tracepoint:syscalls:sys_enter_getppid { @n = count(); } ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 

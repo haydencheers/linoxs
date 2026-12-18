@@ -1,0 +1,13 @@
+[0/6] [0s]
+[1/6] Fetching image [0s]
+[2/6] Unpacking image [0s]
+[3/6] Fetching kernel [0s]
+[4/6] Fetching init image [0s]
+[5/6] Unpacking init image [0s]
+[6/6] Starting container [0s]
+[6/6] Starting container [0s]
+LINOXS_METRIC getppid_ns_median_of_batches=71.8
+LINOXS_METRIC getppid_ns_min_batch=70.8
+LINOXS_METRIC calls=1000000
+LINOXS_CORE_NS=74792417
+LINOXS_VERDICT=PASS measured

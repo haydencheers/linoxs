@@ -1,4 +1,4 @@
-# image: debian:12
+# image: linoxs-m0:1
 # kind: probe
 # privileged: yes
 #
@@ -17,6 +17,11 @@ until docker info >/dev/null 2>&1; do
 done
 metric storage_driver "$(docker info --format '{{.Driver}}' 2>/dev/null)"
 metric cgroup_version "$(docker info --format '{{.CgroupVersion}}' 2>/dev/null)"
+
+# Offline guests (the UML probe image) carry the image as a saved tarball.
+if [ -f /root/hello-world.tar ]; then
+	docker load </root/hello-world.tar >/dev/null 2>&1 || fail "docker load failed"
+fi
 
 out=$(docker run --rm hello-world 2>&1)
 echo "$out" | grep -q 'Hello from Docker' ||

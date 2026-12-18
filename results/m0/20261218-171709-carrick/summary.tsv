@@ -1,0 +1,10 @@
+workload	kind	rep	verdict	reason	wall_ns	core_ns
+00-syscall	baseline	1	PASS	measured	8911534080	7455402250
+01-ptrace	probe	1	FAIL	strace exited non-zero: 	93651968	-
+02-fork-threads	probe	1	FAIL	redis not answering	7864424192	-
+03-docker-in-docker	probe	1	FAIL	dockerd did not start: 	48230692096	-
+04-netfilter	probe	1	FAIL	no verdict (crash, timeout or truncated log)	300017867264	-
+05-bpf	probe	1	FAIL	bpftrace counted nothing: tracepoint:syscalls:sys_enter_getppid { @n = count(); } ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ 	2348596992	-
+06-sandbox	probe	1	FAIL	no outside network interface to test against (veth unavailable)	121238784	-
+07-cgroup-memory	probe	1	FAIL	memory controller not available	87661824	-
+08-go-http	baseline	1	FAIL	no verdict (crash, timeout or truncated log)	300036845056	-

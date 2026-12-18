@@ -16,6 +16,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 vol=${VOLUME:-linoxs-uml}
 
+cp "$here/linoxs.config" "$out/linoxs.config"
+
 container volume inspect "$vol" >/dev/null 2>&1 ||
 	container volume create -s "${VOLUME_SIZE:-20G}" "$vol" >/dev/null
 

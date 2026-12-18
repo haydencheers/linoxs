@@ -1,0 +1,63 @@
+[2m2026-12-18T06:17:18.801370Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mKILL
+[2m2026-12-18T06:17:18.801403Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETGID
+[2m2026-12-18T06:17:18.801409Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETUID
+[2m2026-12-18T06:17:18.801412Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BIND_SERVICE
+[2m2026-12-18T06:17:18.801414Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_BROADCAST
+[2m2026-12-18T06:17:18.801417Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mNET_ADMIN
+[2m2026-12-18T06:17:18.801420Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mIPC_LOCK
+[2m2026-12-18T06:17:18.801422Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_MODULE
+[2m2026-12-18T06:17:18.801424Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_RAWIO
+[2m2026-12-18T06:17:18.801426Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_CHROOT
+[2m2026-12-18T06:17:18.801428Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_PACCT
+[2m2026-12-18T06:17:18.801430Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_BOOT
+[2m2026-12-18T06:17:18.801432Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSYS_TTY_CONFIG
+[2m2026-12-18T06:17:18.801434Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mLEASE
+[2m2026-12-18T06:17:18.801436Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_WRITE
+[2m2026-12-18T06:17:18.801439Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_CONTROL
+[2m2026-12-18T06:17:18.801441Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mSETFCAP
+[2m2026-12-18T06:17:18.801443Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mMAC_ADMIN
+[2m2026-12-18T06:17:18.801445Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBLOCK_SUSPEND
+[2m2026-12-18T06:17:18.801447Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mAUDIT_READ
+[2m2026-12-18T06:17:18.801449Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mPERFMON
+[2m2026-12-18T06:17:18.801450Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mBPF
+[2m2026-12-18T06:17:18.801452Z[0m [33m WARN[0m [2mcarrick_kernel::kernel::container[0m[2m:[0m ignoring unknown --cap-add name [3mcapability[0m[2m=[0mCHECKPOINT_RESTORE
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+/bin/sh: 107: sleep: Cannot allocate memory
+/bin/sh: 106: grep: Cannot allocate memory
+LINOXS_VERDICT=FAIL redis not answering

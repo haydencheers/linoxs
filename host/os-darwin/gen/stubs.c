@@ -810,3 +810,18 @@ __attribute__((weak)) int do_statfs(char *root, long *bsize_out, long long *bloc
 	missing("do_statfs");
 }
 
+__attribute__((weak)) int os_fd_poll(int fd, int events)
+{
+	missing("os_fd_poll");
+}
+
+__attribute__((weak)) int os_host_signal_fd(void)
+{
+	missing("os_host_signal_fd");
+}
+
+__attribute__((weak)) int os_winch_fd(void)
+{
+	missing("os_winch_fd");
+}
+

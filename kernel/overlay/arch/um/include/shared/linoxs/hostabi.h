@@ -18,7 +18,7 @@
 #ifndef LINOXS_HOSTABI_H
 #define LINOXS_HOSTABI_H
 
-#define LINOXS_HOSTABI_VERSION 3
+#define LINOXS_HOSTABI_VERSION 4
 
 /* Types from arch/um/include/shared; the host build provides the same
  * definitions (host/include/linoxs/um_types.h). */
@@ -206,6 +206,9 @@ struct linoxs_downcalls {
 	int (*rename_file)(char *from, char *to);
 	int (*rename2_file)(char *from, char *to, unsigned int flags);
 	int (*do_statfs)(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out);
+	int (*os_fd_poll)(int fd, int events);
+	int (*os_host_signal_fd)(void);
+	int (*os_winch_fd)(void);
 };
 
 struct linoxs_upcalls {
@@ -254,7 +257,7 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 1280,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1304,
 	       "linoxs_downcalls layout");
 _Static_assert(sizeof(struct linoxs_upcalls) == 336,
 	       "linoxs_upcalls layout");

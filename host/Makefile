@@ -2,7 +2,8 @@
 # os-darwin/ or a test under tests/ needs no edit here, so parallel work on
 # different host files never collides in this Makefile.
 #
-#   make            build the host objects, build/host/linoxs and the tests
+#   make            build the host objects, build/host/linoxs-vm (kernel host),
+#                   build/host/linoxs (the CLI, ../cli) and the tests
 #   make test       run every tests/test_*.c; each prints PASS/FAIL lines
 #   make gen        regenerate the contract from tools/hostabi
 #
@@ -22,14 +23,19 @@ OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS)) $(patsubst %.S,$(OUT)/%.o,$(ASRCS)
 LIBS    := -framework Hypervisor
 TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 
-all: $(OBJS) $(OUT)/linoxs $(TESTS)
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
-$(OUT)/linoxs: main.c $(OBJS)
+$(OUT)/linoxs-vm: main.c $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) main.c $(OBJS) $(LIBS) -o $@
 	@$(SIGN) $@ 2>/dev/null
+
+# The CLI: a separate program that links nothing from the host or kernel.
+$(OUT)/linoxs: $(ROOT)/cli/linoxs.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra $< -o $@
 
 $(OUT)/%.o: %.c
 	@mkdir -p $(dir $@)

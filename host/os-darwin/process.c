@@ -351,8 +351,12 @@ void um_early_printk(const char *s, unsigned int n)
 	write_fd(1, s, n);
 }
 
+int linoxs_quiet;
+
 void os_info_str(const char *msg)
 {
+	if (linoxs_quiet)
+		return;
 	write_fd(1, msg, strlen(msg));
 }
 
@@ -369,6 +373,13 @@ void os_exit(int code)
 void os_dump_core(void)
 {
 	sigset_t set;
+
+	/* With "quiet" the kernel's own messages went to a null console. */
+	if (linoxs_quiet) {
+		static const char msg[] = "linoxs: the Linux kernel stopped on a fatal "
+			"error (panic); run with --debug to see its messages\n";
+		write_fd(2, msg, sizeof(msg) - 1);
+	}
 
 	signal(SIGSEGV, SIG_DFL);
 	signal(SIGABRT, SIG_DFL);

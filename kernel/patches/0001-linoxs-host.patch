@@ -110,10 +110,10 @@ index c95b4a838..d00db0f31 100644
  # When cleaning we don't include .config, so we don't include
  # TT or skas makefiles and don't clean skas_ptregs.h.
 diff --git a/arch/um/drivers/chan_user.c b/arch/um/drivers/chan_user.c
-index 35f9beeb1..c920e30fe 100644
+index 35f9beeb1..6e38d0d1c 100644
 --- a/arch/um/drivers/chan_user.c
 +++ b/arch/um/drivers/chan_user.c
-@@ -3,6 +3,93 @@
+@@ -3,6 +3,106 @@
   * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{linux.intel,addtoit}.com)
   */
  
@@ -121,8 +121,9 @@ index 35f9beeb1..c920e30fe 100644
 +/*
 + * linoxs: the generic channel operations through the host's downcalls
 + * (linoxs decision 0004 addendum) instead of libc. The host returns Linux
-+ * errno values. SIGWINCH tracking (register_winch) is not available yet:
-+ * window size is read when asked, not pushed on change.
++ * errno values. SIGWINCH tracking: the host's SIGWINCH handler writes a
++ * byte to a pipe (os_winch_fd) that register_winch watches; there is no
++ * helper thread.
 + */
 +#include <errno.h>
 +#include "chan_user.h"
@@ -200,6 +201,18 @@ index 35f9beeb1..c920e30fe 100644
 +
 +void register_winch(int fd, struct tty_port *port)
 +{
++	static int done;
++	int pipe_fd;
++
++	/* One pipe, so one watcher: the first terminal console (a second
++	 * one is rare, and would be left with the size it started with). */
++	if (done || !os_isatty(fd))
++		return;
++	pipe_fd = os_winch_fd();
++	if (pipe_fd < 0)
++		return;
++	done = 1;
++	register_winch_irq(pipe_fd, fd, -1, port, 0);
 +}
 +
 +#else /* !CONFIG_UML_HOST_LINOXS */
@@ -207,7 +220,7 @@ index 35f9beeb1..c920e30fe 100644
  #include <stdlib.h>
  #include <unistd.h>
  #include <errno.h>
-@@ -321,3 +408,5 @@ void register_winch(int fd, struct tty_port *port)
+@@ -321,3 +421,5 @@ void register_winch(int fd, struct tty_port *port)
  			       "synchronization byte, err = %d\n", errno);
  	}
  }

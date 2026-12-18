@@ -22,6 +22,7 @@
  *  - No time-travel mode (CONFIG_UML_TIME_TRAVEL_SUPPORT=n), so the "hard"
  *    blocking calls are no-ops.
  */
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,8 @@
 #include <sys/ucontext.h>
 
 #include "internal.h"
+
+static void winch_poke(void);
 
 pthread_t linoxs_cpu_thread;
 
@@ -272,6 +275,9 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 		return;
 	}
 
+	if (sig == LINUX_SIGWINCH)
+		winch_poke();
+
 	/* An interrupt for the kernel while a Linux process runs on the
 	 * vCPU: the handler runs here, inside hv_vcpu_run, but the guest
 	 * would keep running afterwards; make hv_vcpu_run return so
@@ -368,6 +374,8 @@ void set_sigstack(void *sig_stack, int size)
 		panic_errno("enabling signal stack failed");
 }
 
+static int host_sig_fatal_set(void);
+
 void init_new_thread_signals(void)
 {
 	set_handler(LINUX_SIGSEGV);
@@ -375,7 +383,10 @@ void init_new_thread_signals(void)
 	set_handler(LINUX_SIGFPE);
 	set_handler(LINUX_SIGILL);
 	set_handler(LINUX_SIGBUS);
-	signal(SIGHUP, SIG_IGN);
+	/* os-Linux ignores SIGHUP here; under linoxs main has already given
+	 * it to the guest (linoxs_host_signals_init), so leave that be. */
+	if (!host_sig_fatal_set())
+		signal(SIGHUP, SIG_IGN);
 	set_handler(LINUX_SIGIO);
 	signal(SIGWINCH, SIG_IGN);
 }
@@ -540,4 +551,84 @@ void maybe_sigio_broken(int fd)
 
 void sigio_broken(void)
 {
+}
+
+/*
+ * Host signals for the guest (`linoxs run`): SIGINT, SIGTERM, SIGHUP and
+ * SIGQUIT sent to this process go, as Linux signal numbers, down a pipe the
+ * kernel watches (os-linoxs/hostfd.c), which sends them to init. Until the
+ * kernel has asked for the pipe, and from the third SIGINT on (a guest that
+ * ignores them), they end the process as before.
+ */
+static int host_sig_pipe[2] = { -1, -1 };
+static volatile sig_atomic_t host_sig_taken, host_sigints;
+static void (*host_sig_fatal)(int);
+
+static void host_signal(int dsig)
+{
+	unsigned char lsig = (unsigned char)linoxs_sig_from_darwin(dsig);
+	int save_errno = errno;
+
+	if (dsig == SIGINT)
+		host_sigints++;
+	if (!host_sig_taken || (dsig == SIGINT && host_sigints >= 3) ||
+	    write(host_sig_pipe[1], &lsig, 1) != 1) {
+		host_sig_fatal(dsig);
+		return;
+	}
+	errno = save_errno;
+}
+
+void linoxs_host_signals_init(void (*fatal)(int))
+{
+	static const int sigs[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
+	struct sigaction sa = { 0 };
+
+	host_sig_fatal = fatal;
+	if (pipe(host_sig_pipe) == 0) {
+		fcntl(host_sig_pipe[0], F_SETFD, FD_CLOEXEC);
+		fcntl(host_sig_pipe[1], F_SETFD, FD_CLOEXEC);
+		fcntl(host_sig_pipe[1], F_SETFL, O_NONBLOCK);
+	}
+	sigemptyset(&sa.sa_mask);
+	sa.sa_handler = host_signal;
+	for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+		sigaction(sigs[i], &sa, NULL);
+}
+
+int os_host_signal_fd(void)
+{
+	if (host_sig_pipe[0] < 0)
+		return -LINUX_ENOSYS;
+	host_sig_taken = 1;
+	return host_sig_pipe[0];
+}
+
+static int host_sig_fatal_set(void)
+{
+	return host_sig_fatal != NULL;
+}
+
+/* Window size changes (`linoxs run` on a terminal): register_winch in
+ * the kernel's chan_user.c watches this pipe; the SIGWINCH handler writes
+ * to it, then raises WINCH_IRQ as before. */
+static int winch_pipe[2] = { -1, -1 };
+
+int os_winch_fd(void)
+{
+	if (winch_pipe[0] < 0) {
+		if (pipe(winch_pipe))
+			return NEG_ERRNO();
+		for (int i = 0; i < 2; i++) {
+			fcntl(winch_pipe[i], F_SETFD, FD_CLOEXEC);
+			fcntl(winch_pipe[i], F_SETFL, O_NONBLOCK);
+		}
+	}
+	return winch_pipe[0];
+}
+
+static void winch_poke(void)
+{
+	if (winch_pipe[1] >= 0)
+		(void)!write(winch_pipe[1], "w", 1);
 }

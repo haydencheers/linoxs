@@ -11,6 +11,7 @@
  * Jeff Dike): load the image, swap tables with it, call linux_main on this
  * thread -- which becomes the kernel's one CPU -- and tidy up afterwards.
  */
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,12 +36,24 @@ static unsigned long parse_size(const char *s)
 	return v;
 }
 
+/* The kernel's console and hostfd devices make stdio non-blocking, and the
+ * file descriptions are shared with whoever started us (a shell's
+ * terminal): put the flags back on the way out. */
+static int stdio_flags[3] = { -1, -1, -1 };
+
+static void restore_stdio(void)
+{
+	for (int fd = 0; fd < 3; fd++)
+		if (stdio_flags[fd] >= 0)
+			fcntl(fd, F_SETFL, stdio_flags[fd]);
+}
+
 static void last_ditch_exit(int sig)
 {
-	(void)sig;
 	if (linoxs_up)
 		linoxs_up->uml_cleanup();
-	_exit(1);
+	restore_stdio();
+	_exit(128 + sig);
 }
 
 static void install_fatal_handler(int sig)
@@ -143,8 +156,14 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	for (int fd = 0; fd < 3; fd++)
+		stdio_flags[fd] = fcntl(fd, F_GETFL);
+	for (int i = 1; i < kargc; i++)
+		if (!strcmp(kargv[i], "quiet"))
+			linoxs_quiet = 1;
 	install_fatal_handler(SIGINT);
 	install_fatal_handler(SIGTERM);
+	linoxs_host_signals_init(last_ditch_exit);
 
 	ret = linoxs_up->linux_main(kargc, in_range, environ);
 
@@ -157,6 +176,7 @@ int main(int argc, char **argv)
 			-ret);
 	unblock_signals();
 	os_info_str("\n");
+	restore_stdio();
 	/* A reboot request (linux_main returning nonzero) ends the process
 	 * too: rerun linoxs to boot again. */
 	return *linoxs_up->uml_exitcode;

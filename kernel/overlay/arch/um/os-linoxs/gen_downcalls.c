@@ -797,6 +797,21 @@ int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfr
 	return linoxs_down->do_statfs(root, bsize_out, blocks_out, bfree_out, bavail_out, files_out, ffree_out, fsid_out, fsid_size, namelen_out);
 }
 
+int os_fd_poll(int fd, int events)
+{
+	return linoxs_down->os_fd_poll(fd, events);
+}
+
+int os_host_signal_fd(void)
+{
+	return linoxs_down->os_host_signal_fd();
+}
+
+int os_winch_fd(void)
+{
+	return linoxs_down->os_winch_fd();
+}
+
 void os_info(const char *fmt, ...)
 {
 	char buf[1024];

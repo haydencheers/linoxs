@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 3  # 2: os_vm_* downcalls (M3); 3: hostfs (M4)
+VERSION = 4  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -112,6 +112,13 @@ EXTRA = [
     ("rename2_file", "int rename2_file(char *from, char *to, unsigned int flags);", "hostfs: renameat2 flags (RENAME_NOREPLACE, RENAME_EXCHANGE) via renamex_np"),
     ("do_statfs", "int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out);",
      "hostfs: statfs"),
+    # `linoxs run` stdio and signals (M4, kernel os-linoxs/hostfd.c)
+    ("os_fd_poll", "int os_fd_poll(int fd, int events);",
+     "poll(2) one fd without waiting; returned POLL* bits (the same values on both) or -errno"),
+    ("os_host_signal_fd", "int os_host_signal_fd(void);",
+     "read end of a pipe on which the host writes one byte, a Linux signal number, for each SIGINT/SIGTERM/SIGHUP/SIGQUIT it receives; -errno if none"),
+    ("os_winch_fd", "int os_winch_fd(void);",
+     "read end (non-blocking) of a pipe that gets a byte at each host SIGWINCH, for register_winch_irq; -errno if none"),
 ]
 
 

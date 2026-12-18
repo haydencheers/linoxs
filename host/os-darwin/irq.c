@@ -168,20 +168,14 @@ static int set_filters(int fd, int mask, void *data)
 
 int os_add_epoll_fd(int events_mask, int fd, void *data)
 {
-	int err = set_filters(fd, events_mask, data);
-
-	if (err)
-		fprintf(stderr, "linoxs: kqueue add err fd %d, %d\n", fd, -err);
-	return err;
+	/* kqueue refuses some fds epoll would take (/dev/null: EINVAL);
+	 * the caller decides what that means, as with epoll's EPERM. */
+	return set_filters(fd, events_mask, data);
 }
 
 int os_mod_epoll_fd(int events_mask, int fd, void *data)
 {
-	int err = set_filters(fd, events_mask, data);
-
-	if (err)
-		fprintf(stderr, "linoxs: kqueue mod err fd %d, %d\n", fd, -err);
-	return err;
+	return set_filters(fd, events_mask, data);
 }
 
 int os_del_epoll_fd(int fd)

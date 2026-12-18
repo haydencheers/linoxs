@@ -85,5 +85,11 @@ int rename_file(char *from, char *to);
 int rename2_file(char *from, char *to, unsigned int flags);
 /* hostfs: statfs */
 int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfree_out, long long *bavail_out, long long *files_out, long long *ffree_out, void *fsid_out, int fsid_size, long *namelen_out);
+/* poll(2) one fd without waiting; returned POLL* bits (the same values on both) or -errno */
+int os_fd_poll(int fd, int events);
+/* read end of a pipe on which the host writes one byte, a Linux signal number, for each SIGINT/SIGTERM/SIGHUP/SIGQUIT it receives; -errno if none */
+int os_host_signal_fd(void);
+/* read end (non-blocking) of a pipe that gets a byte at each host SIGWINCH, for register_winch_irq; -errno if none */
+int os_winch_fd(void);
 
 #endif

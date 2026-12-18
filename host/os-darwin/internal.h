@@ -41,6 +41,15 @@ int linoxs_signals_pending(void);
 void linoxs_vm_kick(void);		/* bring a running vCPU back */
 void linoxs_vm_as_destroy(int id);
 
+/* signal.c: host SIGINT/SIGTERM/SIGHUP/SIGQUIT go to the guest once the
+ * kernel asks (os_host_signal_fd); until then, and at the third SIGINT,
+ * fatal(sig) runs. */
+void linoxs_host_signals_init(void (*fatal)(int));
+
+/* process.c: "quiet" on the kernel command line silences os_info, as in
+ * os-Linux/util.c. */
+extern int linoxs_quiet;
+
 /* irq.c: started once by main before the kernel runs. */
 int linoxs_irq_init(void);
 

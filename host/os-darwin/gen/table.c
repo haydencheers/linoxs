@@ -163,4 +163,7 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.rename_file = rename_file,
 	.rename2_file = rename2_file,
 	.do_statfs = do_statfs,
+	.os_fd_poll = os_fd_poll,
+	.os_host_signal_fd = os_host_signal_fd,
+	.os_winch_fd = os_winch_fd,
 };

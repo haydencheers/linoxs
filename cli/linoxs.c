@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * linoxs: the command-line front end.
+ *
+ *   linoxs run [OPTIONS] [--] PROGRAM [ARGS...]
+ *
+ * Builds a kernel command line for one program and execs linoxs-vm (the
+ * macOS host with the Linux kernel loaded into it). The guest's /init
+ * (guest/init/linoxs-init.c) reads the LINOXS_* words, sets up the guest's
+ * root and mounts, runs the program, and powers off with its exit status,
+ * which becomes linoxs-vm's, and so this command's.
+ *
+ * A separate program on purpose: it links no kernel or host-layer code
+ * (DESIGN, licensing). Its own licence is the owner's choice; GPL-2.0 like
+ * the rest of the repository until then.
+ */
+#include <errno.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define CMDLINE_MAX 4000	/* UML COMMAND_LINE_SIZE is 4096 */
+
+static const char *usage_text =
+	"usage: linoxs run [OPTIONS] [--] PROGRAM [ARGS...]\n"
+	"\n"
+	"Run a Linux arm64 program under linoxs.\n"
+	"\n"
+	"  -v, --volume HOST:GUEST[:ro]  make a host directory visible inside\n"
+	"  -e, --env NAME=VALUE          set a variable for the program\n"
+	"  -w, --workdir DIR             working directory inside (default: the\n"
+	"                                current directory, which is mounted at the\n"
+	"                                same path)\n"
+	"      --no-cwd                  do not mount the current directory\n"
+	"      --root DIR                host directory with a Linux root file\n"
+	"                                system (for dynamically linked programs);\n"
+	"                                writes go to memory, not to DIR\n"
+	"  -m, --mem SIZE                guest memory (default 512M)\n"
+	"      --debug                   show kernel and init messages\n"
+	"\n"
+	"PROGRAM with a '/' is a host path (mounted read-only if it is outside\n"
+	"the current directory); without one, it is looked up in the guest's PATH.\n"
+	"\n"
+	"Environment: LINOXS_VM, LINOXS_KERNEL, LINOXS_INITRD override where\n"
+	"linoxs-vm, the kernel image and the initramfs are found.\n";
+
+static void fail(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	fputs("linoxs: ", stderr);
+	vfprintf(stderr, fmt, ap);
+	fputc('\n', stderr);
+	va_end(ap);
+	exit(125);
+}
+
+/* ---- a growable string ---- */
+
+struct buf {
+	char *s;
+	size_t len, cap;
+};
+
+static void put(struct buf *b, const char *s, size_t n)
+{
+	if (b->len + n + 1 > b->cap) {
+		b->cap = (b->len + n + 1) * 2;
+		b->s = realloc(b->s, b->cap);
+		if (!b->s)
+			fail("out of memory");
+	}
+	memcpy(b->s + b->len, s, n);
+	b->len += n;
+	b->s[b->len] = 0;
+}
+
+static void puts_(struct buf *b, const char *s)
+{
+	put(b, s, strlen(s));
+}
+
+/* Percent-encode one list element: the kernel splits its command line on
+ * whitespace and the guest splits lists on commas. */
+static void put_enc(struct buf *b, const char *s)
+{
+	static const char ok[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+				 "0123456789-._~/:+@=";
+	for (; *s; s++) {
+		unsigned char c = (unsigned char)*s;
+		if (c && strchr(ok, c)) {
+			put(b, (const char *)&c, 1);
+		} else {
+			char hex[4];
+			snprintf(hex, sizeof(hex), "%%%02X", c);
+			put(b, hex, 3);
+		}
+	}
+}
+
+struct list {
+	const char **v;
+	int n;
+};
+
+static void add(struct list *l, const char *s)
+{
+	l->v = realloc(l->v, (size_t)(l->n + 1) * sizeof(*l->v));
+	if (!l->v)
+		fail("out of memory");
+	l->v[l->n++] = s;
+}
+
+static void put_list(struct buf *b, const char *name, const struct list *l)
+{
+	if (!l->n)
+		return;
+	puts_(b, " ");
+	puts_(b, name);
+	puts_(b, "=");
+	for (int i = 0; i < l->n; i++) {
+		if (i)
+			puts_(b, ",");
+		put_enc(b, l->v[i]);
+	}
+}
+
+static char *absolute(const char *path)
+{
+	char *r = realpath(path, NULL);
+
+	if (!r)
+		fail("%s: %s", path, strerror(errno));
+	return r;
+}
+
+static char *xasprintf(const char *fmt, ...)
+{
+	va_list ap;
+	char *s;
+
+	va_start(ap, fmt);
+	if (vasprintf(&s, fmt, ap) < 0)
+		fail("out of memory");
+	va_end(ap);
+	return s;
+}
+
+/* Is path at or below dir? */
+static int under(const char *path, const char *dir)
+{
+	size_t n = strlen(dir);
+
+	if (!strcmp(dir, "/"))
+		return 1;
+	return !strncmp(path, dir, n) && (path[n] == '/' || path[n] == 0);
+}
+
+/* Files the CLI needs, next to it or where the repository builds them. */
+static char *find_file(const char *env, const char *exe_dir, const char *rel)
+{
+	const char *e = getenv(env);
+	char *p;
+
+	if (e && *e)
+		return absolute(e);
+	p = xasprintf("%s/%s", exe_dir, rel);
+	if (access(p, R_OK))
+		fail("%s not found (set %s)", p, env);
+	return absolute(p);
+}
+
+static int run(int argc, char **argv)
+{
+	struct list vols = { 0 }, env = { 0 }, args = { 0 };
+	const char *mem = "512M", *root = NULL, *workdir = NULL;
+	int no_cwd = 0, debug = 0, i;
+
+	for (i = 0; i < argc; i++) {
+		const char *a = argv[i];
+#define VALUE() (i + 1 < argc ? argv[++i] : (fail("%s needs a value", a), ""))
+		if (!strcmp(a, "--")) {
+			i++;
+			break;
+		} else if (!strcmp(a, "-v") || !strcmp(a, "--volume")) {
+			add(&vols, VALUE());
+		} else if (!strcmp(a, "-e") || !strcmp(a, "--env")) {
+			add(&env, VALUE());
+		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
+			workdir = VALUE();
+		} else if (!strcmp(a, "--no-cwd")) {
+			no_cwd = 1;
+		} else if (!strcmp(a, "--root")) {
+			root = VALUE();
+		} else if (!strcmp(a, "-m") || !strcmp(a, "--mem")) {
+			mem = VALUE();
+		} else if (!strcmp(a, "--debug")) {
+			debug = 1;
+		} else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+			fputs(usage_text, stdout);
+			return 0;
+		} else if (a[0] == '-') {
+			fail("unknown option %s (see linoxs run --help)", a);
+		} else {
+			break;
+		}
+#undef VALUE
+	}
+	if (i >= argc)
+		fail("no program given (see linoxs run --help)");
+
+	/* Where we are */
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	if (_NSGetExecutablePath(exe, &sz))
+		fail("executable path too long");
+	char *self = absolute(exe), *exe_dir = strdup(self);
+	*strrchr(exe_dir, '/') = 0;
+	char *vm = find_file("LINOXS_VM", exe_dir, "linoxs-vm");
+	char *kernel = find_file("LINOXS_KERNEL", exe_dir, "../uml-linoxs/linux.elf");
+	char *initrd = find_file("LINOXS_INITRD", exe_dir, "../guest/initramfs.cpio");
+	if (strchr(initrd, ' '))
+		fail("%s: the initramfs path must not contain spaces", initrd);
+
+	/* Volumes: host paths made absolute, checked */
+	struct list vabs = { 0 };
+	for (int v = 0; v < vols.n; v++) {
+		char *spec = strdup(vols.v[v]), *guest = strchr(spec, ':'), *opt;
+		if (!guest || !guest[1])
+			fail("--volume %s: want HOST:GUEST[:ro]", vols.v[v]);
+		*guest++ = 0;
+		opt = strchr(guest, ':');
+		if (opt && strcmp(opt, ":ro") && strcmp(opt, ":rw"))
+			fail("--volume %s: option must be ro or rw", vols.v[v]);
+		if (guest[0] != '/')
+			fail("--volume %s: guest path must be absolute", vols.v[v]);
+		char *h = absolute(spec);
+		if (strchr(h, ':'))
+			fail("--volume %s: host path contains ':'", vols.v[v]);
+		add(&vabs, xasprintf("%s:%s", h, guest));
+	}
+
+	char cwd[PATH_MAX];
+	if (!getcwd(cwd, sizeof(cwd)))
+		fail("getcwd: %s", strerror(errno));
+	if (!no_cwd) {
+		if (strchr(cwd, ':'))
+			fail("current directory contains ':'; use --no-cwd and --volume");
+		add(&vabs, xasprintf("%s:%s", cwd, cwd));
+		if (!workdir)
+			workdir = cwd;
+	}
+
+	/* The program: a host path is made absolute and made visible */
+	const char *prog = argv[i];
+	if (strchr(prog, '/')) {
+		char *p = absolute(prog), *dir = strdup(p);
+		struct stat st;
+		if (stat(p, &st) || !S_ISREG(st.st_mode))
+			fail("%s: not a regular file", prog);
+		*strrchr(dir, '/') = 0;
+		if (!*dir)
+			strcpy(dir, "/");
+		if (no_cwd || !under(p, cwd))
+			add(&vabs, xasprintf("%s:%s:ro", dir, dir));
+		prog = p;
+	}
+	add(&args, prog);
+	for (int k = i + 1; k < argc; k++)
+		add(&args, argv[k]);
+
+	/* The program's environment: a small default plus -e */
+	struct list envv = { 0 };
+	int have_path = 0, have_home = 0, have_term = 0;
+	for (int k = 0; k < env.n; k++) {
+		if (!strchr(env.v[k], '='))
+			fail("--env %s: want NAME=VALUE", env.v[k]);
+		have_path |= !strncmp(env.v[k], "PATH=", 5);
+		have_home |= !strncmp(env.v[k], "HOME=", 5);
+		have_term |= !strncmp(env.v[k], "TERM=", 5);
+	}
+	if (!have_path)
+		add(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+	if (!have_home)
+		add(&envv, "HOME=/root");
+	if (!have_term && getenv("TERM") && isatty(1))
+		add(&envv, xasprintf("TERM=%s", getenv("TERM")));
+	for (int k = 0; k < env.n; k++)
+		add(&envv, env.v[k]);
+
+	/* The kernel command line */
+	struct buf cmd = { 0 };
+	puts_(&cmd, "mem=");
+	puts_(&cmd, mem);
+	puts_(&cmd, " initrd=");
+	puts_(&cmd, initrd);
+	/*
+	 * Terminals go through the console tty (con0, /dev/console: line
+	 * editing, ^C, job control); anything else (pipes, files, /dev/null)
+	 * through /dev/hostfdN, which keeps pipe semantics (EOF, SIGPIPE).
+	 * con0 reads fd 0 if it is a terminal and writes to whichever of
+	 * fds 1 and 2 is one.
+	 */
+	int tin = isatty(0), tout = isatty(1), terr = isatty(2);
+	char con[64], stdio[16] = "";
+	snprintf(con, sizeof(con), " con=null ssl=null con0=%s,%s",
+		 tin ? "fd:0" : "null", tout ? "fd:1" : terr ? "fd:2" : "null");
+	puts_(&cmd, con);
+	for (int fd = 0; fd < 3; fd++) {
+		if ((fd == 0 && tin) || (fd == 1 && tout) || (fd == 2 && terr))
+			continue;
+		snprintf(stdio + strlen(stdio), sizeof(stdio) - strlen(stdio),
+			 "%s%d", *stdio ? "," : "", fd);
+	}
+	if (*stdio) {
+		puts_(&cmd, " LINOXS_HOSTFD=");
+		puts_(&cmd, stdio);
+	}
+	/* Quiet: the kernel's console is tty1, a null channel, so not even
+	 * emergency messages ("reboot: Power down") reach the user's
+	 * terminal; linoxs-vm says when the kernel panics. */
+	puts_(&cmd, debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
+	put_list(&cmd, "LINOXS_ARGV", &args);
+	put_list(&cmd, "LINOXS_ENV", &envv);
+	put_list(&cmd, "LINOXS_VOL", &vabs);
+	if (root) {
+		struct list r = { 0 };
+		add(&r, absolute(root));
+		put_list(&cmd, "LINOXS_ROOT", &r);
+	}
+	if (workdir) {
+		struct list w = { 0 };
+		add(&w, workdir);
+		put_list(&cmd, "LINOXS_CWD", &w);
+	}
+	if (cmd.len > CMDLINE_MAX)
+		fail("arguments too long for the kernel command line (%zu bytes, max %d)",
+		     cmd.len, CMDLINE_MAX);
+
+	/* linoxs-vm --kernel K word... (it passes the words to the kernel) */
+	struct list vargv = { 0 };
+	add(&vargv, vm);
+	add(&vargv, "--kernel");
+	add(&vargv, kernel);
+	if (debug)
+		fprintf(stderr, "linoxs: %s --kernel %s %s\n", vm, kernel, cmd.s);
+	for (char *w = strtok(cmd.s, " "); w; w = strtok(NULL, " "))
+		add(&vargv, w);
+	add(&vargv, NULL);
+	execv(vm, (char *const *)vargv.v);
+	fail("%s: %s", vm, strerror(errno));
+	return 125;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc >= 2 && !strcmp(argv[1], "run"))
+		return run(argc - 2, argv + 2);
+	if (argc >= 2 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help") ||
+			  !strcmp(argv[1], "help"))) {
+		fputs(usage_text, stdout);
+		return 0;
+	}
+	fputs(usage_text, stderr);
+	return 2;
+}

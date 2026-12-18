@@ -689,3 +689,13 @@ int get_pty(void)
 	}
 	return fd;
 }
+
+int os_fd_poll(int fd, int events)
+{
+	struct pollfd p = { .fd = fd, .events = (short)events };
+	int n = poll(&p, 1, 0);
+
+	if (n < 0)
+		return NEG_ERRNO();
+	return n ? p.revents : 0;
+}

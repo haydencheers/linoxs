@@ -26,7 +26,7 @@ no real kernel. Otherwise stop and reconsider.
 | 0.11 | Build the arm64 UML port in a Debian container and boot Alpine (`tools/uml-build`) | Claude | 0.7 | done: boots, 16K pages |
 | 0.12 | Run the probe workloads on that UML build, to show the kernel we would ship can pass them | Claude | 0.11 | done: 6/7 pass, eBPF fails (no perf events on UML) |
 | 0.13 | M0 report: results table, syscall rates, slowdown inputs for M1, go / stop recommendation | Claude | 0.9–0.12 | done: `docs/m0-report.md` |
-| 0.14 | Go / stop decision; answer DESIGN.md open questions | owner | 0.13 | exit test met (owner, 18 Dec 2026: workload 07 counts); open questions still open |
+| 0.14 | Go / stop decision; answer DESIGN.md open questions | owner | 0.13 | exit test met (owner, 18 Dec 2026: workload 07 counts); open questions 2-4 answered 19 Dec 2026 (macOS 26 minimum, research project, 0002 (a)); 1 still open |
 
 0.12 is an addition to the brief's M0. A probe only counts if Carrick fails it
 *and* the UML kernel passes it; otherwise linoxs would fail it too.

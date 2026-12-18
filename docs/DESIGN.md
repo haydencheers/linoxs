@@ -391,11 +391,15 @@ distributing.
 
 1. Which real workloads should decide whether this is worthwhile over
    Carrick? A proposed list is in `docs/workloads.md`.
-2. Minimum macOS version? Requiring macOS 26 or later gives the 4KB granule
-   option. The dev machine runs 26.7.3.
-3. Is the aim a usable tool, or a research project? This changes how hard to
-   apply the M0 and M1 stop conditions.
-4. Page tables: shadow tables (a) or hardware-format UML PTEs (b)? See §2.
+2. Minimum macOS version: **answered (owner, 19 Dec 2026): macOS 26**, the
+   version on the development Mac (26.7.3). Older versions are not tested
+   or supported.
+3. Usable tool or research project: **answered (owner, 19 Dec 2026): a
+   research project for now.** Stop conditions are applied as research
+   questions (measure and write up), not as product gates; packaging,
+   distribution and support for other Macs are not goals yet.
+4. Page tables: **answered (owner, 19 Dec 2026): shadow tables, option
+   (a)** (decision 0002).
 
 ## Verification log
 

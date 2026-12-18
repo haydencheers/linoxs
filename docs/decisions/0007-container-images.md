@@ -47,6 +47,11 @@ localhost). The registry's token is not sent on to a redirect's host.
 - Namespaces, cgroups, hostname and the other isolation of DESIGN section
   7, step 6. One image is one VM, so there is nothing else to be isolated
   from yet.
+- File data is aligned to ext4's 4 KiB blocks, not to 16 KiB. Sharing
+  macOS's file cache with the guest (plan B.1b) needs 16 KiB alignment;
+  options then are ext4 `bigalloc` with 16 KiB clusters (more space for
+  small files) or another format. An image can be rebuilt from its kept
+  layers, so this can be decided later.
 - `build/guest/unpack-root` holds Debian's mke2fs (GPL-2) and libraries
   (some LGPL) as separate files, with their copyright files. Distributing
   it would need their source offered too (get advice first).

@@ -53,6 +53,9 @@ extern int linoxs_quiet;
 /* irq.c: started once by main before the kernel runs. */
 int linoxs_irq_init(void);
 
+/* vm.c: 1 while the vCPU runs */
+int linoxs_vm_in_guest(void);
+
 /* klog.c: SIGINFO prints the kernel's printk buffer (debugging aid) */
 void linoxs_klog_init(const char *path, unsigned long base);
 

@@ -205,28 +205,39 @@ static void sig_handler(int sig, const siginfo_t *si, ucontext_t *uc)
 	um_set_signals_trace(enabled);
 }
 
-static void timer_real_alarm_handler(ucontext_t *uc)
+/*
+ * A tick that arrives while the vCPU runs a Linux process is a user tick:
+ * the kernel charges it by user_mode(regs) (times(), getrusage,
+ * ITIMER_VIRTUAL/PROF, CPU-time clocks). Upstream UML always reports
+ * kernel mode. A deferred tick keeps what it was when it arrived.
+ */
+static _Thread_local int pending_alarm_user;
+
+static void timer_real_alarm_handler(ucontext_t *uc, int user)
 {
 	union pt_regs_buf rb;
 
 	memset(&rb.r, 0, sizeof(rb.r));
 	if (uc)
 		regs_from_uc(&rb.r, uc);
+	rb.r.is_user = user;
 	linoxs_up->timer_handler(LINUX_SIGALRM, NULL, &rb.r);
 }
 
 static void timer_alarm_handler(ucontext_t *uc)
 {
 	int enabled = signals_enabled;
+	int user = uc && linoxs_vm_in_guest();
 
 	if (!enabled) {
 		signals_pending |= SIGALRM_MASK;
+		pending_alarm_user |= user;
 		return;
 	}
 
 	linoxs_up->block_signals_trace();
 	signals_active |= SIGALRM_MASK;
-	timer_real_alarm_handler(uc);
+	timer_real_alarm_handler(uc, user);
 	signals_active &= ~SIGALRM_MASK;
 	um_set_signals_trace(enabled);
 }
@@ -457,8 +468,12 @@ void unblock_signals(void)
 		}
 
 		if ((save_pending & SIGALRM_MASK) &&
-		    !(signals_active & SIGALRM_MASK))
-			timer_real_alarm_handler(NULL);
+		    !(signals_active & SIGALRM_MASK)) {
+			int user = pending_alarm_user;
+
+			pending_alarm_user = 0;
+			timer_real_alarm_handler(NULL, user);
+		}
 
 		/* Inside the timer handler: rerun only for a new SIGIO. */
 		if (!(signals_pending & SIGIO_MASK) &&

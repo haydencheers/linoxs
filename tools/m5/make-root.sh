@@ -9,7 +9,7 @@ name=$1 image=$2 setup=$3
 roots=${ROOTS:-/Volumes/linoxs-cs/roots}
 rm -rf "$roots/$name" "$roots/$name.tar"
 # The tar is written by GNU tar inside the container, not by
-# `container export`: export (container 0.x, 19 Dec 2026) corrupts sparse
+# `container export`: export (container CLI 1.8.0, 19 Dec 2026) corrupts sparse
 # files, e.g. freshly linked binaries -- data after a hole comes out
 # shifted (docs/m5-16k-compat.md, LTP section).
 container run --rm --arch arm64 -v "$roots:/out" "$image" sh -c "$setup

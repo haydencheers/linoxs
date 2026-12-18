@@ -68,6 +68,24 @@ index e4b5b2207..0301f2af1 100644
  
  	um_arm64_elf_hwcap = host & UM_ARM64_HWCAP_ALLOWED;
  	um_arm64_elf_hwcap2 = host2 & UM_ARM64_HWCAP2_ALLOWED;
+diff --git a/arch/arm64/um/shared/sysdep/ptrace.h b/arch/arm64/um/shared/sysdep/ptrace.h
+index 68d490661..7986d0520 100644
+--- a/arch/arm64/um/shared/sysdep/ptrace.h
++++ b/arch/arm64/um/shared/sysdep/ptrace.h
+@@ -64,8 +64,12 @@
+  * number is already NO_SYSCALL, so that a tracer which skips the call without
+  * setting x0 still gets an error rather than a stale argument
+  * (arch/arm64/kernel/syscall.c). Match that.
++ *
++ * The number is compared as an int, as native's el0_svc_common takes it:
++ * glibc's syscall() zero-extends it (uxtw x8, w0), so syscall(-1) arrives
++ * as 0xffffffff, which native treats as NO_SYSCALL.
+  */
+-#define UM_SEED_ENOSYS_BEFORE_TRACE(r)	((long)UPT_SYSCALL_NR(r) < 0)
++#define UM_SEED_ENOSYS_BEFORE_TRACE(r)	((int)UPT_SYSCALL_NR(r) < 0)
+ #define UPT_SYSCALL_ARG2(r) UPT_X(r, HOST_X1)
+ #define UPT_SYSCALL_ARG3(r) UPT_X(r, HOST_X2)
+ #define UPT_SYSCALL_ARG4(r) UPT_X(r, HOST_X3)
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e59..188fe789e 100644
 --- a/arch/um/Kbuild
@@ -559,6 +577,38 @@ index df602bfee..b080c3d14 100644
  
  # Stub executable
  
+diff --git a/arch/um/kernel/skas/syscall.c b/arch/um/kernel/skas/syscall.c
+index 98b590ee2..ecb594e04 100644
+--- a/arch/um/kernel/skas/syscall.c
++++ b/arch/um/kernel/skas/syscall.c
+@@ -90,6 +90,10 @@ void handle_syscall(struct uml_pt_regs *r)
+ 			um_udelay(1);
+ 			schedule();
+ 		}
++	} else if (syscall >= 0) {
++		/* An unknown number fails as native's do_ni_syscall does;
++		 * on arm64 x0 still holds argument 1 here (no early seed). */
++		PT_REGS_SET_SYSCALL_RETURN(regs, -ENOSYS);
+ 	}
+ 
+ out:
+diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
+index caef1deef..346bd44b7 100644
+--- a/arch/um/kernel/skas/uaccess.c
++++ b/arch/um/kernel/skas/uaccess.c
+@@ -222,8 +222,11 @@ long strnlen_user(const char __user *str, long len)
+ {
+ 	int count = 0, n;
+ 
++	/* 0 on a fault, as lib/strnlen_user.c documents: callers such as
++	 * strndup_user test for 0, and a negative "length" made them
++	 * kmalloc a huge buffer and fail with ENOMEM instead of EFAULT. */
+ 	if (!access_ok(str, 1))
+-		return -EFAULT;
++		return 0;
+ 	n = buffer_op((unsigned long) str, len, 0, strnlen_chunk, &count);
+ 	if (n == 0)
+ 		return count + 1;
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
 index a7098d59a..e80cbcf2a 100644
 --- a/arch/um/kernel/um_arch.c

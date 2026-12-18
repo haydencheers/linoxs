@@ -62,7 +62,7 @@ if [ "$side" = ref ]; then
 else
 	from=1
 	while [ "$from" -le "$total" ]; do
-		"$root/tools/lib/timeout.pl" 21600 "$root/build/host/linoxs" run -m 2G --no-cwd --no-net \
+		"$root/tools/lib/timeout.pl" 21600 "$root/build/host/linoxs" run -m 4G --no-cwd --no-net \
 			--root "$R" -v "$out:/results" -e FROM=$from \
 			sh /results/ltp-guest.sh </dev/null 2>&1 | tr -d '\r' >>"$out/events"
 		grep -q '^ALLDONE' "$out/events" && break

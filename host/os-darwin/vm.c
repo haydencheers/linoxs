@@ -421,6 +421,13 @@ int os_vm_unmap(int id, unsigned long virt, unsigned long len)
 
 /* From a signal handler on the kernel's thread (signal.c), or from
  * os_alarm_process: bring the vCPU back to the kernel. */
+/* 1 while the vCPU runs (in practice, EL0 code): a timer tick that lands
+ * now is user time (signal.c). */
+int linoxs_vm_in_guest(void)
+{
+	return vm.running;
+}
+
 void linoxs_vm_kick(void)
 {
 	if (vm.running)

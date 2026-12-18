@@ -320,6 +320,15 @@ filesystem.
 
 Exit: a static Go HTTP server and a dynamically linked program both run.
 
+**Status 18 Dec 2026: all but networking.** `tools/m4/exit-test.sh`: 8 of
+9 checks pass (exit codes and argv, stdout and stderr apart, 1 MB on stdin,
+SIGPIPE, host SIGINT, a read-write volume, a dynamically linked program
+with a Debian 13 root, the static Go HTTP server's self-test, 200/200
+requests over loopback, and ping through eth0 to a test peer). Outbound
+TCP waits on the NAT (decision 0006: libslirp, not installed yet). A
+`linoxs run` of a static program takes about 0.43 s from start to exit
+(wall clock, M4 Pro, macOS 26.7.3).
+
 ### M5: 4K pages and compatibility
 
 Exit: Alpine and Debian userspaces run; selected LTP syscall, mm and IPC

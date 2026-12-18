@@ -10,6 +10,16 @@ process and its processes run at EL0 under Hypervisor.framework: a static
 BusyBox shell, fork/exec, pipes, signals and copy-on-write pass
 (`tools/m3/exit-test.sh`). M0, M1 and M2 are done too.
 
+M4 (in progress): `linoxs run [--root DIR] [-v HOST:GUEST] PROGRAM ARGS`
+runs a Linux arm64 program like a Mac command: stdio, exit codes,
+signals, terminals, host directories, dynamically linked programs given a
+Linux root. Outbound networking waits on a userspace NAT (libslirp).
+
+```
+make -C host && tools/guest/build.sh && tools/uml-build/linoxs-kernel.sh
+build/host/linoxs run ./some-linux-arm64-program args
+```
+
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
 - [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`

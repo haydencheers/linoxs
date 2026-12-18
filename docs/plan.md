@@ -69,6 +69,21 @@ tests pass (`tools/m3/exit-test.sh`).
 | 3.4 | Kernel backend: `start_userspace`, `userspace()`, `map`/`unmap` | Claude | 3.2 | done: `kernel/overlay/arch/um/os-linoxs/backend.c` |
 | 3.5 | Root with static BusyBox and test programs; exit test | Claude | 3.3, 3.4 | done: `tools/m3/`, PASS 5/5 |
 
+## M4: single binaries (in progress)
+
+Exit test: a static Go HTTP server and a dynamically linked program both
+run (`tools/m4/exit-test.sh`); `linoxs run ./binary` with stdio, signals,
+exit codes, host directories and outbound networking.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| 4.1 | hostfs on Darwin (host directories) | Claude | | done: 25 downcalls, `host/os-darwin/hostfs.c` |
+| 4.2 | `linoxs run`: CLI, guest init, stdio (console tty or `/dev/hostfdN`), exit codes, host signals, window size | Claude | 4.1 | done: decision 0006 |
+| 4.3 | Dynamic binaries with `--root` (overlay on hostfs) | Claude | 4.2 | done: dynamic hello and Debian 13 bash |
+| 4.4 | Static Go HTTP server | Claude | 4.2 | done: self-test 200/200 over loopback |
+| 4.5 | eth0 datapath (kernel driver, socketpair, init config) | Claude | 4.2 | done: ping to `tools/m4/netpeer` |
+| 4.6 | Userspace NAT `linoxs-net` (libslirp), outbound TCP/UDP/DNS, `-p` | Claude | owner: install libslirp | **waiting**: libslirp is not installed |
+
 ## Later (sketch only, not scaffolded)
 
-- **M4–M7**: as in DESIGN.md.
+- **M5–M7**: as in DESIGN.md.

@@ -1,0 +1,64 @@
+# 0006: How `linoxs run` runs one program
+
+Date: 2026-12-18. Status: accepted for M4 (all of it is easy to change).
+
+## Decision
+
+**Three programs.** `linoxs` (cli/linoxs.c) is the user's command: it
+parses options, starts the network helper, builds a kernel command line
+and execs `linoxs-vm` (the host program with the kernel; renamed from
+`linoxs`). The CLI links nothing from the host layer or the kernel
+(DESIGN, licensing). `linoxs-net` is the userspace NAT, a separate
+process (it would link libslirp and glib).
+
+**The guest side is an initramfs** (`build/guest/initramfs.cpio`, made by
+`tools/guest/build.sh`) whose `/init` is `guest/init/linoxs-init.c`, a
+static C program. No root image is needed for a static program.
+
+**Everything crosses on the kernel command line.** The kernel passes
+unknown `NAME=value` words to init as environment: `LINOXS_ARGV`,
+`LINOXS_ENV`, `LINOXS_VOL`, `LINOXS_ROOT`, `LINOXS_CWD`, `LINOXS_HOSTFD`,
+`LINOXS_NET`. Lists are comma-separated, elements percent-encoded,
+because the command line is split on spaces. Limit: 4096 bytes
+(`COMMAND_LINE_SIZE`); the CLI refuses longer.
+
+**Root and directories.** Without `--root`, the guest root is an empty
+tmpfs. With `--root DIR`, it is overlayfs: hostfs of DIR, read-only,
+under a tmpfs upper layer, so a Linux root on the Mac is used but never
+written. Volumes are hostfs mounts. The current directory is mounted at
+its own path and is the working directory, so `linoxs run ./prog file`
+finds both. A program path outside it is mounted read-only.
+
+**stdio.** A terminal goes through the console tty (con0 = `/dev/tty0`:
+line discipline, ^C, job control, window size via SIGWINCH). Anything
+else goes through `/dev/hostfdN` (kernel `os-linoxs/hostfd.c`): the
+host's own fd with pipe semantics (EOF, EPIPE + SIGPIPE, IRQ-driven
+blocking, poll). A tty cannot stand in for a pipe: it echoes input, and
+UML hangs the line up at the input's EOF. The CLI decides per fd with
+`isatty`.
+
+**Quiet by default.** The kernel's console is tty1, a null channel, so
+not even emergency messages reach the terminal; `os_info` follows
+`quiet`; the host prints one line if the kernel panics. `--debug` shows
+everything.
+
+**Signals and exit status.** Host SIGINT, SIGTERM, SIGHUP and SIGQUIT
+go down a pipe to an IRQ in the kernel, which sends them to init, which
+sends them to the program (a third SIGINT still ends linoxs at once).
+The program runs as a session leader. Its exit status, 128+N for signal
+N, 127/126 for exec failures as in shells, reaches the host through
+`/proc/exitcode`.
+
+**Network.** eth0 (`os-linoxs/net.c`) is Ethernet frames over a unix
+datagram socketpair to the NAT, with slirp's addressing (guest
+10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3). Port publishing (`-p`)
+is the NAT's (libslirp hostfwd).
+
+## Not done
+
+- The NAT itself: libslirp is the plan (QEMU's and Lima's user-mode
+  networking; BSD-style licence; needs glib) and is not installed on the
+  development Mac. Installing it is waiting on the owner.
+- UID/GID mapping on hostfs: the program runs as root and sees Mac files
+  as owned by uid 501.
+- Several terminals at once: only the first gets window-size updates.

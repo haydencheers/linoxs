@@ -29,7 +29,7 @@ SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libs
 GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
 NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
 
-all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(NET) $(TESTS)
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(NET) $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
@@ -42,6 +42,11 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 $(OUT)/linoxs: $(ROOT)/cli/linoxs.c
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra $< -o $@
+
+# The image store (decision 0007): a separate program, system frameworks only.
+$(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
+	@mkdir -p $(dir $@)
+	swiftc -O -parse-as-library -swift-version 5 $< -o $@
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.

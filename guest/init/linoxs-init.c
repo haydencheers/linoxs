@@ -11,6 +11,8 @@
  *   LINOXS_VOL   host directories: HOST:GUEST[:ro]
  *   LINOXS_ROOT  host directory to use as / (overlaid on tmpfs, so writes
  *                stay in the guest); none: an empty tmpfs root
+ *   LINOXS_ROOTDEV block device with an ext4 filesystem to use as / the
+ *                same way (a container image, decision 0007)
  *   LINOXS_CWD   working directory inside
  *   LINOXS_USER  USER[:GROUP] to run the program as, names or ids, looked
  *                up in the root's /etc/passwd and /etc/group (default: 0)
@@ -567,6 +569,7 @@ int main(void)
 {
 	char **argv, **env, **vols;
 	const char *root = getenv("LINOXS_ROOT"), *cwd = getenv("LINOXS_CWD");
+	const char *rootdev = getenv("LINOXS_ROOTDEV");
 	int status;
 
 	debug = getenv("LINOXS_DEBUG") && !strcmp(getenv("LINOXS_DEBUG"), "1");
@@ -585,11 +588,14 @@ int main(void)
 
 	/* The new root */
 	mkdir("/newroot", 0755);
-	if (root && *root) {
-		char **r = decode_list(root);
+	if ((root && *root) || rootdev) {
 		mkdir("/lower", 0755);
 		mkdir("/rw", 0755);
-		must_mount("none", "/lower", "hostfs", MS_RDONLY, r[0]);
+		if (rootdev)
+			must_mount(rootdev, "/lower", "ext4", MS_RDONLY, NULL);
+		else
+			must_mount("none", "/lower", "hostfs", MS_RDONLY,
+				   decode_list(root)[0]);
 		must_mount("tmpfs", "/rw", "tmpfs", 0, "mode=0755");
 		mkdir("/rw/upper", 0755);
 		mkdir("/rw/work", 0755);
@@ -620,7 +626,8 @@ int main(void)
 	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
-	must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");
+	if (!rootdev)	/* an image's own /tmp stays visible, as in docker */
+		must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");
 	if (getenv("LINOXS_NET") && !strcmp(getenv("LINOXS_NET"), "1")) {
 		network_up();
 		write_file("/newroot/etc/resolv.conf", "nameserver 10.0.2.3\n", 1);

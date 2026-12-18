@@ -136,6 +136,29 @@ instead of -1 with errno ENOSYS.
 
 ---
 
+## 5. Apple `container` loses the modified time of some directories
+
+**Project:** Apple `container`, version 1.8.0 (how it unpacks images).
+**Found:** 19 Dec 2026, comparing our unpacked images with Apple's.
+**Confirmed:** yes, against the timestamps stored in the image itself.
+
+**What goes wrong.** An image records when each file and folder was last
+changed. For some folders, `container` shows a different time from the
+one recorded. In postgres:17, 116 entries differ; for every one, the
+image's own record agrees with linoxs.
+
+**Why it matters.** Very little: the files themselves are right. Tools
+that compare folder times (some backup and build tools) could see a
+change that is not there.
+
+**What we do.** Nothing is needed. linoxs sets folder times itself after
+each layer (`guest/unpack/linoxs-unpack.c`).
+
+**To see it:** run `tools/m6/list-files.sh` in the same image under both
+and compare the results.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

@@ -84,7 +84,7 @@ exit codes, host directories and outbound networking.
 | 4.5 | eth0 datapath (kernel driver, socketpair, init config) | Claude | 4.2 | done: ping to `tools/m4/netpeer` |
 | 4.6 | Userspace NAT `linoxs-net` (libslirp), outbound TCP/UDP/DNS, `-p` | Claude | libslirp (Homebrew) | done: `net/linoxs-net.c`; exit test 10/10 |
 
-## M5: 4K pages and compatibility (in progress)
+## M5: 4K pages and compatibility (tasks done; no CI yet)
 
 | # | Task | Who | Needs | Status |
 |---|---|---|---|---|
@@ -92,6 +92,21 @@ exit codes, host directories and outbound networking.
 | 5.2 | Measure 16 KiB compatibility first (owner, 19 Dec 2026) | Claude | | done: `docs/m5-16k-compat.md`. 1 failure in 2 wide roots (Alpine `fd`, jemalloc built for 4 KiB); 4 unrelated linoxs bugs found and fixed |
 | 5.3 | Message instead of silent SIGSEGV for a misaligned ELF | Claude | | done: exec fails with ENOEXEC (ELIBBAD for the interpreter) and a kernel message; `linoxs run` says the program is built for smaller pages, exit 126 |
 | 5.4 | LTP syscall, mm and IPC suites | Claude | | done: `docs/m5-ltp.md`. 1268/1626 pass, same as a 4 KiB reference VM; nothing that passes there fails on linoxs; 0 kernel crashes. Fixed user CPU-time accounting, syscall(-1) and unknown syscall numbers, `strnlen_user` on fault; fanotify and landlock enabled |
+
+## M6: container images (in progress)
+
+Exit: alpine, nginx, postgres and node images run unmodified with
+`linoxs run --image`.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| 6.1 | Image store: pull, digests, cache, `load`, `images` | Claude | | done: decision 0007, `image/linoxs-image.swift` |
+| 6.2 | Unpack layers into an ext4 file in a linoxs guest | Claude | 6.1 | done: `guest/unpack/`. debian:13, eclipse-temurin:21 and postgres:17 match Apple `container` file by file (type, mode, owner, links, sha256) |
+| 6.3 | `linoxs run --image` with the image's config | Claude | 6.2 | done: `tools/m6/exit-test.sh` 10/10 |
+| 6.4 | Exit images from Docker Hub | Claude | download OK from the owner (alpine, nginx, node) | postgres:17 done (from a local copy): server, published port, SQL, clean shutdown |
+| 6.5 | 16 KiB sweep over popular images (`docs/m5-16k-compat.md`, next step 2) | Claude | 6.4 | not started |
+| 6.6 | Namespaces and cgroups; try stock runc (shared with B.2) | Claude | 6.3 | not started |
+| 6.7 | Remove images and unused layers; registry logins | Claude | 6.1 | not started |
 
 ## Backlog (not tied to a milestone)
 
@@ -134,4 +149,4 @@ environment has at most one `linoxs-vm`, enforced with a lock.
 
 ## Later (sketch only, not scaffolded)
 
-- **M6–M7**: as in DESIGN.md.
+- **M7**: as in DESIGN.md.

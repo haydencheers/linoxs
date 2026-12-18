@@ -31,8 +31,11 @@
 
 static const char *usage_text =
 	"usage: linoxs run [OPTIONS] [--] [PROGRAM [ARGS...]]\n"
+	"       linoxs pull IMAGE        fetch an image again\n"
+	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
+	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"\n"
-	"Run a Linux arm64 program under linoxs.\n"
+	"Run a Linux arm64 program or a container image under linoxs.\n"
 	"\n"
 	"  -v, --volume HOST:GUEST[:ro]  make a host directory visible inside\n"
 	"  -e, --env NAME[=VALUE]        set a variable for the program (NAME\n"
@@ -47,6 +50,10 @@ static const char *usage_text =
 	"                                image's user, else root)\n"
 	"      --entrypoint PROGRAM      replace the image's entrypoint (\"\" for\n"
 	"                                none); drops the image's command\n"
+	"      --image IMAGE             run a container image, e.g. alpine:3;\n"
+	"                                pulled if it is not in the store. The\n"
+	"                                current directory is not mounted, and\n"
+	"                                PROGRAM is a path in the image\n"
 	"      --root DIR                host directory with a Linux root file\n"
 	"                                system (for dynamically linked programs);\n"
 	"                                writes go to memory, not to DIR; its\n"
@@ -288,12 +295,46 @@ static void read_args(const char *path, struct list *l)
 	fclose(f);
 }
 
+/* Ask linoxs-image for IMAGE's directory; it pulls the image if needed. */
+static char *image_dir(const char *exe_dir, const char *image)
+{
+	char *helper = xasprintf("%s/linoxs-image", exe_dir);
+	int p[2], st;
+
+	if (pipe(p))
+		fail("pipe: %s", strerror(errno));
+	pid_t pid = fork();
+	if (pid < 0)
+		fail("fork: %s", strerror(errno));
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDONLY);
+		dup2(null, 0);	/* our stdin is the program's */
+		dup2(p[1], 1);
+		close(p[0]);
+		close(p[1]);
+		execl(helper, helper, "resolve", image, (char *)NULL);
+		fprintf(stderr, "linoxs: %s: %s\n", helper, strerror(errno));
+		_exit(125);
+	}
+	close(p[1]);
+	FILE *f = fdopen(p[0], "r");
+	char line[PATH_MAX];
+	char *dir = fgets(line, sizeof(line), f) ? strdup(line) : NULL;
+	fclose(f);
+	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+		;
+	if (!WIFEXITED(st) || WEXITSTATUS(st) || !dir)
+		exit(125);	/* it has said why */
+	dir[strcspn(dir, "\n")] = 0;
+	return dir;
+}
+
 static int run(int argc, char **argv)
 {
 	struct list vols = { 0 }, env = { 0 }, args = { 0 }, ports = { 0 };
 	struct list env_files = { 0 };
 	const char *mem = "512M", *root = NULL, *workdir = NULL, *user = NULL;
-	const char *entrypoint = NULL;
+	const char *entrypoint = NULL, *image = NULL, *disk = NULL;
 	int no_cwd = 0, debug = 0, no_net = 0, i;
 
 	for (i = 0; i < argc; i++) {
@@ -320,6 +361,10 @@ static int run(int argc, char **argv)
 			no_net = 1;
 		} else if (!strcmp(a, "--no-cwd")) {
 			no_cwd = 1;
+		} else if (!strcmp(a, "--image")) {
+			image = VALUE();
+		} else if (!strcmp(a, "--disk")) {
+			disk = VALUE();	/* linoxs-image: a writable /dev/ubda */
 		} else if (!strcmp(a, "--root")) {
 			root = VALUE();
 		} else if (!strcmp(a, "-m") || !strcmp(a, "--mem")) {
@@ -336,14 +381,35 @@ static int run(int argc, char **argv)
 		}
 #undef VALUE
 	}
+	/* Where we are */
+	char exe[PATH_MAX];
+	uint32_t sz = sizeof(exe);
+	if (_NSGetExecutablePath(exe, &sz))
+		fail("executable path too long");
+	char *self = absolute(exe), *exe_dir = strdup(self);
+	*strrchr(exe_dir, '/') = 0;
+
+	/*
+	 * --image: linoxs-image gives us the image's directory, with its
+	 * filesystem and config (decision 0007). As in docker run, the Mac's
+	 * files are not visible except through -v, and PROGRAM is the image's.
+	 */
+	char *conf = root ? xasprintf("%s/.linoxs", root) : NULL;
+	if (image) {
+		if (root || disk)
+			fail("--image cannot be used with --root or --disk");
+		conf = image_dir(exe_dir, image);
+		no_cwd = 1;
+	}
+
 	/* The image's config, saved with the root (tools/m5/image-config.sh) */
 	struct list img_ep = { 0 }, img_cmd = { 0 };
 	char *img_workdir = NULL, *img_user = NULL;
-	if (root) {
-		img_workdir = read_line(xasprintf("%s/.linoxs/workdir", root));
-		img_user = read_line(xasprintf("%s/.linoxs/user", root));
-		read_args(xasprintf("%s/.linoxs/entrypoint", root), &img_ep);
-		read_args(xasprintf("%s/.linoxs/cmd", root), &img_cmd);
+	if (conf) {
+		img_workdir = read_line(xasprintf("%s/workdir", conf));
+		img_user = read_line(xasprintf("%s/user", conf));
+		read_args(xasprintf("%s/entrypoint", conf), &img_ep);
+		read_args(xasprintf("%s/cmd", conf), &img_cmd);
 	}
 	/* As docker run: --entrypoint replaces the image's entrypoint and
 	 * drops its command; "" means none. */
@@ -356,13 +422,6 @@ static int run(int argc, char **argv)
 	if (i >= argc && !img_ep.n && !img_cmd.n)
 		fail("no program given (see linoxs run --help)");
 
-	/* Where we are */
-	char exe[PATH_MAX];
-	uint32_t sz = sizeof(exe);
-	if (_NSGetExecutablePath(exe, &sz))
-		fail("executable path too long");
-	char *self = absolute(exe), *exe_dir = strdup(self);
-	*strrchr(exe_dir, '/') = 0;
 	char *vm = find_file("LINOXS_VM", exe_dir, "linoxs-vm");
 	char *kernel = find_file("LINOXS_KERNEL", exe_dir, "../uml-linoxs/linux.elf");
 	char *initrd = find_file("LINOXS_INITRD", exe_dir, "../guest/initramfs.cpio");
@@ -415,7 +474,7 @@ static int run(int argc, char **argv)
 			add(&args, img_cmd.v[k]);
 	} else {
 		const char *prog = argv[i];
-		if (!img_ep.n && strchr(prog, '/')) {
+		if (!image && !img_ep.n && strchr(prog, '/')) {
 			char *p = absolute(prog), *dir = strdup(p);
 			struct stat st;
 			if (stat(p, &st) || !S_ISREG(st.st_mode))
@@ -437,8 +496,8 @@ static int run(int argc, char **argv)
 	 * with the same name, as docker run does:
 	 *   a default PATH (and TERM on a terminal; init sets HOME from the
  *     user's passwd entry unless one of these does);
-	 *   the root's image environment, ROOT/.linoxs/env, written by
-	 *     tools/m5/make-root.sh from the image's config (an image's
+	 *   the image's environment, written by linoxs-image, or for a
+	 *     --root by tools/m5/image-config.sh (an image's
 	 *     PATH often adds its own directories, e.g. /opt/java/openjdk/bin);
 	 *   --env-file files, in order;
 	 *   -e, in order.
@@ -447,8 +506,8 @@ static int run(int argc, char **argv)
 	env_set(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "");
 	if (getenv("TERM") && isatty(1))
 		env_set(&envv, xasprintf("TERM=%s", getenv("TERM")), "");
-	if (root) {
-		char *img = xasprintf("%s/.linoxs/env", root);
+	if (conf) {
+		char *img = xasprintf("%s/env", conf);
 		if (!access(img, F_OK))
 			env_file(&envv, img);
 	}
@@ -496,6 +555,15 @@ static int run(int argc, char **argv)
 		struct list r = { 0 };
 		add(&r, absolute(root));
 		put_list(&cmd, "LINOXS_ROOT", &r);
+	}
+	/* r: read-only; c: no lock, several guests may share it; d: plain
+	 * data, not a UML copy-on-write file */
+	if (image)
+		puts_(&cmd, xasprintf(" ubd0rcd=%s/rootfs.ext4 LINOXS_ROOTDEV=/dev/ubda", conf));
+	if (disk) {
+		if (strpbrk(disk, " ,:"))
+			fail("--disk %s: the path must not contain spaces, commas or colons", disk);
+		puts_(&cmd, xasprintf(" ubd0d=%s", absolute(disk)));
 	}
 	if (user && *user) {
 		struct list u = { 0 };
@@ -605,6 +673,21 @@ int main(int argc, char **argv)
 			  !strcmp(argv[1], "help"))) {
 		fputs(usage_text, stdout);
 		return 0;
+	}
+	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
+			  !strcmp(argv[1], "images"))) {
+		char exe[PATH_MAX];
+		uint32_t sz = sizeof(exe);
+		if (_NSGetExecutablePath(exe, &sz))
+			fail("executable path too long");
+		char *self = absolute(exe);
+		*strrchr(self, '/') = 0;
+		char *helper = xasprintf("%s/linoxs-image", self);
+		if (!strcmp(argv[1], "images"))
+			argv[1] = "list";
+		argv[0] = helper;
+		execv(helper, argv);
+		fail("%s: %s", helper, strerror(errno));
 	}
 	fputs(usage_text, stderr);
 	return 2;

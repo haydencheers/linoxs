@@ -22,6 +22,15 @@ make -C host && tools/guest/build.sh && tools/uml-build/linoxs-kernel.sh
 build/host/linoxs run ./some-linux-arm64-program args
 ```
 
+M6 (in progress): container images, with no daemon. Images are kept in
+`~/.linoxs`; a run never changes them.
+
+```
+tools/guest/build-unpack.sh
+build/host/linoxs run --image debian:13 bash
+build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... --image postgres:17
+```
+
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
 - [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`

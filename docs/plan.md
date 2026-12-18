@@ -104,6 +104,32 @@ exit codes, host directories and outbound networking.
 | B.3c | Native GPU: guest Vulkan/OpenGL rendered by the Mac GPU (virtio-gpu/Venus-style command forwarding, Vulkan to Metal e.g. via MoltenVK). Exit: a GPU-accelerated app (vkcube, then a browser with GPU compositing) renders through Metal at usable frame rates. | Claude | B.3b | not started |
 | B.4 | Docker CLI compatibility for `linoxs run` (owner, 19 Dec 2026): accept `docker run`'s flags and forms where they make sense. Done: `-p [ADDR:]HOST:GUEST[/tcp\|/udp]` (bind address, UDP); `-e NAME[=VALUE]`, `--env-file`, and the image's own environment (`ROOT/.linoxs/env`, written by `tools/m5/make-root.sh`), merged by name as docker does, so `--root temurin java` finds java; the image's working directory, user, entrypoint and command, with `-w`, `-u USER[:GROUP]` and `--entrypoint`. Next: audit the remaining options (`-v` forms and `--mount`, `--rm`, `-i`/`-t`, `--name`, `--network none`, IPv6 and port ranges for `-p`) and list the differences in decision 0006. Exit: common `docker run` command lines work unchanged with `linoxs run`. | Claude | M6 for image options | in progress |
 
+## Environments (builds on M6; owner, 19 Dec 2026)
+
+A named Linux system you run things in and that keeps its changes, like a
+Wine prefix, managed with container-style commands: `linoxs create NAME
+--image IMAGE`, `run NAME PROGRAM...`, `shell NAME`, `ls`, `rm NAME`.
+Called an **environment**: "container" suggests disposable, "machine"
+suggests something to look after.
+
+Agreed with the owner:
+- Changes persist by default; `linoxs run --rm --image IMAGE ...` is the
+  throwaway mode.
+- An environment is the shared, never modified image, its own writable disk,
+  and saved settings (variables, user, memory, ports, shared folders).
+- Starting and stopping is automatic: the first `run` starts the
+  environment's `linoxs-vm`, later ones join it, and it stops when the last
+  program exits. `start` keeps it running until `stop`. No daemon.
+
+Constraint: two kernels must never mount the same writable disk, so each
+environment has at most one `linoxs-vm`, enforced with a lock.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| E.1 | Decision record: where environments live on the Mac, disk format (likely a sparse ext4 image through ubd as the overlay's upper layer over the image), settings file, locking, and the command syntax: `run NAME PROGRAM` must not be ambiguous with today's `run PROGRAM` | Claude | M6 image storage | not started |
+| E.2 | Persistent environments: `create`, `run`, `shell`, `ls`, `rm`, and `--rm`. One `run` at a time; a second says the environment is busy. Clean unmount on exit. Exit: a package installed in one run is there in the next; the disk passes `e2fsck` after a normal exit, and recovers after `linoxs-vm` is killed | Claude | E.1 | not started |
+| E.3 | Join a running environment: init stays up and accepts more programs over a host channel, each with its own terminal or pipes, signals and exit status; the VM stops after the last one. Adds `start` and `stop`; `ls` shows status, memory and disk use. Exit: two terminals share one environment and see each other's processes; a server left running with `start` is reachable on its published port | Claude | E.2 | not started |
+
 ## Later (sketch only, not scaffolded)
 
 - **M6–M7**: as in DESIGN.md.

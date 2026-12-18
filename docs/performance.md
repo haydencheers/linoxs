@@ -1,0 +1,100 @@
+# Performance: linoxs, Apple container and Carrick
+
+19 December 2026. Suite: `bench/perf/` (plan P.1, P.2). Full tables:
+`results/perf/2026-12-19/report.md`; raw data: `runs.jsonl` beside it.
+
+## In short
+
+- **Computing runs at full speed.** Maths in C, Python, NumPy and Java takes
+  the same time everywhere, within 3%. Compiling C takes the same time as in
+  Apple container with one CPU.
+- **Work that talks to the kernel a lot is slower**, typically 2 to 5 times
+  (web servers, Redis, loopback networking), because each request to the
+  kernel costs linoxs about 750 ns against 71 ns.
+- **Whole applications lie between:** PostgreSQL 0.65 to 0.97 of Apple
+  container's speed, Node's HTTP server 0.86, Java's 0.87.
+- **linoxs is faster** at starting (0.42 s against 0.61 s), at handing work
+  between two threads or processes, and with many small files in a shared
+  Mac directory (1.5 to 4 times).
+- **linoxs has one CPU.** Against Apple container with four, anything
+  parallel loses by up to four times more (M7).
+
+## Method
+
+Apple M4 Pro (8 performance and 4 efficiency cores), 24 GB, macOS 26.7.3
+(25G342), mains power. linoxs `e8c9d82`, Apple container 1.8.0, Carrick
+`1e600813`. One Debian 13 image, the same archive loaded into all three; 4 GB
+of memory for linoxs and Apple container. One test at a time, five rounds,
+each round visiting every side with the order rotated. Figures are medians;
+the tables mark a spread over 10%.
+
+Limits of these figures:
+- The Mac was not bare: the desktop and its apps were open, a macOS
+  background job (`mediaanalysisd`) was busy at the start, and a few source
+  files were read during the first round. Load before a test was 2.2 in the
+  median, 5.8 at most (partly from the test before).
+- **Disk writes in linoxs's image go to memory**, as `run --image` keeps
+  nothing. Apple container and Carrick write to a disk. So linoxs's large
+  lead in `rootfs_write_4k_fsync` (22x) and `sqlite_300_commits` (6.5x), and
+  part of its PostgreSQL write result, is not a like-for-like win.
+  Environments, which have a real disk, came after and are not measured.
+- Reads are of files just written or cached: they measure the way to the
+  cache, not the SSD.
+- Carrick has no CPU or memory limit to set; it uses the Mac's threads.
+
+## Selected figures
+
+| | linoxs | Apple, 1 CPU | Apple, 4 CPUs | Carrick |
+|---|---:|---:|---:|---:|
+| Start and end `true` | 424 ms | 605 ms | 610 ms | 45 ms |
+| One system call (getppid) | 754 ns | 71 ns | 70 ns | 4,871 ns |
+| clock_gettime | 786 ns | 12 ns | 12 ns | 4 ns |
+| fork, exec, wait | 378 us | 162 us | 165 us | 3,031 us |
+| Hand-over between threads, there and back | 5.2 us | 19.9 us | 20.2 us | 8.6 us |
+| Read a cached file | 3.9 GB/s | 33.7 GB/s | 33.4 GB/s | 0.33 GB/s |
+| Read small files, Mac directory | 29,850/s | 7,737/s | 7,806/s | 12,159/s |
+| Loopback TCP | 14.5 Gbit/s | 69 Gbit/s | 138 Gbit/s | 9.2 Gbit/s |
+| From guest to Mac through a published port | 1.8 Gbit/s | 22.6 Gbit/s | 24.7 Gbit/s | 3.9 Gbit/s |
+| nginx, 1 KB page | 48,717/s | 159,083/s | 350,820/s | fails |
+| nginx from the Mac | 33,686/s | 38,600/s | 52,195/s | fails |
+| Apache, 1 KB page | 26,686/s | 62,592/s | 159,369/s | fails |
+| Java: javac | 658 ms | 513 ms | 273 ms | fails |
+| Java: garbage collection | 1,000 ms | 846 ms | 248 ms | fails |
+| Java: HTTP server and client | 4,265/s | 4,902/s | 11,719/s | fails |
+| Python: JSON | 78 ms | 65 ms | 65 ms | 92 ms |
+| Python: HTTP server and client | 22,928/s | 13,343/s | 14,837/s | 6,312/s |
+| Node: HTTP server and client | 23,269/s | 26,922/s | 42,677/s | hangs |
+| Redis SET | 62,402/s | 251,572/s | 373,832/s | hangs |
+| PostgreSQL, read only | 41,433/s | 64,018/s | 70,548/s | fails |
+| PostgreSQL, read and write | 6,938/s | 7,126/s | 9,585/s | fails |
+| make -j4, 40 C files | 7.3 s | 7.4 s | 1.8 s | hangs |
+| git status, 2,000 files | 4.4 ms | 1.1 ms | 1.0 ms | not reached |
+
+## Why linoxs is slow where it is
+
+1. **Every system call leaves the VM** and comes back: about 700 of the
+   750 ns is macOS's own cost for that (M1). This is the design's known
+   price. The way out is fewer trips, above all for reading the clock, which
+   Linux normally answers without one (P.4).
+2. **Copying data between kernel and program** runs at about 3.4 GB/s where
+   Apple container reaches 28. That is inferred from `read_64KiB_dev_zero`,
+   and it caps file reads, loopback and large web responses alike. The cause
+   is not known yet (P.3).
+3. **Published ports** go through the userspace NAT, a packet of at most
+   1,500 bytes at a time (P.5).
+4. **New processes and fresh memory** cost two to three times as much, as
+   linoxs fills the CPU's page tables on demand (decision 0002).
+
+## Carrick
+
+At this commit Carrick completed start-up, the micro tests, the Mac
+directory, networking, most of Python and part of Node. nginx, Apache, Java,
+Redis, PostgreSQL and the build failed or hung in both rounds tried, after
+which the runner stops trying: missing system calls (`signalfd`, shared
+anonymous memory), or a crash of Carrick itself. The test scripts were
+changed in several places to avoid Carrick's gaps, so that it reached the
+thing being measured. It starts fastest by far, and its system calls are the
+slowest.
+
+Its time for reading the image's files is left out of the tables: `tar`
+crashed there, and the first version of that test did not notice.

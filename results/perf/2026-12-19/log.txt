@@ -1,0 +1,299 @@
+1 start       container1     1.8s  1 figures
+1 start       container4     1.8s  1 figures
+1 start       carrick        0.2s  1 figures
+1 start       linoxs         1.3s  1 figures
+1 micro       container1     1.7s 11 figures
+1 micro       container4     2.0s 11 figures
+1 micro       carrick        9.8s 11 figures
+1 micro       linoxs         2.4s 11 figures
+1 disk_image  container1     0.9s  8 figures
+1 disk_image  container4     1.0s  8 figures
+1 disk_image  carrick        4.4s  8 figures  ERROR 'exit -6:  esr_el1=0x56000000 far_el1=0x60000cfd00 elr_el1=0x60000cfd20 spsr_el1=0x60000340 sp_el0=0xfffffefb70 frame_slot=0x1 saved_lr=0x600004937c saved_x0=0x0 saved_x1=0x0 saved_x2=0x6000001c40 save'
+1 disk_image  linoxs         0.7s  8 figures
+1 disk_mac    container1     2.3s  8 figures
+1 disk_mac    container4     2.3s  8 figures
+1 disk_mac    carrick        6.1s  8 figures
+1 disk_mac    linoxs         1.4s  8 figures
+1 tree        container1     1.2s  2 figures
+1 tree        container4     1.2s  2 figures
+1 tree        carrick        0.1s  1 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nimage_read_again failed: /t/tree.sh: line 3:     7 Segmentation fault      tar -cf - /usr/lib/python3* /usr/lib/git-core /usr/include /usr/share/nodej'
+1 tree        linoxs         2.6s  2 figures
+1 netloop     container1     4.6s  4 figures
+1 netloop     container4     4.7s  4 figures
+1 netloop     carrick        4.5s  4 figures
+1 netloop     linoxs         4.4s  4 figures
+1 nginx       container1     6.9s  3 figures
+1 nginx       container4     6.9s  3 figures
+1 nginx       carrick        0.1s  0 figures  ERROR 'exit 1: riptor: Bad file descriptor\n/t/sh.inc: line 6: read: 9: invalid file descriptor: Bad file descriptor\nnginx: [alert] mmap(MAP_ANON|MAP_SHARED, 1280) failed (38: Function not implemented)\nunable'
+1 nginx       linoxs         6.8s  3 figures
+1 apache      container1     4.8s  2 figures
+1 apache      container4     4.9s  2 figures
+1 apache      carrick        0.3s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nunable to connect to 127.0.0.1:9001 Connection refused\nunable to connect to 127.0.0.1:9001 Connection refused\n'
+1 apache      linoxs         4.7s  2 figures
+1 java        container1     5.0s  9 figures
+1 java        container4     2.9s  9 figures
+1 java        carrick        0.2s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\njava_startup failed: \njava_javac failed: \n'
+1 java        linoxs         5.3s  9 figures
+1 python      container1     2.6s  9 figures
+1 python      container4     2.6s  9 figures
+1 python      carrick        2.9s  8 figures  ERROR 'exit 1: multiprocessing failed: [Errno 38] Function not implemented\n'
+1 python      linoxs         2.2s  9 figures
+1 node        container1     1.8s  6 figures
+1 node        container4     1.6s  6 figures
+1 node        carrick       60.0s  5 figures  ERROR 'timeout after 60 s'
+1 node        linoxs         1.6s  6 figures
+1 redis       container1     1.4s  4 figures
+1 redis       container4     1.1s  4 figures
+1 redis       carrick       60.0s  0 figures  ERROR 'timeout after 60 s'
+1 redis       linoxs         4.0s  4 figures
+1 postgres    container1     5.4s  4 figures
+1 postgres    container4     5.4s  4 figures
+1 postgres    carrick        1.4s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\npostgres_initdb failed: FATAL:  signalfd() failed\nchild process exited with exit code 1\ninitdb: removing data directory "/var/pg/d"\nFATAL:  signalfd()'
+1 postgres    linoxs         5.3s  4 figures
+1 build       container1     8.4s  4 figures
+1 build       container4     2.8s  4 figures
+1 build       carrick       60.0s  0 figures  ERROR 'timeout after 60 s'
+1 build       linoxs         8.6s  4 figures
+1 netmac      container1     5.8s  4 figures
+1 netmac      container4     5.9s  4 figures
+1 netmac      carrick        4.4s  4 figures
+1 netmac      linoxs        11.0s  4 figures
+1 webmac      container1     1.2s  2 figures
+1 webmac      container4     2.2s  2 figures
+1 webmac      carrick        0.1s  0 figures  ERROR 'server ended:  esr_el1=0x56000000 far_el1=0x600096fd00 elr_el1=0x600096fd20 spsr_el1=0x60000340 sp_el0=0xfffffefb50 frame_slot=0x8 saved_lr=0x60008e937c saved_x0=0x1 saved_x1=0x1 saved_x2=0x6000007740'
+1 webmac      linoxs         2.9s  2 figures
+2 start       container4     1.9s  1 figures
+2 start       carrick        0.2s  1 figures
+2 start       linoxs         1.3s  1 figures
+2 start       container1     1.9s  1 figures
+2 micro       container4     2.1s 11 figures
+2 micro       carrick        9.7s 11 figures
+2 micro       linoxs         2.2s 11 figures
+2 micro       container1     1.9s 11 figures
+2 disk_image  container4     0.9s  8 figures
+2 disk_image  carrick        4.5s  8 figures  ERROR 'exit -6:  esr_el1=0x56000000 far_el1=0x60000cfd00 elr_el1=0x60000cfd20 spsr_el1=0x60000340 sp_el0=0xfffffefb70 frame_slot=0x1 saved_lr=0x600004937c saved_x0=0x0 saved_x1=0x0 saved_x2=0x6000001c40 save'
+2 disk_image  linoxs         0.7s  8 figures
+2 disk_image  container1     0.9s  8 figures
+2 disk_mac    container4     2.4s  8 figures
+2 disk_mac    carrick        6.3s  8 figures
+2 disk_mac    linoxs         1.4s  8 figures
+2 disk_mac    container1     2.4s  8 figures
+2 tree        container4     1.3s  2 figures
+2 tree        carrick        0.1s  1 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nimage_read_again failed: /t/tree.sh: line 3:     7 Segmentation fault      tar -cf - /usr/lib/python3* /usr/lib/git-core /usr/include /usr/share/nodej'
+2 tree        linoxs         2.5s  2 figures
+2 tree        container1     1.4s  2 figures
+2 netloop     container4     4.7s  4 figures
+2 netloop     carrick        4.5s  4 figures
+2 netloop     linoxs         4.5s  4 figures
+2 netloop     container1     4.6s  4 figures
+2 nginx       container4     6.8s  3 figures
+2 nginx       carrick        0.8s  0 figures  ERROR 'exit 1:  file descriptor\n/t/sh.inc: line 6: read: 9: invalid file descriptor: Bad file descriptor\n/t/sh.inc: line 6: read: 9: invalid file descriptor: Bad file descriptor\n/t/sh.inc: line 6: read: 9: i'
+2 nginx       linoxs         6.8s  3 figures
+2 nginx       container1     6.9s  3 figures
+2 apache      container4     4.9s  2 figures
+2 apache      carrick        0.3s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nunable to connect to 127.0.0.1:9001 Connection refused\nunable to connect to 127.0.0.1:9001 Connection refused\n'
+2 apache      linoxs         4.6s  2 figures
+2 apache      container1     4.8s  2 figures
+2 java        container4     2.9s  9 figures
+2 java        carrick        0.2s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\njava_startup failed: \njava_javac failed: \n'
+2 java        linoxs         5.2s  9 figures
+2 java        container1     4.8s  9 figures
+2 python      container4     2.5s  9 figures
+2 python      carrick        2.9s  8 figures  ERROR 'exit 1: multiprocessing failed: [Errno 38] Function not implemented\n'
+2 python      linoxs         2.3s  9 figures
+2 python      container1     2.6s  9 figures
+2 node        container4     1.6s  6 figures
+2 node        carrick       60.0s  5 figures  ERROR 'timeout after 60 s'
+2 node        linoxs         1.8s  6 figures
+2 node        container1     1.7s  6 figures
+2 redis       container4     1.1s  4 figures
+2 redis       carrick       60.0s  0 figures  ERROR 'timeout after 60 s'
+2 redis       linoxs         4.1s  4 figures
+2 redis       container1     1.4s  4 figures
+2 postgres    container4     5.3s  4 figures
+2 postgres    carrick        1.4s  0 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\npostgres_initdb failed: FATAL:  signalfd() failed\nchild process exited with exit code 1\ninitdb: removing data directory "/var/pg/d"\nFATAL:  signalfd()'
+2 postgres    linoxs         5.2s  4 figures
+2 postgres    container1     5.3s  4 figures
+2 build       container4     2.8s  4 figures
+2 build       carrick       60.0s  0 figures  ERROR 'timeout after 60 s'
+2 build       linoxs         8.3s  4 figures
+2 build       container1     8.3s  4 figures
+2 netmac      container4     5.9s  4 figures
+2 netmac      carrick        4.4s  4 figures
+2 netmac      linoxs        11.0s  4 figures
+2 netmac      container1     5.8s  4 figures
+2 webmac      container4     2.4s  2 figures
+2 webmac      carrick        0.1s  0 figures  ERROR 'server ended:  esr_el1=0x56000000 far_el1=0x600096fd00 elr_el1=0x600096fd20 spsr_el1=0x60000340 sp_el0=0xfffffefb50 frame_slot=0x0 saved_lr=0x60008e937c saved_x0=0x1 saved_x1=0x1 saved_x2=0x6000007740'
+2 webmac      linoxs         2.9s  2 figures
+2 webmac      container1     2.4s  2 figures
+3 start       carrick        0.2s  1 figures
+3 start       linoxs         1.1s  1 figures
+3 start       container1     1.8s  1 figures
+3 start       container4     2.2s  1 figures
+3 micro       carrick        9.6s 11 figures
+3 micro       linoxs         2.4s 11 figures
+3 micro       container1     1.7s 11 figures
+3 micro       container4     2.0s 11 figures
+3 disk_image  carrick        4.5s  8 figures  ERROR 'exit -6:  esr_el1=0x56000000 far_el1=0x60000cfd00 elr_el1=0x60000cfd20 spsr_el1=0x60000340 sp_el0=0xfffffefb70 frame_slot=0x8 saved_lr=0x600004937c saved_x0=0x0 saved_x1=0x0 saved_x2=0x6000001c40 save'
+3 disk_image  linoxs         0.7s  8 figures
+3 disk_image  container1     0.8s  8 figures
+3 disk_image  container4     0.9s  8 figures
+3 disk_mac    carrick        6.1s  8 figures
+3 disk_mac    linoxs         1.3s  8 figures
+3 disk_mac    container1     2.2s  8 figures
+3 disk_mac    container4     2.4s  8 figures
+3 tree        carrick        0.1s  1 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nimage_read_again failed: /t/tree.sh: line 3:     7 Segmentation fault      tar -cf - /usr/lib/python3* /usr/lib/git-core /usr/include /usr/share/nodej'
+3 tree        linoxs         2.6s  2 figures
+3 tree        container1     1.2s  2 figures
+3 tree        container4     1.2s  2 figures
+3 netloop     carrick        4.4s  4 figures
+3 netloop     linoxs         4.5s  4 figures
+3 netloop     container1     4.6s  4 figures
+3 netloop     container4     4.6s  4 figures
+3 nginx       linoxs         6.7s  3 figures
+3 nginx       container1     6.8s  3 figures
+3 nginx       container4     6.9s  3 figures
+3 apache      linoxs         4.5s  2 figures
+3 apache      container1     4.8s  2 figures
+3 apache      container4     4.8s  2 figures
+3 java        linoxs         5.4s  9 figures
+3 java        container1     4.8s  9 figures
+3 java        container4     2.8s  9 figures
+3 python      carrick        2.9s  8 figures  ERROR 'exit 1: multiprocessing failed: [Errno 38] Function not implemented\n'
+3 python      linoxs         2.3s  9 figures
+3 python      container1     2.5s  9 figures
+3 python      container4     2.5s  9 figures
+3 node        carrick       60.0s  5 figures  ERROR 'timeout after 60 s'
+3 node        linoxs         1.9s  6 figures
+3 node        container1     1.7s  6 figures
+3 node        container4     1.5s  6 figures
+3 redis       linoxs         3.9s  4 figures
+3 redis       container1     1.3s  4 figures
+3 redis       container4     1.1s  4 figures
+3 postgres    linoxs         5.3s  4 figures
+3 postgres    container1     5.3s  4 figures
+3 postgres    container4     5.4s  4 figures
+3 build       linoxs         8.2s  4 figures
+3 build       container1     8.6s  4 figures
+3 build       container4     2.7s  4 figures
+3 netmac      carrick        4.3s  4 figures
+3 netmac      linoxs        11.0s  4 figures
+3 netmac      container1     5.9s  4 figures
+3 netmac      container4     5.8s  4 figures
+3 webmac      linoxs         2.9s  2 figures
+3 webmac      container1     2.2s  2 figures
+3 webmac      container4     2.1s  2 figures
+4 start       linoxs         1.3s  1 figures
+4 start       container1     1.6s  1 figures
+4 start       container4     2.0s  1 figures
+4 start       carrick        0.1s  1 figures
+4 micro       linoxs         2.4s 11 figures
+4 micro       container1     1.7s 11 figures
+4 micro       container4     2.0s 11 figures
+4 micro       carrick        9.5s 11 figures
+4 disk_image  linoxs         0.7s  8 figures
+4 disk_image  container1     0.8s  8 figures
+4 disk_image  container4     0.9s  8 figures
+4 disk_image  carrick        4.5s  8 figures  ERROR 'exit -6:  esr_el1=0x56000000 far_el1=0x60000cfd00 elr_el1=0x60000cfd20 spsr_el1=0x60000340 sp_el0=0xfffffefb70 frame_slot=0x8 saved_lr=0x600004937c saved_x0=0x0 saved_x1=0x0 saved_x2=0x6000001c40 save'
+4 disk_mac    linoxs         1.3s  8 figures
+4 disk_mac    container1     2.3s  8 figures
+4 disk_mac    container4     2.3s  8 figures
+4 disk_mac    carrick        6.1s  8 figures
+4 tree        linoxs         2.6s  2 figures
+4 tree        container1     1.2s  2 figures
+4 tree        container4     1.3s  2 figures
+4 tree        carrick        0.1s  1 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nimage_read_again failed: /t/tree.sh: line 3:     7 Segmentation fault      tar -cf - /usr/lib/python3* /usr/lib/git-core /usr/include /usr/share/nodej'
+4 netloop     linoxs         4.5s  4 figures
+4 netloop     container1     4.7s  4 figures
+4 netloop     container4     4.6s  4 figures
+4 netloop     carrick        4.4s  4 figures
+4 nginx       linoxs         6.8s  3 figures
+4 nginx       container1     6.8s  3 figures
+4 nginx       container4     6.8s  3 figures
+4 apache      linoxs         4.7s  2 figures
+4 apache      container1     4.8s  2 figures
+4 apache      container4     4.9s  2 figures
+4 java        linoxs         5.3s  9 figures
+4 java        container1     4.9s  9 figures
+4 java        container4     2.8s  9 figures
+4 python      linoxs         2.3s  9 figures
+4 python      container1     2.6s  9 figures
+4 python      container4     2.5s  9 figures
+4 python      carrick        2.9s  8 figures  ERROR 'exit 1: multiprocessing failed: [Errno 38] Function not implemented\n'
+4 node        linoxs         1.8s  6 figures
+4 node        container1     1.8s  6 figures
+4 node        container4     1.5s  6 figures
+4 node        carrick       60.0s  5 figures  ERROR 'timeout after 60 s'
+4 redis       linoxs         3.9s  4 figures
+4 redis       container1     1.4s  4 figures
+4 redis       container4     1.1s  4 figures
+4 postgres    linoxs         5.1s  4 figures
+4 postgres    container1     5.3s  4 figures
+4 postgres    container4     5.3s  4 figures
+4 build       linoxs         8.2s  4 figures
+4 build       container1     8.2s  4 figures
+4 build       container4     2.8s  4 figures
+4 netmac      linoxs        10.9s  4 figures
+4 netmac      container1     4.8s  4 figures
+4 netmac      container4     5.9s  4 figures
+4 netmac      carrick        4.3s  4 figures
+4 webmac      linoxs         2.9s  2 figures
+4 webmac      container1     2.2s  2 figures
+4 webmac      container4     2.1s  2 figures
+5 start       container1     1.7s  1 figures
+5 start       container4     1.7s  1 figures
+5 start       carrick        0.1s  1 figures
+5 start       linoxs         1.3s  1 figures
+5 micro       container1     1.8s 11 figures
+5 micro       container4     2.1s 11 figures
+5 micro       carrick        9.5s 11 figures
+5 micro       linoxs         2.4s 11 figures
+5 disk_image  container1     0.9s  8 figures
+5 disk_image  container4     0.8s  8 figures
+5 disk_image  carrick        4.5s  8 figures  ERROR 'exit -6:  esr_el1=0x56000000 far_el1=0x60000cfd00 elr_el1=0x60000cfd20 spsr_el1=0x60000340 sp_el0=0xfffffefb70 frame_slot=0x1 saved_lr=0x600004937c saved_x0=0x0 saved_x1=0x0 saved_x2=0x6000001c40 save'
+5 disk_image  linoxs         0.8s  8 figures
+5 disk_mac    container1     3.1s  8 figures
+5 disk_mac    container4     2.5s  8 figures
+5 disk_mac    carrick        6.3s  8 figures
+5 disk_mac    linoxs         1.3s  8 figures
+5 tree        container1     1.3s  2 figures
+5 tree        container4     1.2s  2 figures
+5 tree        carrick        0.1s  1 figures  ERROR 'exit 1: /t/sh.inc: line 5: 9: Bad file descriptor\nimage_read_again failed: /t/tree.sh: line 3:     7 Segmentation fault      tar -cf - /usr/lib/python3* /usr/lib/git-core /usr/include /usr/share/nodej'
+5 tree        linoxs         2.6s  2 figures
+5 netloop     container1     4.7s  4 figures
+5 netloop     container4     4.6s  4 figures
+5 netloop     carrick        4.4s  4 figures
+5 netloop     linoxs         4.4s  4 figures
+5 nginx       container1     6.8s  3 figures
+5 nginx       container4     6.9s  3 figures
+5 nginx       linoxs         6.7s  3 figures
+5 apache      container1     4.8s  2 figures
+5 apache      container4     4.8s  2 figures
+5 apache      linoxs         4.6s  2 figures
+5 java        container1     5.0s  9 figures
+5 java        container4     2.8s  9 figures
+5 java        linoxs         5.5s  9 figures
+5 python      container1     2.6s  9 figures
+5 python      container4     2.5s  9 figures
+5 python      carrick        2.9s  8 figures  ERROR 'exit 1: multiprocessing failed: [Errno 38] Function not implemented\n'
+5 python      linoxs         2.3s  9 figures
+5 node        container1     1.8s  6 figures
+5 node        container4     1.5s  6 figures
+5 node        carrick       60.0s  5 figures  ERROR 'timeout after 60 s'
+5 node        linoxs         1.8s  6 figures
+5 redis       container1     1.3s  4 figures
+5 redis       container4     1.1s  4 figures
+5 redis       linoxs         4.0s  4 figures
+5 postgres    container1     5.4s  4 figures
+5 postgres    container4     5.3s  4 figures
+5 postgres    linoxs         5.3s  4 figures
+5 build       container1     8.3s  4 figures
+5 build       container4     2.8s  4 figures
+5 build       linoxs         8.2s  4 figures
+5 netmac      container1     5.8s  4 figures
+5 netmac      container4     5.8s  4 figures
+5 netmac      carrick        4.3s  4 figures
+5 netmac      linoxs        11.5s  4 figures
+5 webmac      container1     2.2s  2 figures
+5 webmac      container4     1.1s  2 figures
+5 webmac      linoxs         2.9s  2 figures

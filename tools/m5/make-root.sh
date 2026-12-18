@@ -1,17 +1,20 @@
 #!/bin/sh
 # make-root.sh NAME IMAGE 'SETUP COMMAND'
-# Runs SETUP in a container from IMAGE (e.g. package installs), exports the
+# Runs SETUP in a container from IMAGE (e.g. package installs), tars the
 # container's filesystem and unpacks it at /Volumes/linoxs-cs/roots/NAME
 # (a case-sensitive volume). Used by the M5 16K-page compatibility survey.
+# The image needs GNU tar (on Alpine: apk add tar in SETUP).
 set -eu
 name=$1 image=$2 setup=$3
 roots=${ROOTS:-/Volumes/linoxs-cs/roots}
-c=linoxs-root-$name
-container rm "$c" >/dev/null 2>&1 || true
-container run --name "$c" --arch arm64 "$image" sh -c "$setup"
 rm -rf "$roots/$name" "$roots/$name.tar"
-container export "$c" -o "$roots/$name.tar"
-container rm "$c" >/dev/null
+# The tar is written by GNU tar inside the container, not by
+# `container export`: export (container 0.x, 19 Dec 2026) corrupts sparse
+# files, e.g. freshly linked binaries -- data after a hole comes out
+# shifted (docs/m5-16k-compat.md, LTP section).
+container run --rm --arch arm64 -v "$roots:/out" "$image" sh -c "$setup
+tar --one-file-system --numeric-owner -C / -cf /out/$name.tar \\
+	--exclude=./out --exclude=./proc --exclude=./sys --exclude=./dev ."
 mkdir -p "$roots/$name"
 # device nodes and ownership need root; skip them
 tar -xf "$roots/$name.tar" -C "$roots/$name" --exclude 'dev/*' 2>&1 | grep -v 'Can.t create\|Cannot\|Operation not permitted' || true

@@ -129,4 +129,8 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_tty_save = os_tty_save,
 	.os_tty_restore = os_tty_restore,
 	.os_console_write = os_console_write,
+	.os_poll_fd = os_poll_fd,
+	.os_exit = os_exit,
+	.os_brk_start = os_brk_start,
+	.os_top_address = os_top_address,
 };

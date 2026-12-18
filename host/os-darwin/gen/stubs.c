@@ -460,7 +460,7 @@ __attribute__((weak)) long os_getrandom(void *buf, unsigned long len, unsigned i
 	missing("os_getrandom");
 }
 
-__attribute__((weak)) void os_dump_core(void)
+__attribute__((weak)) void os_dump_core(void) __attribute__((noreturn))
 {
 	missing("os_dump_core");
 }
@@ -638,5 +638,25 @@ __attribute__((weak)) int os_tty_restore(int fd, const void *buf, int len)
 __attribute__((weak)) int os_console_write(int fd, const char *buf, int n)
 {
 	missing("os_console_write");
+}
+
+__attribute__((weak)) int os_poll_fd(int fd, int for_write, int timeout_ms)
+{
+	missing("os_poll_fd");
+}
+
+__attribute__((weak)) void os_exit(int code) __attribute__((noreturn))
+{
+	missing("os_exit");
+}
+
+__attribute__((weak)) unsigned long os_brk_start(void)
+{
+	missing("os_brk_start");
+}
+
+__attribute__((weak)) unsigned long os_top_address(void)
+{
+	missing("os_top_address");
 }
 

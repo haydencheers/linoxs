@@ -10,6 +10,11 @@
 struct os_helper_thread;
 struct linoxs_upcalls;
 
+/* Darwin errno -> Linux errno. Every downcall that returns -errno
+ * returns -linoxs_errno(errno): the kernel compares against Linux
+ * values (host/os-darwin/gen/errno_map.c, tools/hostabi/gen_errno.py). */
+int linoxs_errno(int darwin_errno);
+
 /* The kernel's upcall table, set once the kernel has started
  * (host/os-darwin/upcalls.c). Tests may point it at a mock. */
 extern const struct linoxs_upcalls *linoxs_up;
@@ -139,5 +144,9 @@ int os_window_size(int fd, int *rows_out, int *cols_out);
 int os_tty_save(int fd, void *buf, int len);
 int os_tty_restore(int fd, const void *buf, int len);
 int os_console_write(int fd, const char *buf, int n);
+int os_poll_fd(int fd, int for_write, int timeout_ms);
+void os_exit(int code) __attribute__((noreturn));
+unsigned long os_brk_start(void);
+unsigned long os_top_address(void);
 
 #endif

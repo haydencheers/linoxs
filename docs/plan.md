@@ -45,7 +45,7 @@ ext4 root and panics only because init cannot run. No user programs, no HVF.
 | # | Task | Who | Needs | Status |
 |---|---|---|---|---|
 | 2.1 | Risk-2 spike: (a) Mach-O host loading an ELF kernel through a host-call table, vs (b) linking the kernel as Mach-O. Decision record 0003 | Claude | | done: (a), `docs/decisions/0003-elf-kernel-in-macho-host.md` |
-| 2.2 | Kernel side: replace `arch/um/os-Linux` with a layer that calls the host through the chosen interface; patch series under `kernel/` | Claude | 2.1 | |
+| 2.2 | Kernel side: replace `arch/um/os-Linux` with a layer that calls the host through the chosen interface; patch series under `kernel/` | Claude | 2.1 | links: `CONFIG_UML_HOST_LINOXS` image is static-pie, no libc, 0 undefined symbols, 0 x18, only RELATIVE relocations, no W+X page (`tools/uml-build/linoxs-kernel.sh`); not yet run |
 | 2.3 | macOS host layer (`host/os-darwin/`): files, memory, processes/helpers, tty, umid, util; the loader and `main` | Claude | 2.1 | |
 | 2.4 | IRQ redesign (`host/os-darwin/`): signals, irq, sigio, time without `timer_create`, `F_SETSIG`, `signalfd` (kqueue + `EVFILT_USER`, see `host-inventory.md`) | Claude | 2.1 | |
 | 2.5 | Boot to "VFS: Mounted root", panic on init; script it as the M2 exit test | Claude | 2.2–2.4 | |

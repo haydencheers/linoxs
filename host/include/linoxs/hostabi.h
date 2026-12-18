@@ -170,6 +170,10 @@ struct linoxs_downcalls {
 	int (*os_tty_save)(int fd, void *buf, int len);
 	int (*os_tty_restore)(int fd, const void *buf, int len);
 	int (*os_console_write)(int fd, const char *buf, int n);
+	int (*os_poll_fd)(int fd, int for_write, int timeout_ms);
+	void (*os_exit)(int code);
+	unsigned long (*os_brk_start)(void);
+	unsigned long (*os_top_address)(void);
 };
 
 struct linoxs_upcalls {
@@ -218,15 +222,16 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 1008,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1040,
 	       "linoxs_downcalls layout");
 _Static_assert(sizeof(struct linoxs_upcalls) == 336,
 	       "linoxs_upcalls layout");
 _Static_assert(sizeof(struct linoxs_sigctx) == 288, "linoxs_sigctx layout");
 
-/* The kernel image's entry point: the host passes its table and receives the
+/* The kernel image exports this as the ELF entry symbol linoxs_kernel_entry:
+ * the host passes its table and receives the
  * kernel's. Returns 0 on success. */
-typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
-				   const struct linoxs_upcalls **up_out);
+typedef int (*linoxs_kernel_entry_fn)(const struct linoxs_downcalls *down,
+				      const struct linoxs_upcalls **up_out);
 
 #endif

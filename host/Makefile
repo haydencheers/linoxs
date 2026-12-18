@@ -16,7 +16,7 @@ CFLAGS  := -O2 -g -Wall -Wextra -Werror=implicit-function-declaration \
            -Werror=incompatible-pointer-types -Iinclude -MMD -MP
 SIGN    := codesign --sign - --force --entitlements $(ROOT)/spikes/hvf-trap/entitlements.plist
 
-SRCS    := $(wildcard os-darwin/*.c) os-darwin/gen/table.c os-darwin/gen/stubs.c
+SRCS    := $(wildcard os-darwin/*.c) $(wildcard os-darwin/gen/*.c)
 OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS))
 TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 

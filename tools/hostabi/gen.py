@@ -55,7 +55,18 @@ EXTRA = [
     ("os_tty_restore", "int os_tty_restore(int fd, const void *buf, int len);",
      "restore state saved by os_tty_save (TCSAFLUSH); 0 or -errno"),
     ("os_console_write", "int os_console_write(int fd, const char *buf, int n);",
-     "generic_console_write: write with output processing (OPOST) off if fd is a tty; bytes written or -errno"),
+     "generic_console_write: if fd is a tty, block SIGIO, turn output processing (OPOST) ON so \\n also returns the carriage, write, restore; bytes written or -errno"),
+    ("os_poll_fd", "int os_poll_fd(int fd, int for_write, int timeout_ms);",
+     "wait until fd is readable (for_write 0) or writable (1); timeout_ms -1 = forever; >0 ready, 0 timed out, -errno"),
+    # Process and layout calls the kernel made directly to libc (exit, sbrk)
+    # or derived from the host stack (get_top_address); the host loader owns
+    # the answers.
+    ("os_exit", "void os_exit(int code) __attribute__((noreturn));",
+     "end the host process with this exit status (libc exit: flushes, runs atexit)"),
+    ("os_brk_start", "unsigned long os_brk_start(void);",
+     "replaces sbrk(0): first free address after the loaded kernel image, page aligned"),
+    ("os_top_address", "unsigned long os_top_address(void);",
+     "replaces get_top_address(envp): end of the address range reserved for the kernel (image, physmem, vmalloc)"),
 ]
 
 
@@ -118,7 +129,7 @@ def main():
 
     for name, proto, what in EXTRA:
         down.append("\t" + to_member(proto))
-        doc_down.append((name, "host (addition for console drivers)", "-", "", proto + " /* " + what + " */"))
+        doc_down.append((name, "host (addition, decision 0004 addendum)", "-", "", proto + " /* " + what + " */"))
 
     up, doc_up = [], []
     for sym, kind, group, proto in ups:
@@ -197,10 +208,11 @@ _Static_assert(sizeof(struct linoxs_upcalls) == {8 * (1 + len(up))},
 	       "linoxs_upcalls layout");
 _Static_assert(sizeof(struct linoxs_sigctx) == {8 * 36}, "linoxs_sigctx layout");
 
-/* The kernel image's entry point: the host passes its table and receives the
+/* The kernel image exports this as the ELF entry symbol linoxs_kernel_entry:
+ * the host passes its table and receives the
  * kernel's. Returns 0 on success. */
-typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
-				   const struct linoxs_upcalls **up_out);
+typedef int (*linoxs_kernel_entry_fn)(const struct linoxs_downcalls *down,
+				      const struct linoxs_upcalls **up_out);
 
 #endif
 """
@@ -214,7 +226,7 @@ typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
     for line in down:
         m = re.match(r"\t(.*?)\(\*(\w+)\)\((.*)\);", line)
         ret, name, args = m.group(1).strip(), m.group(2), m.group(3)
-        attr = " __attribute__((noreturn))" if name == "os_dump_core" else ""
+        attr = " __attribute__((noreturn))" if name in ("os_dump_core", "os_exit") else ""
         host_funcs.append((name, f"{ret} {name}({args}){attr}"))
     gdir = os.path.join(root, "host", "os-darwin", "gen")
     os.makedirs(gdir, exist_ok=True)
@@ -227,6 +239,10 @@ typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
                 "#include <linoxs/um_types.h>\n\n"
                 "struct os_helper_thread;\n"
                 "struct linoxs_upcalls;\n\n"
+                "/* Darwin errno -> Linux errno. Every downcall that returns -errno\n"
+                " * returns -linoxs_errno(errno): the kernel compares against Linux\n"
+                " * values (host/os-darwin/gen/errno_map.c, tools/hostabi/gen_errno.py). */\n"
+                "int linoxs_errno(int darwin_errno);\n\n"
                 "/* The kernel's upcall table, set once the kernel has started\n"
                 " * (host/os-darwin/upcalls.c). Tests may point it at a mock. */\n"
                 "extern const struct linoxs_upcalls *linoxs_up;\n\n")
@@ -251,7 +267,119 @@ typedef int (*linoxs_kernel_entry)(const struct linoxs_downcalls *down,
                 "\tabort();\n}\n\n"
                 "#pragma clang diagnostic ignored \"-Wunused-parameter\"\n\n")
         for name, p in host_funcs:
-            f.write(f"__attribute__((weak)) {p.replace(' __attribute__((noreturn))', '')}\n{{\n\tmissing(\"{name}\");\n}}\n\n")
+            f.write(f"__attribute__((weak)) {p}\n{{\n\tmissing(\"{name}\");\n}}\n\n")
+
+    # ---- kernel side: wrappers for every downcall, headers ----
+    kdir = os.path.join(root, "kernel", "overlay", "arch", "um")
+    kinc = os.path.join(kdir, "include", "shared", "linoxs")
+    kos = os.path.join(kdir, "os-linoxs")
+    os.makedirs(kinc, exist_ok=True)
+    os.makedirs(kos, exist_ok=True)
+    with open(os.path.join(kinc, "hostabi.h"), "w") as f:
+        f.write(hdr)
+    kbanner = "/* SPDX-License-Identifier: GPL-2.0 */\n" + banner
+    with open(os.path.join(kinc, "os_linoxs.h"), "w") as f:
+        f.write(kbanner + "/* Downcalls beyond os.h (linoxs decision 0004 addendum), for kernel\n"
+                " * code. os.h itself declares the rest. */\n"
+                "#ifndef __LINOXS_OS_LINOXS_H\n#define __LINOXS_OS_LINOXS_H\n\n"
+                "#include <linoxs/hostabi.h>\n\n")
+        for name, proto, what in EXTRA:
+            f.write(f"/* {what} */\n{plain(proto)}\n")
+        f.write("\n#endif\n")
+
+    def arg_names(args):
+        args = args.strip()
+        if args in ("", "void"):
+            return []
+        out, depth, cur = [], 0, ""
+        for ch in args:  # split on top-level commas only
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            if ch == "," and depth == 0:
+                out.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        out.append(cur)
+        names = []
+        for a in out:
+            m = re.search(r"\(\s*\*\s*(\w+)\s*\)", a)
+            names.append(m.group(1) if m else re.findall(r"\w+", a)[-1])
+        return names
+
+    wrappers = []
+    for name, cls, where, issues, proto in funcs:
+        if cls != "host" or name in REPLACED:
+            continue
+        p = re.sub(r"\s*__attribute__\s*\(\(.*?\)\)\s*", " ", proto).replace("extern ", "").strip().rstrip(";").strip()
+        m = re.match(r"(.*?)(\b\w+)\s*\((.*)\)\s*$", p)
+        ret, args = m.group(1).strip(), m.group(3)
+        call = f"linoxs_down->{name}({', '.join(arg_names(args))})"
+        if "noreturn" in proto:
+            body = f"\t{call};\n\t__builtin_unreachable();"
+        elif ret == "void":
+            body = f"\t{call};"
+        else:
+            body = f"\treturn {call};"
+        wrappers.append(f"{p}\n{{\n{body}\n}}\n")
+    for name, proto, what in EXTRA:
+        p = plain(proto)
+        p2 = re.sub(r"\s*__attribute__\s*\(\(.*?\)\)\s*", " ", p).strip().rstrip(";").strip()
+        m = re.match(r"(.*?)(\b\w+)\s*\((.*)\)\s*$", p2)
+        ret, args = m.group(1).strip(), m.group(3)
+        call = f"linoxs_down->{name}({', '.join(arg_names(args))})"
+        body = (f"\t{call};\n\t__builtin_unreachable();" if "noreturn" in proto else
+                f"\t{call};" if ret == "void" else f"\treturn {call};")
+        wrappers.append(f"{p2}\n{{\n{body}\n}}\n")
+
+    with open(os.path.join(kos, "gen_downcalls.c"), "w") as f:
+        f.write("// SPDX-License-Identifier: GPL-2.0\n" + banner +
+                "/* Kernel side of every downcall: each os.h function the host\n"
+                " * implements forwards to the host's table. os_info/os_warn are\n"
+                " * variadic, so they format here and pass the host a string. */\n"
+                "#include <linux/kernel.h>\n#include <linux/stdarg.h>\n"
+                "#include <os.h>\n#include <linoxs/os_linoxs.h>\n\n"
+                "const struct linoxs_downcalls *linoxs_down;\n\n")
+        f.write("\n".join(wrappers))
+        for name in ("os_info", "os_warn"):
+            f.write(f"\nvoid {name}(const char *fmt, ...)\n{{\n\tchar buf[1024];\n\tva_list ap;\n\n"
+                    f"\tva_start(ap, fmt);\n\tvscnprintf(buf, sizeof(buf), fmt, ap);\n\tva_end(ap);\n"
+                    f"\tlinoxs_down->{name}_str(buf);\n}}\n")
+
+    # The kernel's upcall table. Declarations come from upcalls.tsv (the
+    # kernel's own prototypes); members are cast to the table's types, which
+    # spell some arguments differently (jmp_buf * as void *).
+    decls, inits = [], []
+    for sym, kind, group, proto in ups:
+        if group != "m2" or proto.startswith("("):
+            continue
+        if sym == "_printk":
+            inits.append("\t.printk_str = linoxs_printk_str,")
+            continue
+        if sym == "panic":
+            inits.append("\t.panic_str = linoxs_panic_str,")
+            continue
+        if kind == "data":
+            decls.append(proto if proto.startswith("extern") else "extern " + proto)
+            inits.append(f"\t.{sym} = &{sym},")
+            continue
+        if sym not in ("kernel_setjmp", "kernel_longjmp", "kfree", "vfree", "vmalloc_noprof"):
+            decls.append(re.sub(r"\s*__(acquires|releases)\(.*?\)\)", "", proto))
+        inits.append(f"\t.{sym} = (__typeof__(((struct linoxs_upcalls *)0)->{sym})){sym},")
+    with open(os.path.join(kos, "gen_upcalls.c"), "w") as f:
+        f.write("// SPDX-License-Identifier: GPL-2.0\n" + banner +
+                "/* The kernel's upcall table, handed to the host by\n"
+                " * linoxs_kernel_entry (entry.c). */\n"
+                "#include <linux/slab.h>\n#include <linux/vmalloc.h>\n"
+                "#include <longjmp.h>\n#include <linoxs/hostabi.h>\n\n"
+                "struct siginfo;\nstruct uml_pt_regs;\nstruct mm_id;\n\n"
+                "void linoxs_printk_str(const char *msg);\n"
+                "void linoxs_panic_str(const char *msg) __attribute__((noreturn));\n\n")
+        f.write("\n".join(decls) + "\n\n")
+        f.write("const struct linoxs_upcalls linoxs_upcalls = {\n"
+                "\t.version = LINOXS_HOSTABI_VERSION,\n" + "\n".join(inits) + "\n};\n")
 
     md = ["# Kernel <-> host contract (generated)", "",
           "Generated by `tools/hostabi/gen.py` from the pinned `os.h` and the "

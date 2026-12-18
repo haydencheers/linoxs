@@ -57,6 +57,18 @@ else
 	check "dynamically linked program" 1 "no Linux root at $LROOT (set ROOT)"
 fi
 
+# image config (ROOT/.linoxs, tools/m5/image-config.sh): env, workdir, user, cmd
+r=$tmp/root; mkdir -p "$r/bin" "$r/etc" "$r/srv/app" "$r/.linoxs"
+cp $B/busybox "$r/bin/busybox"; ln -s busybox "$r/bin/sh"
+echo 'app:x:77:78:app:/srv/app:/bin/sh' >"$r/etc/passwd"
+echo 'CFG=image' >"$r/.linoxs/env"; echo /srv/app >"$r/.linoxs/workdir"; echo app >"$r/.linoxs/user"
+printf 'sh\0-c\0busybox id -u; pwd; echo "$CFG $HOME" >/dev/stdout\0' >"$r/.linoxs/cmd"
+got=$(run --no-net --root "$r" </dev/null 2>&1 | tr '\n' ' ')
+check "image environment, workdir, user and command" $([ "$got" = "77 /srv/app image /srv/app " ]; echo $?) "got '$got'"
+printf 'busybox\0echo\0entry\0' >"$r/.linoxs/entrypoint"
+got="$(run --no-net --root "$r" a b </dev/null 2>&1)|$(run --no-net --root "$r" --entrypoint '' -u 0 -w / -e CFG=mine sh -c 'busybox id -u; pwd; echo $CFG $HOME' </dev/null 2>&1 | tr '\n' ' ')"
+check "entrypoint with arguments; --entrypoint, -u, -w, -e override" $([ "$got" = "entry a b|0 / mine /root " ]; echo $?) "got '$got'"
+
 run --no-net $B/goserver -selftest </dev/null >"$tmp/out" 2>&1; st=$?
 check "static Go HTTP server: $(tail -1 "$tmp/out")" $st "$(cat "$tmp/out")"
 

@@ -30,7 +30,7 @@
 #define CMDLINE_MAX 4000	/* UML COMMAND_LINE_SIZE is 4096 */
 
 static const char *usage_text =
-	"usage: linoxs run [OPTIONS] [--] PROGRAM [ARGS...]\n"
+	"usage: linoxs run [OPTIONS] [--] [PROGRAM [ARGS...]]\n"
 	"\n"
 	"Run a Linux arm64 program under linoxs.\n"
 	"\n"
@@ -40,14 +40,20 @@ static const char *usage_text =
 	"      --env-file FILE           variables from FILE, one NAME[=VALUE]\n"
 	"                                per line, as docker --env-file\n"
 	"  -w, --workdir DIR             working directory inside (default: the\n"
-	"                                current directory, which is mounted at the\n"
-	"                                same path)\n"
+	"                                image's, else the current directory,\n"
+	"                                which is mounted at the same path)\n"
 	"      --no-cwd                  do not mount the current directory\n"
+	"  -u, --user USER[:GROUP]       run as USER (name or uid; default: the\n"
+	"                                image's user, else root)\n"
+	"      --entrypoint PROGRAM      replace the image's entrypoint (\"\" for\n"
+	"                                none); drops the image's command\n"
 	"      --root DIR                host directory with a Linux root file\n"
 	"                                system (for dynamically linked programs);\n"
 	"                                writes go to memory, not to DIR; its\n"
-	"                                image's variables (DIR/.linoxs/env)\n"
-	"                                are set first\n"
+	"                                image's settings (DIR/.linoxs/, from\n"
+	"                                tools/m5/image-config.sh) apply: its\n"
+	"                                variables, working directory, user,\n"
+	"                                entrypoint and command\n"
 	"  -p, --publish [ADDR:]HOST:GUEST[/tcp|/udp]\n"
 	"                                forward port HOST on ADDR (default\n"
 	"                                127.0.0.1; 0.0.0.0 = all interfaces)\n"
@@ -57,8 +63,10 @@ static const char *usage_text =
 	"  -m, --mem SIZE                guest memory (default 512M)\n"
 	"      --debug                   show kernel and init messages\n"
 	"\n"
-	"PROGRAM with a '/' is a host path (mounted read-only if it is outside\n"
-	"the current directory); without one, it is looked up in the guest's PATH.\n"
+	"As in docker run, the image's entrypoint runs with ARGS, or with the\n"
+	"image's command if no PROGRAM is given. PROGRAM with a '/' is a host\n"
+	"path (mounted read-only if it is outside the current directory) when\n"
+	"there is no entrypoint; without one, it is looked up in the guest's PATH.\n"
 	"\n"
 	"Environment: LINOXS_VM, LINOXS_KERNEL, LINOXS_INITRD, LINOXS_NET_HELPER\n"
 	"override where linoxs-vm, the kernel image, the initramfs and the\n"
@@ -246,11 +254,46 @@ static void env_file(struct list *l, const char *path)
 	fclose(f);
 }
 
+/* The first line of PATH without its newline, or NULL if there is none. */
+static char *read_line(const char *path)
+{
+	FILE *f = fopen(path, "r");
+	char line[4096];
+
+	if (!f)
+		return NULL;
+	char *r = fgets(line, sizeof(line), f) ? strdup(line) : NULL;
+	fclose(f);
+	if (r)
+		r[strcspn(r, "\n")] = 0;
+	return r && *r ? r : NULL;
+}
+
+/* Arguments from PATH, each ending in a NUL byte; none if it is missing. */
+static void read_args(const char *path, struct list *l)
+{
+	FILE *f = fopen(path, "r");
+	char *a = NULL;
+	size_t cap = 0;
+	ssize_t n;
+
+	if (!f)
+		return;
+	while ((n = getdelim(&a, &cap, 0, f)) > 0) {
+		if (a[n - 1] != 0)
+			fail("%s: last argument has no NUL", path);
+		add(l, strdup(a));
+	}
+	free(a);
+	fclose(f);
+}
+
 static int run(int argc, char **argv)
 {
 	struct list vols = { 0 }, env = { 0 }, args = { 0 }, ports = { 0 };
 	struct list env_files = { 0 };
-	const char *mem = "512M", *root = NULL, *workdir = NULL;
+	const char *mem = "512M", *root = NULL, *workdir = NULL, *user = NULL;
+	const char *entrypoint = NULL;
 	int no_cwd = 0, debug = 0, no_net = 0, i;
 
 	for (i = 0; i < argc; i++) {
@@ -267,6 +310,10 @@ static int run(int argc, char **argv)
 			add(&env_files, VALUE());
 		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
 			workdir = VALUE();
+		} else if (!strcmp(a, "-u") || !strcmp(a, "--user")) {
+			user = VALUE();
+		} else if (!strcmp(a, "--entrypoint")) {
+			entrypoint = VALUE();
 		} else if (!strcmp(a, "-p") || !strcmp(a, "--publish")) {
 			add(&ports, VALUE());
 		} else if (!strcmp(a, "--no-net")) {
@@ -289,7 +336,24 @@ static int run(int argc, char **argv)
 		}
 #undef VALUE
 	}
-	if (i >= argc)
+	/* The image's config, saved with the root (tools/m5/image-config.sh) */
+	struct list img_ep = { 0 }, img_cmd = { 0 };
+	char *img_workdir = NULL, *img_user = NULL;
+	if (root) {
+		img_workdir = read_line(xasprintf("%s/.linoxs/workdir", root));
+		img_user = read_line(xasprintf("%s/.linoxs/user", root));
+		read_args(xasprintf("%s/.linoxs/entrypoint", root), &img_ep);
+		read_args(xasprintf("%s/.linoxs/cmd", root), &img_cmd);
+	}
+	/* As docker run: --entrypoint replaces the image's entrypoint and
+	 * drops its command; "" means none. */
+	if (entrypoint) {
+		img_ep.n = 0;
+		img_cmd.n = 0;
+		if (*entrypoint)
+			add(&img_ep, entrypoint);
+	}
+	if (i >= argc && !img_ep.n && !img_cmd.n)
 		fail("no program given (see linoxs run --help)");
 
 	/* Where we are */
@@ -330,32 +394,49 @@ static int run(int argc, char **argv)
 		if (strchr(cwd, ':'))
 			fail("current directory contains ':'; use --no-cwd and --volume");
 		add(&vabs, xasprintf("%s:%s", cwd, cwd));
-		if (!workdir)
+		if (!workdir && !img_workdir)
 			workdir = cwd;
 	}
+	/* -w, else the image's WorkingDir, else the current directory */
+	if (!workdir)
+		workdir = img_workdir;
+	if (!user)
+		user = img_user;
 
-	/* The program: a host path is made absolute and made visible */
-	const char *prog = argv[i];
-	if (strchr(prog, '/')) {
-		char *p = absolute(prog), *dir = strdup(p);
-		struct stat st;
-		if (stat(p, &st) || !S_ISREG(st.st_mode))
-			fail("%s: not a regular file", prog);
-		*strrchr(dir, '/') = 0;
-		if (!*dir)
-			strcpy(dir, "/");
-		if (no_cwd || !under(p, cwd))
-			add(&vabs, xasprintf("%s:%s:ro", dir, dir));
-		prog = p;
-	}
-	add(&args, prog);
-	for (int k = i + 1; k < argc; k++)
+	/*
+	 * The command, as docker run builds it: the entrypoint, then our
+	 * arguments, or the image's command if we gave none. When what runs
+	 * is our own PROGRAM, a host path is made absolute and made visible.
+	 */
+	for (int k = 0; k < img_ep.n; k++)
+		add(&args, img_ep.v[k]);
+	if (i >= argc) {
+		for (int k = 0; k < img_cmd.n; k++)
+			add(&args, img_cmd.v[k]);
+	} else {
+		const char *prog = argv[i];
+		if (!img_ep.n && strchr(prog, '/')) {
+			char *p = absolute(prog), *dir = strdup(p);
+			struct stat st;
+			if (stat(p, &st) || !S_ISREG(st.st_mode))
+				fail("%s: not a regular file", prog);
+			*strrchr(dir, '/') = 0;
+			if (!*dir)
+				strcpy(dir, "/");
+			if (no_cwd || !under(p, cwd))
+				add(&vabs, xasprintf("%s:%s:ro", dir, dir));
+			prog = p;
+		}
+		add(&args, prog);
+		for (int k = i + 1; k < argc; k++)
 		add(&args, argv[k]);
+	}
 
 	/*
 	 * The program's environment, later entries replacing earlier ones
 	 * with the same name, as docker run does:
-	 *   a default PATH and HOME (and TERM on a terminal);
+	 *   a default PATH (and TERM on a terminal; init sets HOME from the
+ *     user's passwd entry unless one of these does);
 	 *   the root's image environment, ROOT/.linoxs/env, written by
 	 *     tools/m5/make-root.sh from the image's config (an image's
 	 *     PATH often adds its own directories, e.g. /opt/java/openjdk/bin);
@@ -364,7 +445,6 @@ static int run(int argc, char **argv)
 	 */
 	struct list envv = { 0 };
 	env_set(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "");
-	env_set(&envv, "HOME=/root", "");
 	if (getenv("TERM") && isatty(1))
 		env_set(&envv, xasprintf("TERM=%s", getenv("TERM")), "");
 	if (root) {
@@ -416,6 +496,11 @@ static int run(int argc, char **argv)
 		struct list r = { 0 };
 		add(&r, absolute(root));
 		put_list(&cmd, "LINOXS_ROOT", &r);
+	}
+	if (user && *user) {
+		struct list u = { 0 };
+		add(&u, user);
+		put_list(&cmd, "LINOXS_USER", &u);
 	}
 	if (workdir) {
 		struct list w = { 0 };

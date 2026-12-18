@@ -12,6 +12,8 @@
  *   LINOXS_ROOT  host directory to use as / (overlaid on tmpfs, so writes
  *                stay in the guest); none: an empty tmpfs root
  *   LINOXS_CWD   working directory inside
+ *   LINOXS_USER  USER[:GROUP] to run the program as, names or ids, looked
+ *                up in the root's /etc/passwd and /etc/group (default: 0)
  *   LINOXS_HOSTFD which of fds 0-2 are /dev/hostfdN (the host's own fd,
  *                with pipe semantics) rather than the console tty (tty0)
  *   LINOXS_NET   1: configure eth0 for the userspace NAT (linoxs-net, which
@@ -29,6 +31,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -220,6 +223,136 @@ static int elf_misaligned(const char *path)
 	}
 	close(fd);
 	return bad;
+}
+
+/*
+ * Who the program runs as. Resolved by hand from the root's files: this
+ * is a static binary, and glibc's getpwnam would want the root's NSS
+ * modules.
+ */
+struct ident {
+	uid_t uid;
+	gid_t gid;
+	gid_t groups[64];
+	int ngroups;
+	char name[64], home[256];
+};
+
+static int number(const char *s, unsigned *out)
+{
+	char *end;
+	unsigned long v;
+
+	if (*s < '0' || *s > '9')
+		return 0;
+	v = strtoul(s, &end, 10);
+	*out = (unsigned)v;
+	return !*end && v < 0xffffffffUL;
+}
+
+/* Split a passwd/group line in place; returns the number of fields. */
+static int fields(char *line, char **f, int max)
+{
+	int n = 0;
+
+	memset(f, 0, max * sizeof(*f));
+	line[strcspn(line, "\n")] = 0;
+	while (n < max && line) {
+		f[n++] = line;
+		line = strchr(line, ':');
+		if (line)
+			*line++ = 0;
+	}
+	return n;
+}
+
+/* 0, or an error message. SPEC is USER[:GROUP]; empty means root. */
+static const char *resolve_user(const char *spec, struct ident *id)
+{
+	static char err[160];
+	char user[128], *group, line[1024], *f[8];
+	unsigned n;
+	int by_id, found = 0;
+	FILE *p;
+
+	snprintf(user, sizeof(user), "%s", spec && *spec ? spec : "0");
+	group = strchr(user, ':');
+	if (group)
+		*group++ = 0;
+	if (!*user)
+		strcpy(user, "0");
+	by_id = number(user, &n);
+	id->uid = by_id ? n : 0;
+	id->gid = 0;
+	snprintf(id->home, sizeof(id->home), "%s", by_id && n == 0 ? "/root" : "/");
+	id->name[0] = 0;
+
+	p = fopen("/etc/passwd", "r");
+	while (p && !found && fgets(line, sizeof(line), p)) {
+		unsigned uid, gid;
+		if (fields(line, f, 7) < 6 || !number(f[2], &uid) || !number(f[3], &gid))
+			continue;
+		if (by_id ? uid != id->uid : strcmp(f[0], user) != 0)
+			continue;
+		found = 1;
+		id->uid = uid;
+		id->gid = gid;
+		snprintf(id->name, sizeof(id->name), "%s", f[0]);
+		if (*f[5])
+			snprintf(id->home, sizeof(id->home), "%s", f[5]);
+	}
+	if (p)
+		fclose(p);
+	if (!found && !by_id) {
+		snprintf(err, sizeof(err), "unable to find user %s: no matching "
+			 "entry in the guest's /etc/passwd", user);
+		return err;
+	}
+
+	int gfound = !group || number(group, &n);
+	if (group && gfound)
+		id->gid = n;
+	p = fopen("/etc/group", "r");
+	while (p && fgets(line, sizeof(line), p)) {
+		unsigned gid;
+		if (fields(line, f, 4) < 3 || !number(f[2], &gid))
+			continue;
+		if (!gfound && !strcmp(f[0], group)) {
+			id->gid = gid;
+			gfound = 1;
+		}
+		/* supplementary: the groups that list the user, unless a
+		 * group was asked for (then only that one, as docker) */
+		if (group || !id->name[0])
+			continue;
+		char *m = f[3] ? f[3] : "";
+		for (char *t = strtok(m, ","); t; t = strtok(NULL, ","))
+			if (!strcmp(t, id->name) && id->ngroups < 63)
+				id->groups[id->ngroups++] = gid;
+	}
+	if (p)
+		fclose(p);
+	if (!gfound) {
+		snprintf(err, sizeof(err), "unable to find group %s: no matching "
+			 "entry in the guest's /etc/group", group);
+		return err;
+	}
+	id->groups[id->ngroups++] = id->gid;
+	return NULL;
+}
+
+/* ENV with HOME=HOME added if it has no HOME. */
+static char **with_home(char **env, const char *home)
+{
+	int n = 0;
+
+	for (char **v = env; *v; v++, n++)
+		if (!strncmp(*v, "HOME=", 5))
+			return env;
+	char **out = calloc(n + 2, sizeof(*out));
+	memcpy(out, env, n * sizeof(*out));
+	asprintf(&out[n], "HOME=%s", home);
+	return out;
 }
 
 /* The path exec_prog last tried, for error messages. */
@@ -473,6 +606,12 @@ int main(void)
 	}
 	chmod("/newroot/tmp", 01777);
 	must_mount("devtmpfs", "/newroot/dev", "devtmpfs", 0, NULL);
+	/* devtmpfs does not make these; programs and images rely on them
+	 * (e.g. logs sent to /dev/stdout) */
+	symlink("/proc/self/fd", "/newroot/dev/fd");
+	symlink("/proc/self/fd/0", "/newroot/dev/stdin");
+	symlink("/proc/self/fd/1", "/newroot/dev/stdout");
+	symlink("/proc/self/fd/2", "/newroot/dev/stderr");
 	/* ptys (tmux, script, sshd) and POSIX shared memory/semaphores
 	 * (Python multiprocessing, sem_open), as on any Linux system */
 	mkdir("/newroot/dev/pts", 0755);
@@ -519,6 +658,15 @@ int main(void)
 			say("chdir %s: %s; staying in /", c[0], strerror(errno));
 	}
 
+	static struct ident id;
+	char **u = decode_list(getenv("LINOXS_USER"));
+	const char *uerr = resolve_user(u[0], &id);
+	if (uerr) {
+		fprintf(stderr, "linoxs: %s\n", uerr);
+		finish(126);
+	}
+	env = with_home(env, id.home);
+
 	struct sigaction sa = { 0 };
 	sa.sa_handler = forward;
 	sigaction(SIGINT, &sa, NULL);
@@ -539,7 +687,16 @@ int main(void)
 		setsid();
 		if (isatty(0))
 			ioctl(0, TIOCSCTTY, 1);
-		say("exec %s", argv[0]);
+		/* so that the user can reopen them (/dev/stdout, /dev/tty) */
+		for (int fd = 0; id.uid && fd <= 2; fd++)
+			fchown(fd, id.uid, -1);
+		if (setgroups(id.ngroups, id.groups) || setgid(id.gid) ||
+		    setuid(id.uid)) {
+			fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
+				strerror(errno));
+			_exit(126);
+		}
+		say("exec %s as %d:%d", argv[0], id.uid, id.gid);
 		exec_prog(argv, env);
 		/* Report from here: we hold the terminal. Once this session
 		 * leader exits the kernel hangs the tty up, so pid 1 could no

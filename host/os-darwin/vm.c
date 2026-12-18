@@ -227,6 +227,12 @@ static void vcpu_setup_el1(void)
 	set_sysreg(HV_SYS_REG_TTBR1_EL1, vm.shim_pt.root);
 	set_sysreg(HV_SYS_REG_CPACR_EL1, 3ULL << 20);	/* no FP/SIMD traps */
 	set_sysreg(HV_SYS_REG_SCTLR_EL1, sctlr);
+	/* EL0VCTEN: EL0 may read CNTVCT_EL0 and CNTFRQ_EL0, as Linux allows
+	 * (arch_counter_set_user_access). Programs time themselves with
+	 * them directly (Abseil's cycle clock, gprofng, Rust timing crates);
+	 * without it they die of SIGILL. The physical counter stays EL1-only,
+	 * as on Linux. */
+	set_sysreg(HV_SYS_REG_CNTKCTL_EL1, 1ULL << 1);
 	set_sysreg(HV_SYS_REG_VBAR_EL1, SHIM_VA + shim_off_vectors_framed);
 	set_sysreg(HV_SYS_REG_SP_EL1, vm.frame_va);
 	*(uint64_t *)(vm.frame + F_SAVE_FP) = 1;
@@ -598,4 +604,80 @@ int os_vm_run(int id, struct uml_pt_regs *regs)
 			 vm.exit->exception.physical_address);
 		linoxs_up->panic_str(msg);
 	}
+}
+
+/* ---- CPU features (AT_HWCAP) ---- */
+
+/* Linux's AT_HWCAP bit numbers (arch/arm64/include/uapi/asm/hwcap.h) */
+enum {
+	LHW_FP = 0, LHW_ASIMD = 1, LHW_AES = 3, LHW_PMULL = 4, LHW_SHA1 = 5,
+	LHW_SHA2 = 6, LHW_CRC32 = 7, LHW_ATOMICS = 8, LHW_FPHP = 9,
+	LHW_ASIMDHP = 10, LHW_ASIMDRDM = 12, LHW_JSCVT = 13, LHW_FCMA = 14,
+	LHW_LRCPC = 15, LHW_DCPOP = 16, LHW_SHA3 = 17, LHW_SM3 = 18,
+	LHW_SM4 = 19, LHW_ASIMDDP = 20, LHW_SHA512 = 21, LHW_ASIMDFHM = 23,
+	LHW_DIT = 24, LHW_USCAT = 25, LHW_ILRCPC = 26, LHW_FLAGM = 27,
+	LHW_SSBS = 28, LHW_SB = 29,
+};
+
+static unsigned field(uint64_t reg, int lsb)
+{
+	return (unsigned)((reg >> lsb) & 0xf);
+}
+
+/*
+ * What EL0 in our VM can execute, as Linux's AT_HWCAP, computed from the
+ * vCPU's ID registers the way arch/arm64/kernel/cpufeature.c does
+ * (arm64_elf_hwcaps). A VM may see fewer features than macOS reports for
+ * the host, so the vCPU configuration is the source, not sysctl. The
+ * kernel keeps only its allowlist of state-free features (cpuinfo.c).
+ */
+unsigned long os_cpu_hwcap(void)
+{
+	hv_vcpu_config_t cfg = hv_vcpu_config_create();
+	uint64_t pfr0 = 0, pfr1 = 0, isar0 = 0, isar1 = 0, mmfr2 = 0;
+	unsigned long h = 0;
+
+	if (!cfg)
+		return 0;
+	if (hv_vcpu_config_get_feature_reg(cfg, HV_FEATURE_REG_ID_AA64PFR0_EL1, &pfr0) ||
+	    hv_vcpu_config_get_feature_reg(cfg, HV_FEATURE_REG_ID_AA64PFR1_EL1, &pfr1) ||
+	    hv_vcpu_config_get_feature_reg(cfg, HV_FEATURE_REG_ID_AA64ISAR0_EL1, &isar0) ||
+	    hv_vcpu_config_get_feature_reg(cfg, HV_FEATURE_REG_ID_AA64ISAR1_EL1, &isar1) ||
+	    hv_vcpu_config_get_feature_reg(cfg, HV_FEATURE_REG_ID_AA64MMFR2_EL1, &mmfr2)) {
+		os_release(cfg);
+		return 0;
+	}
+	os_release(cfg);
+
+#define SET(cond, bit) do { if (cond) h |= 1UL << (bit); } while (0)
+	/* PFR0.FP and .AdvSIMD are signed: 0xf means absent */
+	SET(field(pfr0, 16) != 0xf, LHW_FP);
+	SET(field(pfr0, 16) == 1, LHW_FPHP);
+	SET(field(pfr0, 20) != 0xf, LHW_ASIMD);
+	SET(field(pfr0, 20) == 1, LHW_ASIMDHP);
+	SET(field(pfr0, 48) >= 1, LHW_DIT);
+	SET(field(pfr1, 4) >= 2, LHW_SSBS);
+	SET(field(isar0, 4) >= 1, LHW_AES);
+	SET(field(isar0, 4) >= 2, LHW_PMULL);
+	SET(field(isar0, 8) >= 1, LHW_SHA1);
+	SET(field(isar0, 12) >= 1, LHW_SHA2);
+	SET(field(isar0, 12) >= 2, LHW_SHA512);
+	SET(field(isar0, 16) >= 1, LHW_CRC32);
+	SET(field(isar0, 20) >= 2, LHW_ATOMICS);
+	SET(field(isar0, 28) >= 1, LHW_ASIMDRDM);
+	SET(field(isar0, 32) >= 1, LHW_SHA3);
+	SET(field(isar0, 36) >= 1, LHW_SM3);
+	SET(field(isar0, 40) >= 1, LHW_SM4);
+	SET(field(isar0, 44) >= 1, LHW_ASIMDDP);
+	SET(field(isar0, 48) >= 1, LHW_ASIMDFHM);
+	SET(field(isar0, 52) >= 1, LHW_FLAGM);
+	SET(field(isar1, 0) >= 1, LHW_DCPOP);
+	SET(field(isar1, 12) >= 1, LHW_JSCVT);
+	SET(field(isar1, 16) >= 1, LHW_FCMA);
+	SET(field(isar1, 20) >= 1, LHW_LRCPC);
+	SET(field(isar1, 20) >= 2, LHW_ILRCPC);
+	SET(field(isar1, 36) >= 1, LHW_SB);
+	SET(field(mmfr2, 32) >= 1, LHW_USCAT);
+#undef SET
+	return h;
 }

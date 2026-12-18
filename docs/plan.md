@@ -84,11 +84,14 @@ exit codes, host directories and outbound networking.
 | 4.5 | eth0 datapath (kernel driver, socketpair, init config) | Claude | 4.2 | done: ping to `tools/m4/netpeer` |
 | 4.6 | Userspace NAT `linoxs-net` (libslirp), outbound TCP/UDP/DNS, `-p` | Claude | libslirp (Homebrew) | done: `net/linoxs-net.c`; exit test 10/10 |
 
-## M5: 4K pages and compatibility (spike only)
+## M5: 4K pages and compatibility (in progress)
 
-4 KiB guest pages: `docs/m5-4k-pages.md`. The kernel loads and starts;
-it stops where the kernel maps vmalloc pages one 4 KiB page at a time,
-which a 16 KiB host cannot do. A design is proposed there; not started.
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| 5.1 | 4 KiB guest pages spike | Claude | | stopped at kernel vmalloc mappings; design in `docs/m5-4k-pages.md` |
+| 5.2 | Measure 16 KiB compatibility first (owner, 19 Dec 2026) | Claude | | done: `docs/m5-16k-compat.md`. 1 failure in 2 wide roots (Alpine `fd`, jemalloc built for 4 KiB); 4 unrelated linoxs bugs found and fixed |
+| 5.3 | Message instead of silent SIGSEGV for a misaligned ELF | Claude | | next |
+| 5.4 | LTP syscall, mm and IPC suites | Claude | | not started |
 
 ## Later (sketch only, not scaffolded)
 

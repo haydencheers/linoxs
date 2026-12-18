@@ -36,6 +36,38 @@ index 751ffdb72..375199dbf 100644
  
  # Module loading is the parent architecture's, reused rather than reimplemented.
  # The relocation types, the PLT veneers and the immediate-field encoders are
+diff --git a/arch/arm64/um/cpuinfo.c b/arch/arm64/um/cpuinfo.c
+index e4b5b2207..0301f2af1 100644
+--- a/arch/arm64/um/cpuinfo.c
++++ b/arch/arm64/um/cpuinfo.c
+@@ -29,6 +29,10 @@
+ extern long elf_aux_hwcap;
+ extern long elf_aux_hwcap2;
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/os_linoxs.h>
++#endif
++
+ /*
+  * What the guest is told it can do.
+  *
+@@ -93,8 +97,14 @@ unsigned long um_arm64_elf_hwcap2;
+ 
+ static int __init um_arm64_init_hwcap(void)
+ {
+-	unsigned long host = (unsigned long)elf_aux_hwcap;
+-	unsigned long host2 = (unsigned long)elf_aux_hwcap2;
++	unsigned long host, host2;
++
++#ifdef CONFIG_UML_HOST_LINOXS
++	/* No host auxv on macOS: the host reads the vCPU's ID registers. */
++	elf_aux_hwcap = (long)os_cpu_hwcap();
++#endif
++	host = (unsigned long)elf_aux_hwcap;
++	host2 = (unsigned long)elf_aux_hwcap2;
+ 
+ 	um_arm64_elf_hwcap = host & UM_ARM64_HWCAP_ALLOWED;
+ 	um_arm64_elf_hwcap2 = host2 & UM_ARM64_HWCAP2_ALLOWED;
 diff --git a/arch/um/Kbuild b/arch/um/Kbuild
 index 6cf0c1e59..188fe789e 100644
 --- a/arch/um/Kbuild

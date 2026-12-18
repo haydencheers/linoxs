@@ -825,3 +825,8 @@ __attribute__((weak)) int os_winch_fd(void)
 	missing("os_winch_fd");
 }
 
+__attribute__((weak)) unsigned long os_cpu_hwcap(void)
+{
+	missing("os_cpu_hwcap");
+}
+

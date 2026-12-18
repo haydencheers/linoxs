@@ -372,6 +372,12 @@ Licensing: the Linux kernel is GPL-2.0. Assume the host layer linked into it
 must be compatible; keep the CLI a separate program. Get proper advice before
 distributing.
 
+Owner direction (19 Dec 2026): keep every GPL-licensed component as
+GPL, and keep its notices (SPDX lines, copyright headers, COPYING and
+licence texts) intact, including in code we lift from the kernel or
+other GPL projects. Notices of non-GPL components we use (libslirp's
+BSD-3-Clause, glib's LGPL-2.1+) are kept too.
+
 ## Working rules
 
 - Work milestone by milestone. Do not scaffold later milestones.

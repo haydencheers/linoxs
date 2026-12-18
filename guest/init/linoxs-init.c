@@ -337,6 +337,12 @@ int main(void)
 	}
 	chmod("/newroot/tmp", 01777);
 	must_mount("devtmpfs", "/newroot/dev", "devtmpfs", 0, NULL);
+	/* ptys (tmux, script, sshd) and POSIX shared memory/semaphores
+	 * (Python multiprocessing, sem_open), as on any Linux system */
+	mkdir("/newroot/dev/pts", 0755);
+	must_mount("devpts", "/newroot/dev/pts", "devpts", 0, "gid=5,mode=620,ptmxmode=666");
+	mkdir("/newroot/dev/shm", 01777);
+	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
 	must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");

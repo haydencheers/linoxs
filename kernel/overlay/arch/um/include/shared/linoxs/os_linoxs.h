@@ -91,5 +91,7 @@ int os_fd_poll(int fd, int events);
 int os_host_signal_fd(void);
 /* read end (non-blocking) of a pipe that gets a byte at each host SIGWINCH, for register_winch_irq; -errno if none */
 int os_winch_fd(void);
+/* Linux AT_HWCAP bits for what EL0 in the VM can execute, from the vCPU's ID registers (the kernel masks them with its allowlist) */
+unsigned long os_cpu_hwcap(void);
 
 #endif

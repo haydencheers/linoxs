@@ -181,5 +181,6 @@ int do_statfs(char *root, long *bsize_out, long long *blocks_out, long long *bfr
 int os_fd_poll(int fd, int events);
 int os_host_signal_fd(void);
 int os_winch_fd(void);
+unsigned long os_cpu_hwcap(void);
 
 #endif

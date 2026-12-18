@@ -812,6 +812,11 @@ int os_winch_fd(void)
 	return linoxs_down->os_winch_fd();
 }
 
+unsigned long os_cpu_hwcap(void)
+{
+	return linoxs_down->os_cpu_hwcap();
+}
+
 void os_info(const char *fmt, ...)
 {
 	char buf[1024];

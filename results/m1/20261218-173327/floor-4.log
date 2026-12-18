@@ -1,0 +1,9 @@
+floor (EL1 hvc loop, no register access): 1000000 exits, wall mean 698.6 ns/exit
+floor exit-to-exit: n=1000000
+  mean 698.6 ns | median 708.3 | min 541.7 p1 625.0 p10 666.7 p90 708.3 p99 875.0 p99.9 1125.0 max 295583.3
+  median of 20 batch means 697.3 ns (min batch 694.4, max 715.1)
+  histogram (tick = 41.67 ns): 14:0.6% 15:4.1% 16:37.4% 17:52.4% 18:1.0% 19:0.9% 20:1.0% 21:2.0% 22:0.2%
+floor time inside hv_vcpu_run: n=1000000
+  mean 692.8 ns | median 666.7 | min 541.7 p1 583.3 p10 666.7 p90 708.3 p99 875.0 p99.9 1041.7 max 295583.3
+  median of 20 batch means 691.5 ns (min batch 688.8, max 709.2)
+  histogram (tick = 41.67 ns): 14:1.1% 15:3.7% 16:48.4% 17:41.6% 18:0.9% 19:0.9% 20:1.3% 21:1.7%

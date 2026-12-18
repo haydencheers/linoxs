@@ -40,6 +40,9 @@ ARCH=um SUBARCH=arm64 LLVM=1 -j12`.
 
 ## Later
 
-- M1: nothing beyond Xcode.
+- M1: nothing beyond Xcode. There is no ELF linker on macOS (no `ld.lld`;
+  Apple's `ld` writes only Mach-O), so `tools/minild/minild.py` links the
+  test programs. Optional cross-check against real lld:
+  `tests/guest/lld-check.sh` (uses Apple `container` and Debian 13).
 - M2: `e2fsprogs` (`mkfs.ext4` for root images), an aarch64 cross toolchain or
   the Linux container for building kernel objects.

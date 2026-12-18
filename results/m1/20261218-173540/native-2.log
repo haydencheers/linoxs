@@ -1,0 +1,5 @@
+native macOS getppid(): wall mean 81.6 ns/call
+native macOS getppid: n=1000000
+  mean 81.6 ns | median 83.3 | min 0.0 p1 41.7 p10 83.3 p90 83.3 p99 166.7 p99.9 166.7 max 11583.3
+  median of 20 batch means 81.6 ns (min batch 81.0, max 82.4)
+  histogram (tick = 41.67 ns): 1:9.6% 2:87.4% 3:1.2% 4:1.6%

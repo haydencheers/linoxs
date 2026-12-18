@@ -215,7 +215,7 @@ containers is a later optimisation, and weakens the isolation between them.
 | # | Risk | Why it matters | First response |
 |---|---|---|---|
 | 1 | Syscall cost | Every syscall is a VM exit plus a round trip through userspace. Measured in M1: ~740 ns per trap vs ~72-80 ns for a native Linux syscall, ~9-10x; ~95% of it is the bare HVF exit+entry (~700 ns), which we cannot shorten from userspace | Answer trivial calls in the shim or vDSO (M7); avoid per-register HVF calls (§4) |
-| 2 | Kernel binary format | Linux builds as ELF with GNU linker scripts (`arch/um/kernel/uml.lds.S`, `dyn.lds.S`); macOS runs Mach-O | Compare (a) a Mach-O host that loads the ELF kernel and passes a host-call table, with (b) linking a Mach-O kernel. (a) needs executable-memory entitlements, but also avoids kernel/libc symbol clashes, which the port already hit with bionic (`arch/arm64/um/bionic-syms.redef`) [V] |
+| 2 | Kernel binary format | Linux builds as ELF with GNU linker scripts; macOS runs Mach-O | **Resolved (decision 0003):** a Mach-O host loads the ELF kernel and passes a host-call table. Linking the kernel as Mach-O is blocked by ELF section syntax and linker scripts. [V: `spikes/kernel-format`] |
 | 3 | Page size | macOS host pages are 16K; Linux images mostly assume 4K. The port's own Kconfig: "a UML guest's PAGE_SIZE cannot be smaller than its host's — the guest's pages are host mmap()s" [V] | Boot with 16K guest pages (the port supports them), then solve 4K. Guest stage-1 tables can use 4K regardless; kernel-side mappings are the hard part |
 | 4 | Reserved register x18 | macOS reserves it | Build the hosted kernel with `-ffixed-x18` and `CONFIG_SHADOW_CALL_STACK=n` (SCS uses x18). Guest programs are unaffected, as their registers belong to the vCPU [I] |
 | 5 | UML host assumptions | Relies on Linux signals, mmap, futex, epoll, signalfd, timer_create, memfd and seccomp behaviour | Inventory done in `docs/host-inventory.md` [V] |
@@ -376,6 +376,8 @@ distributing.
 | UML SMP does not parallelise threads of one process | Confirmed | `arch/um/Kconfig` `config SMP` help |
 | UML guest page size ≥ host page size | Confirmed | `arch/arm64/um/Kconfig` comment on `HAVE_PAGE_SIZE_16KB` |
 | Kernel maintains hardware stage-1 tables | **Wrong for UML as is**: software PTE format, synced via `um_tlb_sync` | `arch/um/include/asm/pgtable.h`, `arch/um/kernel/tlb.c` |
+| Mach-O process can run ELF code it wrote to anonymous memory (R+X via `mprotect`, no `MAP_JIT`) | **Confirmed**, ad-hoc signed, no hardened runtime | `spikes/kernel-format/run.sh`, 18 Dec 2026 |
+| Signals into ELF code, `longjmp` out of a handler, PC fixup written back to the Darwin context | **Confirmed** | same |
 | Ad-hoc signing is enough for HVF | **Confirmed**: ad-hoc signed with `com.apple.security.hypervisor` runs; the same binary without it gets `HV_DENIED` (0xfae94007) from `hv_vm_create` | `tools/hvf-check/run.sh`, 18 Dec 2026, M4 Pro, macOS 26.7.3, Apple clang 21.0.0 |
 | Non-zero `hvc` immediate reaches the host | **Confirmed** for `hvc #2` at EL1, MMU off: exit reason EXCEPTION, ESR 0x5a000002 (EC 0x16, imm 2). `hvc #0` not tested | same run |
 | 4KB IPA granule usable | **Confirmed** at VM creation: default is 16KB; asking for 4KB is accepted and a VM runs with it | same run |

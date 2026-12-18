@@ -31,13 +31,28 @@ no real kernel. Otherwise stop and reconsider.
 0.12 is an addition to the brief's M0. A probe only counts if Carrick fails it
 *and* the UML kernel passes it; otherwise linoxs would fail it too.
 
-## After M0 (sketch only, not scaffolded)
+## M1: HVF trap prototype
 
-- **M1**, HVF trap prototype: started 18 Dec 2026 in parallel with M0 at the
-  owner's request (own worktree/branch). Grows out of `tools/hvf-check` into
-  `spikes/hvf-trap`. First numbers: trap round trip vs the native syscall
-  cost measured by workload `00-syscall` in 0.9.
-- **M2**, kernel boots on macOS: starts with the kernel-binary-format spike
-  (risk 2), then the IRQ redesign (`host-inventory.md`, "What this means for
-  M2").
+Done 18 Dec 2026, run in parallel with M0 at the owner's request; merged into
+`main`. Exit test passed (`spikes/hvf-trap/test.sh`, 25 tests). Trap round
+trip 739 ns vs 79.5 ns native (`docs/m0-report.md`).
+
+## M2: kernel boots on macOS
+
+Exit test: the UML kernel, running as a macOS process, boots to mounting an
+ext4 root and panics only because init cannot run. No user programs, no HVF.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| 2.1 | Risk-2 spike: (a) Mach-O host loading an ELF kernel through a host-call table, vs (b) linking the kernel as Mach-O. Decision record 0003 | Claude | | done: (a), `docs/decisions/0003-elf-kernel-in-macho-host.md` |
+| 2.2 | Kernel side: replace `arch/um/os-Linux` with a layer that calls the host through the chosen interface; patch series under `kernel/` | Claude | 2.1 | |
+| 2.3 | macOS host layer (`host/`): memory (RAM file, aliasing at 16K), threads and `setjmp`/`longjmp`, console on fds, block I/O for ubd | Claude | 2.1 | |
+| 2.4 | IRQ redesign: timer and I/O interrupts without `timer_create`, `F_SETSIG`, `signalfd` (kqueue thread + `EVFILT_USER`, see `host-inventory.md`) | Claude | 2.1 | |
+| 2.5 | Boot to "VFS: Mounted root", panic on init; script it as the M2 exit test | Claude | 2.2–2.4 | |
+
+2.3 and 2.4 can be written and unit-tested on macOS without the kernel, so
+they can run in parallel once 2.1 fixes the interface.
+
+## Later (sketch only, not scaffolded)
+
 - **M3–M7**: as in DESIGN.md.

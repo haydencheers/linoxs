@@ -10,10 +10,12 @@ process and its processes run at EL0 under Hypervisor.framework: a static
 BusyBox shell, fork/exec, pipes, signals and copy-on-write pass
 (`tools/m3/exit-test.sh`). M0, M1 and M2 are done too.
 
-M4 (in progress): `linoxs run [--root DIR] [-v HOST:GUEST] PROGRAM ARGS`
+M4 (done): `linoxs run [--root DIR] [-v HOST:GUEST] [-p HOST:GUEST] PROGRAM ARGS`
 runs a Linux arm64 program like a Mac command: stdio, exit codes,
 signals, terminals, host directories, dynamically linked programs given a
-Linux root. Outbound networking waits on a userspace NAT (libslirp).
+Linux root, outbound networking and published ports. Networking needs
+libslirp (`brew install libslirp`); without it `linoxs` runs with no
+network.
 
 ```
 make -C host && tools/guest/build.sh && tools/uml-build/linoxs-kernel.sh

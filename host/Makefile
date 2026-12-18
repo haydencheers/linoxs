@@ -23,7 +23,13 @@ OBJS    := $(patsubst %.c,$(OUT)/%.o,$(SRCS)) $(patsubst %.S,$(OUT)/%.o,$(ASRCS)
 LIBS    := -framework Hypervisor
 TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 
-all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(TESTS)
+# The NAT helper needs libslirp (and glib); built only when it is installed
+# (brew install libslirp).
+SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libslirp))
+GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
+NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
+
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(NET) $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
@@ -36,6 +42,13 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 $(OUT)/linoxs: $(ROOT)/cli/linoxs.c
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra $< -o $@
+
+# The NAT helper (decision 0006): a separate program; links libslirp, not
+# the host or kernel.
+$(OUT)/linoxs-net: $(ROOT)/net/linoxs-net.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -I$(SLIRP)/include/slirp $< \
+		-L$(SLIRP)/lib -lslirp -L$(GLIB)/lib -lglib-2.0 -o $@
 
 $(OUT)/%.o: %.c
 	@mkdir -p $(dir $@)

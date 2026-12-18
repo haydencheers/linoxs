@@ -9,7 +9,8 @@ parses options, starts the network helper, builds a kernel command line
 and execs `linoxs-vm` (the host program with the kernel; renamed from
 `linoxs`). The CLI links nothing from the host layer or the kernel
 (DESIGN, licensing). `linoxs-net` is the userspace NAT, a separate
-process (it would link libslirp and glib).
+process (`net/linoxs-net.c`; links libslirp, BSD-3-Clause, and glib,
+LGPL-2.1+).
 
 **The guest side is an initramfs** (`build/guest/initramfs.cpio`, made by
 `tools/guest/build.sh`) whose `/init` is `guest/init/linoxs-init.c`, a
@@ -56,9 +57,11 @@ is the NAT's (libslirp hostfwd).
 
 ## Not done
 
-- The NAT itself: libslirp is the plan (QEMU's and Lima's user-mode
-  networking; BSD-style licence; needs glib) and is not installed on the
-  development Mac. Installing it is waiting on the owner.
+- The NAT links Homebrew's libslirp and glib dynamically, so
+  `linoxs-net` runs only where they are installed. A distributable build
+  would bundle or statically link them (licences: get advice first).
+- The NAT listens on 127.0.0.1 only for `-p`; there is no option to
+  publish on other interfaces yet.
 - UID/GID mapping on hostfs: the program runs as root and sees Mac files
   as owned by uid 501.
 - Several terminals at once: only the first gets window-size updates.

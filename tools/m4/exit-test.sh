@@ -9,7 +9,7 @@
 # SIGPIPE, host SIGINT, a read-write volume, a dynamically linked program
 # with --root, the static Go HTTP server (self-test over loopback), the
 # Ethernet datapath (tools/m4/netpeer), and outbound TCP through the NAT
-# (linoxs-net) when it is built. Prints PASS/FAIL per check, then PASS or
+# (linoxs-net) and a published port when it is built. Prints PASS/FAIL per check, then PASS or
 # FAIL; exit status 1 on any failure.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -60,14 +60,26 @@ fi
 run --no-net $B/goserver -selftest </dev/null >"$tmp/out" 2>&1; st=$?
 check "static Go HTTP server: $(tail -1 "$tmp/out")" $st "$(cat "$tmp/out")"
 
-LINOXS_NET_HELPER=build/m4/netpeer run $B/busybox ping -c 3 -W 2 10.0.2.2 </dev/null >"$tmp/out" 2>&1; st=$?
+(export LINOXS_NET_HELPER=build/m4/netpeer; run $B/busybox ping -c 3 -W 2 10.0.2.2 </dev/null >"$tmp/out" 2>&1); st=$?
 check "Ethernet datapath: ping the test peer" $st "$(grep packets "$tmp/out")"
 
 if [ -x build/host/linoxs-net ]; then
 	run $B/busybox wget -q -O - http://example.com/ </dev/null >"$tmp/out" 2>&1; st=$?
 	check "outbound TCP through the NAT (wget example.com)" $(( st != 0 || $(grep -c -i '<html' "$tmp/out") == 0 )) "status $st"
+	# -p: a guest server on 8080 is reachable at 127.0.0.1:$port on the Mac
+	port=$((20000 + $$ % 20000))
+	echo published >"$tmp/index.html"
+	tools/lib/timeout.pl 20 "$L" run -v "$tmp:/www" -p $port:8080 $B/busybox httpd -f -p 8080 -h /www </dev/null >/dev/null 2>&1 &
+	hp=$!
+	got=
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		got=$(curl -s -m 2 http://127.0.0.1:$port/index.html) && [ "$got" = published ] && break
+		sleep 0.5
+	done
+	kill -TERM $hp 2>/dev/null; wait $hp 2>/dev/null
+	check "published port (-p $port:8080 to busybox httpd)" $([ "$got" = published ]; echo $?) "got '$got'"
 else
-	check "outbound TCP through the NAT" 1 "build/host/linoxs-net not built (needs libslirp)"
+	check "outbound TCP through the NAT" 1 "build/host/linoxs-net not built (brew install libslirp)"
 fi
 
 if [ $fails = 0 ]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

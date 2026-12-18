@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * linoxs-net: the userspace NAT behind a linoxs guest's eth0.
+ *
+ *   linoxs-net --fd N --parent PID [-p HOST:GUEST]...
+ *
+ * fd N is one end of a unix datagram socketpair; each datagram is one
+ * Ethernet frame, the other end is the kernel's eth0 (os-linoxs/net.c).
+ * libslirp terminates the guest's TCP/UDP and makes ordinary host sockets,
+ * so the guest reaches whatever the Mac reaches, as the user, with no
+ * privileges and no network extension. Addresses are slirp's defaults:
+ * guest 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3 (forwarded to the
+ * Mac's resolver). -p HOST:GUEST forwards TCP 127.0.0.1:HOST to the guest.
+ *
+ * It exits when the frame socket closes or PID (the linoxs-vm process)
+ * exits. A separate program (decision 0006): it links libslirp
+ * (BSD-3-Clause) and glib (LGPL-2.1+), not the kernel.
+ */
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/event.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <libslirp.h>
+
+#define MAX_TIMERS 8
+#define FRAME_MAX 65536
+
+static int frame_fd = -1;
+static int debug;
+
+/* ---- the frame socket ---- */
+
+static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque)
+{
+	(void)opaque;
+	/* A full socket drops the frame; TCP in the guest retransmits. */
+	ssize_t n = send(frame_fd, buf, len, MSG_DONTWAIT);
+	if (n < 0 && errno != EAGAIN && errno != ENOBUFS)
+		return -errno;
+	return (slirp_ssize_t)len;
+}
+
+static void guest_error(const char *msg, void *opaque)
+{
+	(void)opaque;
+	if (debug)
+		fprintf(stderr, "linoxs-net: guest error: %s\n", msg);
+}
+
+/* ---- clock and timers ---- */
+
+static int64_t clock_ns(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static int64_t clock_get_ns(void *opaque)
+{
+	(void)opaque;
+	return clock_ns();
+}
+
+struct timer {
+	int used;
+	SlirpTimerId id;
+	void *cb_opaque;
+	int64_t expire_ms;	/* -1: not armed */
+};
+static struct timer timers[MAX_TIMERS];
+
+static void *timer_new_opaque(SlirpTimerId id, void *cb_opaque, void *opaque)
+{
+	(void)opaque;
+	for (int i = 0; i < MAX_TIMERS; i++) {
+		if (!timers[i].used) {
+			timers[i] = (struct timer){ 1, id, cb_opaque, -1 };
+			return &timers[i];
+		}
+	}
+	fprintf(stderr, "linoxs-net: out of timers\n");
+	abort();
+}
+
+static void timer_free(void *t, void *opaque)
+{
+	(void)opaque;
+	((struct timer *)t)->used = 0;
+}
+
+static void timer_mod(void *t, int64_t expire_ms, void *opaque)
+{
+	(void)opaque;
+	((struct timer *)t)->expire_ms = expire_ms;
+}
+
+/* ---- poll set ---- */
+
+static struct pollfd *pfds;
+static int npfds, cap_pfds;
+
+static int add_poll(slirp_os_socket fd, int events, void *opaque)
+{
+	(void)opaque;
+	if (npfds == cap_pfds) {
+		cap_pfds = cap_pfds ? 2 * cap_pfds : 64;
+		pfds = realloc(pfds, cap_pfds * sizeof(*pfds));
+		if (!pfds)
+			abort();
+	}
+	short ev = 0;
+	if (events & SLIRP_POLL_IN)
+		ev |= POLLIN;
+	if (events & SLIRP_POLL_OUT)
+		ev |= POLLOUT;
+	if (events & SLIRP_POLL_PRI)
+		ev |= POLLPRI;
+	pfds[npfds] = (struct pollfd){ .fd = fd, .events = ev };
+	return npfds++;
+}
+
+static int get_revents(int idx, void *opaque)
+{
+	(void)opaque;
+	short r = pfds[idx].revents;
+	int ev = 0;
+	if (r & POLLIN)
+		ev |= SLIRP_POLL_IN;
+	if (r & POLLOUT)
+		ev |= SLIRP_POLL_OUT;
+	if (r & POLLPRI)
+		ev |= SLIRP_POLL_PRI;
+	if (r & (POLLERR | POLLNVAL))
+		ev |= SLIRP_POLL_ERR;
+	if (r & POLLHUP)
+		ev |= SLIRP_POLL_HUP;
+	return ev;
+}
+
+static void register_poll_socket(slirp_os_socket s, void *opaque)
+{
+	(void)s;
+	(void)opaque;
+}
+
+static void unregister_poll_socket(slirp_os_socket s, void *opaque)
+{
+	(void)s;
+	(void)opaque;
+}
+
+static void notify(void *opaque)
+{
+	(void)opaque;	/* single-threaded: the next loop iteration sees it */
+}
+
+static const SlirpCb callbacks = {
+	.send_packet = send_packet,
+	.guest_error = guest_error,
+	.clock_get_ns = clock_get_ns,
+	.timer_free = timer_free,
+	.timer_mod = timer_mod,
+	.notify = notify,
+	.timer_new_opaque = timer_new_opaque,
+	.register_poll_socket = register_poll_socket,
+	.unregister_poll_socket = unregister_poll_socket,
+};
+
+/* ---- main ---- */
+
+static void usage(void)
+{
+	fprintf(stderr, "usage: linoxs-net --fd N --parent PID [-p HOST:GUEST]... [--debug]\n");
+	exit(2);
+}
+
+static int parse_port(const char *s, char **end)
+{
+	long v = strtol(s, end, 10);
+	if (*end == s || v < 1 || v > 65535)
+		return -1;
+	return (int)v;
+}
+
+int main(int argc, char **argv)
+{
+	pid_t parent = 0;
+	const char *fwd[64];
+	int nfwd = 0;
+
+	for (int i = 1; i < argc; i++) {
+		const char *a = argv[i];
+		if (!strcmp(a, "--fd") && i + 1 < argc)
+			frame_fd = atoi(argv[++i]);
+		else if (!strcmp(a, "--parent") && i + 1 < argc)
+			parent = (pid_t)atoi(argv[++i]);
+		else if (!strcmp(a, "-p") && i + 1 < argc && nfwd < 64)
+			fwd[nfwd++] = argv[++i];
+		else if (!strcmp(a, "--debug"))
+			debug = 1;
+		else
+			usage();
+	}
+	if (frame_fd < 0 || parent <= 0)
+		usage();
+	signal(SIGPIPE, SIG_IGN);
+	signal(SIGINT, SIG_IGN);	/* ^C is the guest program's */
+
+	/* Exit with the VM: kqueue tells us when the parent exits. */
+	int kq = kqueue();
+	struct kevent kev;
+	EV_SET(&kev, parent, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
+	if (kq < 0 || kevent(kq, &kev, 1, NULL, 0, NULL) < 0) {
+		if (errno == ESRCH)
+			return 0;	/* already gone */
+		fprintf(stderr, "linoxs-net: watching pid %d: %s\n", (int)parent,
+			strerror(errno));
+		return 1;
+	}
+
+	SlirpConfig cfg = {
+		.version = 6,
+		.in_enabled = true,
+		.disable_host_loopback = false,
+		.if_mtu = 1500,
+		.if_mru = 1500,
+		.vhostname = "linoxs",
+	};
+	inet_pton(AF_INET, "10.0.2.0", &cfg.vnetwork);
+	inet_pton(AF_INET, "255.255.255.0", &cfg.vnetmask);
+	inet_pton(AF_INET, "10.0.2.2", &cfg.vhost);
+	inet_pton(AF_INET, "10.0.2.3", &cfg.vnameserver);
+	inet_pton(AF_INET, "10.0.2.15", &cfg.vdhcp_start);
+
+	Slirp *slirp = slirp_new(&cfg, &callbacks, NULL);
+	if (!slirp) {
+		fprintf(stderr, "linoxs-net: slirp_new failed\n");
+		return 1;
+	}
+
+	struct in_addr lo, guest;
+	inet_pton(AF_INET, "127.0.0.1", &lo);
+	inet_pton(AF_INET, "10.0.2.15", &guest);
+	for (int i = 0; i < nfwd; i++) {
+		char *e;
+		int hp = parse_port(fwd[i], &e), gp;
+		if (hp < 0 || *e != ':' || (gp = parse_port(e + 1, &e)) < 0 || *e) {
+			fprintf(stderr, "linoxs-net: bad -p %s (want HOST:GUEST)\n", fwd[i]);
+			return 1;
+		}
+		if (slirp_add_hostfwd(slirp, 0, lo, hp, guest, gp) < 0) {
+			fprintf(stderr, "linoxs-net: cannot listen on 127.0.0.1:%d: %s\n",
+				hp, strerror(errno));
+			return 1;
+		}
+	}
+
+	static uint8_t frame[FRAME_MAX];
+	for (;;) {
+		uint32_t timeout = 1000;	/* ms; slirp lowers it */
+		int64_t now_ms = clock_ns() / 1000000;
+
+		for (int i = 0; i < MAX_TIMERS; i++) {
+			if (timers[i].used && timers[i].expire_ms >= 0) {
+				int64_t d = timers[i].expire_ms - now_ms;
+				if (d < 0)
+					d = 0;
+				if (d < timeout)
+					timeout = (uint32_t)d;
+			}
+		}
+
+		npfds = 0;
+		int fi = add_poll(frame_fd, SLIRP_POLL_IN, NULL);
+		int ki = add_poll(kq, SLIRP_POLL_IN, NULL);
+		slirp_pollfds_fill_socket(slirp, &timeout, add_poll, NULL);
+
+		int n = poll(pfds, npfds, (int)timeout);
+		if (n < 0 && errno != EINTR) {
+			fprintf(stderr, "linoxs-net: poll: %s\n", strerror(errno));
+			return 1;
+		}
+		if (n > 0 && pfds[ki].revents)
+			break;	/* the VM exited */
+		if (n > 0 && (pfds[fi].revents & (POLLHUP | POLLERR | POLLNVAL)))
+			break;
+		if (n > 0 && (pfds[fi].revents & POLLIN)) {
+			for (int k = 0; k < 256; k++) {
+				ssize_t len = recv(frame_fd, frame, sizeof(frame), MSG_DONTWAIT);
+				if (len > 0) {
+					slirp_input(slirp, frame, (int)len);
+					continue;
+				}
+				if (len == 0 || (errno != EAGAIN && errno != EINTR))
+					goto out;	/* peer closed */
+				break;
+			}
+		}
+		slirp_pollfds_poll(slirp, n < 0, get_revents, NULL);
+
+		now_ms = clock_ns() / 1000000;
+		for (int i = 0; i < MAX_TIMERS; i++) {
+			if (timers[i].used && timers[i].expire_ms >= 0 &&
+			    timers[i].expire_ms <= now_ms) {
+				timers[i].expire_ms = -1;
+				slirp_handle_timer(slirp, timers[i].id, timers[i].cb_opaque);
+			}
+		}
+	}
+out:
+	slirp_cleanup(slirp);
+	return 0;
+}

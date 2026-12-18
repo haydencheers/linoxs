@@ -61,8 +61,9 @@ fixes:
 | Device-backed tests: ENOSPC | `/tmp` is a tmpfs of half the guest memory; 2 GB was too small for LTP's 300 MB images | LTP runs with `-m 4G`, like the reference |
 
 Two of these (user CPU time, `strnlen_user`) look like upstream UML bugs
-that also affect UML on x86. They could be reported upstream, but only
-with the owner's OK.
+(not checked on x86). Like the `container export` problem below, they
+are fixed or worked around in this tree only (owner, 19 Dec 2026: no
+upstream reports for now).
 
 ## A tooling bug on the way
 

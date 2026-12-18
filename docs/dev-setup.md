@@ -1,0 +1,45 @@
+# Development machine setup
+
+Machine surveyed 18 Dec 2026: Apple M4 Pro (12 cores, 24 GB), macOS 26.7.3
+(25G342), SIP enabled, `kern.hv_support = 1`. Xcode installed with the MacOSX27
+SDK. Nothing else (no Homebrew, Rust, Go, gh).
+
+Setup is split by milestone so nothing is installed before it is needed.
+
+## Now (blocks everything)
+
+1. **Accept the Xcode licence** (done 18 Dec 2026). Until this is done,
+   `git`, `clang` and `python3` all refuse to run.
+
+   ```sh
+   sudo xcodebuild -license accept
+   ```
+
+2. **Confirm HVF and ad-hoc signing** (the brief asks for this first):
+
+   ```sh
+   tools/hvf-check/run.sh
+   ```
+
+   Expected: the entitled build prints `PASS`, the build without the
+   entitlement fails with `HV_DENIED`. Both done 18 Dec 2026: passed as
+   expected.
+
+## M0
+
+| Need | Tool | Why |
+|---|---|---|
+| Package manager | Homebrew (https://brew.sh) | for everything below |
+| Real Linux kernel baseline | Apple `container` (signed `.pkg` from https://github.com/apple/container/releases) | workload baselines; also an arm64 Linux box to build the UML port in |
+| Carrick | Rust via rustup (https://rustup.rs), then `just` | build and run the closest competitor |
+| GitHub CLI | `brew install gh` | optional, convenience |
+
+Building the UML port needs arm64 Linux. A Debian container under Apple
+`container` is enough: `make ARCH=um SUBARCH=arm64 LLVM=1 defconfig && make
+ARCH=um SUBARCH=arm64 LLVM=1 -j12`.
+
+## Later
+
+- M1: nothing beyond Xcode.
+- M2: `e2fsprogs` (`mkfs.ext4` for root images), an aarch64 cross toolchain or
+  the Linux container for building kernel objects.

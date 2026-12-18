@@ -50,6 +50,10 @@ check "a corrupted layer is refused" "$st $(grep -c 'does not match its digest' 
 kill $reg; wait $reg 2>/dev/null; reg=
 check "runs from the store with the registry gone" "$(L run --no-net --image $R/test/app:1 hi 2>&1 | tail -1)" "hi"
 
+# On a terminal: the unpacking VM must not be suspended for touching it.
+LINOXS_HOME="$tmp/store-tty" python3 -I tools/lib/on-tty.py 60 build/host/linoxs load "$tmp/layout" tty:1 >"$tmp/out" 2>&1
+check "unpacking an image on a terminal" "$?" 0
+
 L load "$tmp/layout" test:1 2>/dev/null
 in_image() { L run --no-net --image test:1 --entrypoint '' -u 0 sh -c "$1" 2>&1; }
 got=$(in_image 'cd /; busybox find opq file2dir dir2file keep srv escape1 escape2 Case case | busybox sort' | tr '\n' ' ')

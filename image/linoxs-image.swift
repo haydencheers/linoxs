@@ -382,8 +382,14 @@ struct Store {
                        "-v", "\(job.path):/job:ro", "-v", "\(root.appending(path: "blobs/sha256").path):/blobs:ro",
                        "linoxs-unpack", "/dev/ubda", "/job/layers", "/blobs"]
         p.standardInput = FileHandle.nullDevice
-        p.standardOutput = FileHandle.standardError
+        // A pipe, never our terminal: Process puts the child in a process
+        // group of its own, and macOS suspends a background group that
+        // changes a terminal's settings, as the VM's console does.
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
         try p.run()
+        while case let d = out.fileHandleForReading.availableData, !d.isEmpty { FileHandle.standardError.write(d) }
         p.waitUntilExit()
         guard p.terminationReason == .exit, p.terminationStatus == 0 else { throw fail("unpacking the image failed") }
         try fm.removeItem(at: job)

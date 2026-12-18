@@ -96,3 +96,25 @@ like this, so the host side stays exactly the downcall table:
 | `kernel/skas/stub*.o`, `arch/arm64/um/stub_segv.o` | the stub process | replaced by the M2 backend stub, then HVF in M3 |
 
 The contract now has 125 downcalls.
+
+## Addendum 2 (18 Dec 2026): values that cross the boundary
+
+Found while making the kernel link (task 2.2):
+
+- **errno**: every downcall that fails returns `-linoxs_errno(errno)`, a
+  Linux value (`EAGAIN` is 35 on Darwin, 11 on Linux). The map is generated
+  from both headers by `tools/hostabi/gen_errno.py` into
+  `host/os-darwin/gen/errno_map.c` and tested (`host/tests/test_errno.c`).
+- **Signal numbers** cross as Linux values in both directions: downcalls
+  such as `set_handler(SIGWINCH)` come from kernel code compiled against
+  Linux headers, and upcalls must be given Linux numbers.
+- **Four more downcalls** replace libc calls kernel code made directly:
+  `os_exit` (exit), `os_brk_start` (sbrk(0)), `os_top_address` (the
+  stack-probed top address in `um_arch.c`) and `os_poll_fd` (ubd's
+  `poll` for readability and writability). The contract has 129 downcalls.
+- **Image layout**: the kernel is a static-pie image based at vaddr 0. The
+  loader reserves one address range, loads the image at its start, and
+  reports the image end (`os_brk_start`) and range end (`os_top_address`);
+  the kernel puts physical memory and vmalloc between them. Protections
+  are set per 16K page; the linker script keeps writable and executable
+  sections off shared pages (`common.lds.S`), so no page needs W+X.

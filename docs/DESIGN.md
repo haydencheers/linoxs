@@ -145,20 +145,36 @@ small, position-fixed assembly blob that provides:
 - forwarding of syscalls, page faults and other exceptions through `hvc`
 - return to EL0 with the registers the kernel supplies
 - TLB invalidation on request, since the kernel is outside the VM and cannot
-  issue guest TLBI itself [I]
+  issue guest TLBI itself. [V: M1 — with invalidation skipped, stale
+  translations are used every time (`spikes/hvf-trap`, `tlb` test)]
 
 It must be mapped EL1-only in every address space. Use a non-zero `hvc`
 immediate: Carrick uses `hvc #2` for its syscall/exception forward path (and
 `#3`, `#4` for other exits). [V: `carrick-hal/src/trap.rs`,
-`carrick-vmm-hvf/src/hvf_aarch64_engine.rs`] The reason given in the brief
-(that `hvc #0` is consumed as SMCCC) is [S]; we will see it or not in M1.
+`carrick-vmm-hvf/src/hvf_aarch64_engine.rs`] **Correction (M1):** the brief
+said `hvc #0` is consumed as SMCCC. On HVF it is not: `hvc #0` exits to the
+host like any other immediate (EC 0x16, imm 0), even with x0 = PSCI_VERSION.
+[V] SMCCC is only a convention the VMM may implement, so a non-zero
+immediate is kept to stay clear of any PSCI emulation we add later.
+
+M1 built this shim (`spikes/hvf-trap/src/shim.S`). Findings [V]:
+
+- Put the shim in TTBR1 (high VA, EL1-only pages). Then it is in every
+  address space without appearing in any user table.
+- **The shim should save the register frame itself.** Reading and writing
+  EL0 registers from the host with `hv_vcpu_get/set_reg` costs ~450 ns per
+  trap for x0-x30 plus EL0 system registers, and ~720 ns with FP/SIMD. Having
+  the shim `stp`/`ldp` the same frame into guest RAM, where the host reads it
+  as memory, costs ~0-10 ns. The frame is the natural home for `pt_regs`.
+- TLB requests go through a mailbox page that the shim drains before `eret`.
 
 ### 5. Trap flow
 
 1. Program executes `svc #0`; the CPU enters the shim at EL1.
-2. Shim executes `hvc`; `hv_vcpu_run` returns in the kernel process.
-3. Backend copies registers into `pt_regs`, then classifies the trap using
-   ESR_EL1 and FAR_EL1.
+2. Shim saves the EL0 register frame (with ESR_EL1, FAR_EL1) into guest RAM
+   and executes `hvc`; `hv_vcpu_run` returns in the kernel process.
+3. Backend uses that frame as `pt_regs` (no per-register HVF calls, see §4),
+   then classifies the trap using ESR_EL1 and FAR_EL1.
 4. The Linux kernel handles the syscall, fault or signal.
 5. The kernel may schedule another task: save and restore registers,
    including FP/SIMD and TPIDR_EL0, and switch TTBR0_EL1.
@@ -198,7 +214,7 @@ containers is a later optimisation, and weakens the isolation between them.
 
 | # | Risk | Why it matters | First response |
 |---|---|---|---|
-| 1 | Syscall cost | Every syscall is a VM exit plus a round trip through userspace | Measure in M1; later, answer trivial calls in the shim or vDSO |
+| 1 | Syscall cost | Every syscall is a VM exit plus a round trip through userspace. Measured in M1: ~740 ns per trap vs ~72-80 ns for a native Linux syscall, ~9-10x; ~95% of it is the bare HVF exit+entry (~700 ns), which we cannot shorten from userspace | Answer trivial calls in the shim or vDSO (M7); avoid per-register HVF calls (§4) |
 | 2 | Kernel binary format | Linux builds as ELF with GNU linker scripts (`arch/um/kernel/uml.lds.S`, `dyn.lds.S`); macOS runs Mach-O | Compare (a) a Mach-O host that loads the ELF kernel and passes a host-call table, with (b) linking a Mach-O kernel. (a) needs executable-memory entitlements, but also avoids kernel/libc symbol clashes, which the port already hit with bionic (`arch/arm64/um/bionic-syms.redef`) [V] |
 | 3 | Page size | macOS host pages are 16K; Linux images mostly assume 4K. The port's own Kconfig: "a UML guest's PAGE_SIZE cannot be smaller than its host's — the guest's pages are host mmap()s" [V] | Boot with 16K guest pages (the port supports them), then solve 4K. Guest stage-1 tables can use 4K regardless; kernel-side mappings are the hard part |
 | 4 | Reserved register x18 | macOS reserves it | Build the hosted kernel with `-ffixed-x18` and `CONFIG_SHADOW_CALL_STACK=n` (SCS uses x18). Guest programs are unaffected, as their registers belong to the vCPU [I] |
@@ -243,6 +259,20 @@ syscall.
 
 Decision point: estimate the slowdown on the M0 workloads from their syscall
 rates before continuing.
+
+**Exit test passed, 18 Dec 2026** (`spikes/hvf-trap/README.md`). Hello world
+prints; a demand-paged program (32 MiB anonymous mmap, 8,192 faults, plus
+stack growth) works; TLB invalidation, register preservation and EL1-only
+shim mappings are tested, with negative controls. Trap round trip for
+`getppid`, 5 runs x 1M calls, median of batch means: **739 ns** (per-call
+median 750 ns at 41.67 ns timer resolution), M4 Pro, macOS 26.7.3, Apple
+clang 21.0.0; the bare HVF exit+entry floor is 697 ns. Native Linux in Apple
+`container`: 79.5 ns (5-run median, `results/m0/20261218-173730-container`,
+run in the same minutes as the M1 runs) and 71.8-74.4 ns (three earlier
+single runs). So **~660 ns extra per syscall, ~9-10x**. Other runs of the
+same benchmark ranged 664-775 ns as machine state changed (native macOS
+`getppid` moved 75-82 ns in step). The decision-point estimate still needs
+the M0 workloads' syscall and page-fault rates (plan task 0.13).
 
 ### M2: Kernel boots on macOS (no user programs)
 
@@ -291,12 +321,13 @@ docs/host-inventory.md  UML host calls and macOS equivalents (M0)
 docs/workloads.md       M0 candidate workloads and results
 docs/dev-setup.md       machine setup
 tools/hvf-check/        confirms HVF + ad-hoc signing on this machine
-spikes/hvf-trap/        M1, disposable (not yet created)
+spikes/hvf-trap/        M1, disposable; s1pt (stage-1 tables) and the shim are meant to move to host/ and shim/
+tools/minild/           tiny static ELF linker for tests/guest (no ld.lld on macOS)
 shim/                   EL1 assembly (later)
 host/                   macOS host layer and HVF backend (later)
 kernel/                 pinned kernel source reference and patch series (later)
 cli/                    run command and image handling (later)
-tests/guest/            small static Linux test programs (later)
+tests/guest/            small static Linux test programs (M1)
 bench/                  trap latency and workload benchmarks (later)
 ```
 
@@ -349,6 +380,16 @@ distributing.
 | Non-zero `hvc` immediate reaches the host | **Confirmed** for `hvc #2` at EL1, MMU off: exit reason EXCEPTION, ESR 0x5a000002 (EC 0x16, imm 2). `hvc #0` not tested | same run |
 | 4KB IPA granule usable | **Confirmed** at VM creation: default is 16KB; asking for 4KB is accepted and a VM runs with it | same run |
 | HVF limits on this machine | 64 vCPUs max; IPA 36 bits by default, 40 max | same run |
+| Ad-hoc signing and `hv_vm_allocate` + one `hv_vm_map` of the whole RAM region | Confirmed: works with the default 16 KiB IPA granule, 256 MiB region | `spikes/hvf-trap`, 18 Dec 2026, M4 Pro, macOS 26.7.3, Apple clang 21.0.0 (same for the rows below) |
+| HVF advances PC past `hvc` | **Confirmed**: after an `hvc` exit the vCPU's PC is the next instruction (vector + 4), so resuming without touching PC runs the following `eret` | `--stats` output, "PC after hvc" |
+| `hvc #0` is consumed as SMCCC | **Wrong for HVF**: `hvc #0` exits to the host (ESR 0x5a000000), also with x0 = 0x84000000 (PSCI_VERSION) | `tools/hvf-check/hvf_check.c` variant |
+| 4 KiB stage-1 granule usable on the M4 Pro | **Confirmed**: ID_AA64MMFR0_EL1 = 0x10000f100022 (TGran4 and TGran16 supported, **TGran64 not**, 16-bit ASIDs, PARange 40 bits); host-built 4 KiB, 48-bit tables run EL0 code | `hv_vcpu_get_sys_reg(HV_SYS_REG_ID_AA64MMFR0_EL1)` |
+| Host can set MMU and EL1 state with `hv_vcpu_set_sys_reg` and start the vCPU at EL1 | Confirmed: SCTLR/TCR/MAIR/TTBR0/TTBR1/VBAR/SP_EL1/CPACR/ELR/SPSR set from the host, CPSR = EL1h, PC = shim `eret` | `src/main.c` `vcpu_setup_el1` |
+| Kernel outside the VM needs the guest to run TLBI | **Confirmed**: skipping it makes every read after `MADV_DONTNEED` hit the stale page (1512/1512) | `tests/guest/tlb.c`, `--skip-tlbi` |
+| Cost of HVF register accessors | **Measured**: copying x0-x30 + 5 EL0 system registers out and back per trap adds ~450 ns; with q0-q31 ~720 ns; writes also slow the next `hv_vcpu_run` by ~110 ns. The same frame saved by the shim in guest RAM costs ~0-10 ns | `spikes/hvf-trap/bench.sh`, `results/m1/20261218-173327` |
+| Trap round trip vs native syscall | **Measured**: 739 ns (floor 697 ns) vs 79.5 ns native Linux in `container` (5 runs) / 71.8-74.4 ns (3 earlier runs) | same; `results/m0/` |
+| `hv_vcpu_get_simd_fp_reg`, `HV_REG_FPCR/FPSR`, `HV_SYS_REG_TPIDR_EL0`, `HV_SYS_REG_SP_EL0` exist | Confirmed | `hv_vcpu.h`, `hv_vcpu_types.h`, SDK MacOSX27 |
+| `hv_vm_allocate` | Confirmed: macOS 12.1+, size a multiple of PAGE_SIZE, free with `hv_vm_deallocate` | `hv_vm_allocate.h` |
 
 ## Sources
 

@@ -1,0 +1,13 @@
+hvf-trap: exit status 0; 1000001 VM exits (hv_vcpu_run returns): 1000001 syscalls, 0 page faults, 0 other; 0 resumes via shim TLBI; 0 canceled, 0 vtimer; wall 1179.065 ms
+hvf-trap: syscalls by number: 94:1 173:1000000
+hvf-trap: guest RAM pages in use 20 (peak 20), user page tables 7, PC after hvc = vector + 0x404, ID_AA64MMFR0_EL1 0x10000f100022 (16-bit ASID)
+trap round trip, getppid (svc -> shim hvc #2 -> host -> eret), consecutive exits:
+  wall mean over all getppid exits: 1179.1 ns
+round trip (exit-to-exit): n=999999
+  mean 1179.1 ns | median 1166.7 | min 1000.0 p1 1125.0 p10 1166.7 p90 1208.3 p99 1458.3 p99.9 1833.3 max 62000.0
+  median of 20 batch means 1176.6 ns (min batch 1163.7, max 1205.7)
+  histogram (tick = 41.67 ns): 26:0.1% 27:7.2% 28:76.7% 29:12.7% 30:1.0% 31:0.4% 32:0.4% 33:0.4% 35:0.5% 36:0.3%
+time inside hv_vcpu_run: n=999999
+  mean 824.0 ns | median 833.3 | min 666.7 p1 791.7 p10 791.7 p90 833.3 p99 1000.0 p99.9 1291.7 max 61666.7
+  median of 20 batch means 823.3 ns (min batch 820.1, max 838.4)
+  histogram (tick = 41.67 ns): 18:0.3% 19:37.9% 20:57.8% 21:1.4% 22:0.5% 23:0.2% 24:0.7% 25:0.7%

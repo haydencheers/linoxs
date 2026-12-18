@@ -42,6 +42,11 @@ int main(int argc, char **argv)
 			fd = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--parent"))
 			parent = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--ready")) {	/* as linoxs-net: we are up */
+			int r = atoi(argv[++i]);
+			(void)!write(r, "1", 1);
+			close(r);
+		}
 	}
 	if (fd < 0)
 		return 2;

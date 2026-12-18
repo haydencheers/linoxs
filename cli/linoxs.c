@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #define CMDLINE_MAX 4000	/* UML COMMAND_LINE_SIZE is 4096 */
 
@@ -42,8 +43,10 @@ static const char *usage_text =
 	"      --root DIR                host directory with a Linux root file\n"
 	"                                system (for dynamically linked programs);\n"
 	"                                writes go to memory, not to DIR\n"
-	"  -p, --publish HOST:GUEST      forward TCP port HOST on 127.0.0.1 to\n"
-	"                                port GUEST inside\n"
+	"  -p, --publish [ADDR:]HOST:GUEST[/tcp|/udp]\n"
+	"                                forward port HOST on ADDR (default\n"
+	"                                127.0.0.1; 0.0.0.0 = all interfaces)\n"
+	"                                to port GUEST inside, as docker -p\n"
 	"      --no-net                  no network (default: outbound access\n"
 	"                                through a userspace NAT, linoxs-net)\n"
 	"  -m, --mem SIZE                guest memory (default 512M)\n"
@@ -363,14 +366,14 @@ static int run(int argc, char **argv)
 	if (!no_net) {
 		const char *e = getenv("LINOXS_NET_HELPER");
 		char *helper = e && *e ? strdup(e) : xasprintf("%s/linoxs-net", exe_dir);
-		int sv[2];
+		int sv[2], rp[2];
 
 		if (access(helper, X_OK)) {
 			if (ports.n)
 				fail("--publish needs the network helper %s", helper);
 			if (debug)
 				fprintf(stderr, "linoxs: no network: %s not found\n", helper);
-		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv)) {
+		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) || pipe(rp)) {
 			fail("socketpair: %s", strerror(errno));
 		} else {
 			int big = 1 << 20;
@@ -384,7 +387,10 @@ static int run(int argc, char **argv)
 			if (pid == 0) {
 				struct list h = { 0 };
 				close(sv[0]);
+				close(rp[0]);
 				add(&h, helper);
+				add(&h, "--ready");
+				add(&h, xasprintf("%d", rp[1]));
 				add(&h, "--fd");
 				add(&h, xasprintf("%d", sv[1]));
 				add(&h, "--parent");
@@ -400,6 +406,19 @@ static int run(int argc, char **argv)
 				_exit(127);
 			}
 			close(sv[1]);
+			close(rp[1]);
+			/* Fail fast, as docker run does: wait until the helper
+			 * says every -p is listening; it has printed why if not. */
+			char ok;
+			ssize_t rn;
+			while ((rn = read(rp[0], &ok, 1)) < 0 && errno == EINTR)
+				;
+			close(rp[0]);
+			if (rn != 1) {
+				int st;
+				waitpid(pid, &st, 0);
+				fail("network setup failed");
+			}
 			fcntl(sv[0], F_SETFD, 0);	/* linoxs-vm keeps it */
 			char w[48];
 			snprintf(w, sizeof(w), " linoxs_net=%d LINOXS_NET=1", sv[0]);

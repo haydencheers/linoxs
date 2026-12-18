@@ -2,7 +2,7 @@
 /*
  * linoxs-net: the userspace NAT behind a linoxs guest's eth0.
  *
- *   linoxs-net --fd N --parent PID [-p HOST:GUEST]...
+ *   linoxs-net --fd N --parent PID [-p [ADDR:]HOST:GUEST[/tcp|/udp]]...
  *
  * fd N is one end of a unix datagram socketpair; each datagram is one
  * Ethernet frame, the other end is the kernel's eth0 (os-linoxs/net.c).
@@ -10,7 +10,10 @@
  * so the guest reaches whatever the Mac reaches, as the user, with no
  * privileges and no network extension. Addresses are slirp's defaults:
  * guest 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3 (forwarded to the
- * Mac's resolver). -p HOST:GUEST forwards TCP 127.0.0.1:HOST to the guest.
+ * Mac's resolver). -p takes Docker's form: [ADDR:]HOST:GUEST[/tcp|/udp]
+ * listens on ADDR:HOST (default 127.0.0.1; 0.0.0.0 for every interface,
+ * which exposes the port to the network) and forwards to GUEST in the
+ * guest. IPv4 only; no port ranges.
  *
  * It exits when the frame socket closes or PID (the linoxs-vm process)
  * exits. A separate program (decision 0006): it links libslirp
@@ -178,7 +181,7 @@ static const SlirpCb callbacks = {
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: linoxs-net --fd N --parent PID [-p HOST:GUEST]... [--debug]\n");
+	fprintf(stderr, "usage: linoxs-net --fd N --parent PID [-p [ADDR:]HOST:GUEST[/tcp|/udp]]... [--debug]\n");
 	exit(2);
 }
 
@@ -193,6 +196,7 @@ static int parse_port(const char *s, char **end)
 int main(int argc, char **argv)
 {
 	pid_t parent = 0;
+	int ready = -1;
 	const char *fwd[64];
 	int nfwd = 0;
 
@@ -204,6 +208,8 @@ int main(int argc, char **argv)
 			parent = (pid_t)atoi(argv[++i]);
 		else if (!strcmp(a, "-p") && i + 1 < argc && nfwd < 64)
 			fwd[nfwd++] = argv[++i];
+		else if (!strcmp(a, "--ready") && i + 1 < argc)
+			ready = atoi(argv[++i]);
 		else if (!strcmp(a, "--debug"))
 			debug = 1;
 		else
@@ -250,17 +256,47 @@ int main(int argc, char **argv)
 	inet_pton(AF_INET, "127.0.0.1", &lo);
 	inet_pton(AF_INET, "10.0.2.15", &guest);
 	for (int i = 0; i < nfwd; i++) {
-		char *e;
-		int hp = parse_port(fwd[i], &e), gp;
-		if (hp < 0 || *e != ':' || (gp = parse_port(e + 1, &e)) < 0 || *e) {
-			fprintf(stderr, "linoxs-net: bad -p %s (want HOST:GUEST)\n", fwd[i]);
+		char spec[128], *s = spec, *e, *proto, *last;
+		struct in_addr addr = lo;
+		int udp = 0, hp, gp;
+
+		snprintf(spec, sizeof(spec), "%s", fwd[i]);
+		if ((proto = strchr(s, '/'))) {		/* /tcp or /udp */
+			*proto++ = 0;
+			if (!strcmp(proto, "udp"))
+				udp = 1;
+			else if (strcmp(proto, "tcp"))
+				goto bad;
+		}
+		/* ADDR: is present when there are two colons */
+		if ((last = strrchr(s, ':')) && last != strchr(s, ':')) {
+			*strchr(s, ':') = 0;
+			if (inet_pton(AF_INET, s, &addr) != 1)
+				goto bad;
+			s += strlen(s) + 1;
+		}
+		hp = parse_port(s, &e);
+		if (hp < 0 || *e != ':' || (gp = parse_port(e + 1, &e)) < 0 || *e)
+			goto bad;
+		if (slirp_add_hostfwd(slirp, udp, addr, hp, guest, gp) < 0) {
+			char a[INET_ADDRSTRLEN];
+			fprintf(stderr, "linoxs-net: cannot listen on %s:%d/%s: %s\n",
+				inet_ntop(AF_INET, &addr, a, sizeof(a)), hp,
+				udp ? "udp" : "tcp", strerror(errno));
 			return 1;
 		}
-		if (slirp_add_hostfwd(slirp, 0, lo, hp, guest, gp) < 0) {
-			fprintf(stderr, "linoxs-net: cannot listen on 127.0.0.1:%d: %s\n",
-				hp, strerror(errno));
-			return 1;
-		}
+		continue;
+bad:
+		fprintf(stderr, "linoxs-net: bad -p %s (want [ADDR:]HOST:GUEST[/tcp|/udp],"
+			" IPv4, no ranges)\n", fwd[i]);
+		return 1;
+	}
+
+	/* Every forward is listening: let linoxs start the VM. On any error
+	 * above we exit instead, and linoxs sees the pipe close empty. */
+	if (ready >= 0) {
+		(void)!write(ready, "1", 1);
+		close(ready);
 	}
 
 	static uint8_t frame[FRAME_MAX];

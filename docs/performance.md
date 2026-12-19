@@ -303,6 +303,35 @@ What differs from changes made by a program in the guest:
 `node --watch` stops noticing a file after it was replaced by a rename. It
 does the same in a plain Linux folder, so this is Node's, not linoxs'.
 
+## Volumes and environments
+
+Files on a disk of their own: a named volume (decision 0010), and an
+environment's `/`. Both are ext4 in a file of the Mac. `bench/perf/tests/disk.c`,
+4 CPUs, 4 GB, median of five rounds in turn; M4 Pro, macOS 26.7.3, Apple
+`container` 1.8.0 with one of its own volumes.
+
+| | linoxs volume | linoxs environment | Apple volume |
+|---|---:|---:|---:|
+| Write a large file, MB/s | 3,960 | 3,950 | 3,340 |
+| Read it again (from the guest's cache), MB/s | 40,600 | 40,500 | 24,100 |
+| Random 4 KiB reads (cache), per second | 794,000 | 796,000 | 1,699,000 |
+| 4 KiB writes with fsync, per second | 36,200 | 35,400 | 14,200 |
+| Create small files, per second | 146,000 | 146,000 | 104,000 |
+| Read small files, per second | 332,000 | 329,000 | 1,334,000 |
+| stat, per second | 1,056,000 | 1,058,000 | 4,622,000 |
+| Delete small files, per second | 382,000 | 337,000 | 739,000 |
+
+Apple's column was measured some minutes before the other two, in the same
+way. Where many system calls are made for little data, linoxs is 2 to 4 times
+slower, as everywhere else. fsync reaches macOS here, not necessarily the SSD's
+cells (decision 0008); what Apple's does was not looked at, so that row need not
+compare like with like.
+
+ext4 writes a checksum with each change of its metadata. The kernel computed
+it in software; with the CPU's instructions for it (`lib/crc/um/crc32.h`)
+creating small files went from 56,000 to 146,000 per second, deleting them from
+74,000 to 382,000 (environment: 55,000 to 337,000).
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

@@ -79,9 +79,12 @@ try:
     def replace(): put(d + "/t", "z"); os.rename(d + "/t", d + "/lone")
     happens("it is replaced", replace, ["DELETE_SELF /d/lone"])
     result(g.ask("read /d/lone") == "text z", "and the new file's contents are there")
-    g.until_quiet(); put(d + "/log", ""); g.ask("watch /d/log"); g.say("append /d/log 2000")
-    while not (l := g.line(60) or "bad timeout").startswith("bad"): pass
-    result(l == "bad 0" and open(d + "/log").read() == "0123456789" * 2000, f"the guest appends 2,000 times to a watched file that others look at: {l}")
+    g.until_quiet(); seen = []	# 8 files: a size undone by an old look at the Mac shows in about half
+    for i in range(8):
+        log = f"log{i}"; put(f"{d}/{log}", ""); g.ask(f"watch /d/{log}"); g.say(f"append /d/{log} 2000")
+        while not (l := g.line(60) or "bad timeout").startswith("bad"): pass
+        seen.append(l[4:] if open(f"{d}/{log}").read() == "0123456789" * 2000 else l[4:] + " and lost data")
+    result(seen == ["0"] * 8, f"the guest appends 2,000 times to 8 watched files that others look at: wrong sizes seen {', '.join(seen)}")
     g.end()
 
     for i in range(100):

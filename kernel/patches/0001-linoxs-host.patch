@@ -1938,7 +1938,7 @@ index caef1deef..de3c1d839 100644
  }
  EXPORT_SYMBOL(futex_atomic_cmpxchg_inatomic);
 diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
-index 6890b3bc1..7292a1af3 100644
+index 6890b3bc1..a77d86992 100644
 --- a/arch/um/kernel/smp.c
 +++ b/arch/um/kernel/smp.c
 @@ -21,6 +21,9 @@
@@ -1974,7 +1974,7 @@ index 6890b3bc1..7292a1af3 100644
  		break;
  
  	default:
-@@ -134,12 +142,22 @@ static int start_secondary(void *unused)
+@@ -134,17 +142,30 @@ static int start_secondary(void *unused)
  	return 0;
  }
  
@@ -1997,7 +1997,16 @@ index 6890b3bc1..7292a1af3 100644
  	stack_protections((unsigned long) &cpu_irqstacks[cpu]);
  	set_sigstack(&cpu_irqstacks[cpu], THREAD_SIZE);
  
-@@ -281,4 +299,8 @@ __uml_setup("ncpus=", uml_ncpus_setup,
+ 	set_cpu_present(cpu, true);
+-	os_futex_wait(&cpu_states[cpu], UML_CPU_PAUSED);
++	/* The wait may end early (a signal, the host short of memory): starting
++	 * before __cpu_up() asks for it would be without idle task or threads. */
++	while (READ_ONCE(cpu_states[cpu]) == UML_CPU_PAUSED)
++		os_futex_wait(&cpu_states[cpu], UML_CPU_PAUSED);
+ 
+ 	smp_rmb(); /* paired with smp_wmb() in __cpu_up() */
+ 
+@@ -281,4 +302,8 @@ __uml_setup("ncpus=", uml_ncpus_setup,
  "    the CONFIG_NR_CPUS option using --showconfig.\n\n"
  );
  
@@ -2641,7 +2650,7 @@ index 16be592e8..f86bdf324 100644
  obj-y := $(hostfs-builtin-y) $(hostfs-builtin-m)
  obj-$(CONFIG_HOSTFS) += hostfs.o
 diff --git a/fs/hostfs/hostfs_kern.c b/fs/hostfs/hostfs_kern.c
-index abe86d72d..154cac1d8 100644
+index abe86d72d..9aa47c5d8 100644
 --- a/fs/hostfs/hostfs_kern.c
 +++ b/fs/hostfs/hostfs_kern.c
 @@ -23,9 +23,13 @@
@@ -2719,25 +2728,27 @@ index abe86d72d..154cac1d8 100644
  	.alloc_inode	= hostfs_alloc_inode,
  	.free_inode	= hostfs_free_inode,
  	.drop_inode	= inode_just_drop,
-@@ -567,6 +624,40 @@ static int hostfs_inode_test(struct inode *inode, void *data)
+@@ -567,6 +624,42 @@ static int hostfs_inode_test(struct inode *inode, void *data)
  	       HOSTFS_I(inode)->btime.tv_nsec == st->btime.tv_nsec;
  }
  
 +/*
-+ * Take over the host's state, st, of an inode that we have. With pages in
-+ * the cache, what we wrote goes out first and st is read again, with writers
-+ * kept out: else a size from before our last write would cut the file short.
++ * Take over the host's state, st, of an inode that we have. For a file, what
++ * we wrote goes out first and st is read again, with writers kept out: else a
++ * size from before our last write would cut the file short.
 + * If the contents changed there, drop the pages: as someone holds the inode,
 + * they would stay.
 + */
 +static void hostfs_refresh(struct inode *inode, const char *name,
 +			   struct hostfs_stat *st)
 +{
-+	bool cached = S_ISREG(inode->i_mode) && inode->i_mapping->nrpages;
++	bool file = S_ISREG(inode->i_mode);
 +	struct timespec64 mtime;
 +	bool other = false;
 +
-+	if (cached) {
++	if (file) {
++		/* A program may have written since the caller looked: look
++		 * again where none can, or its new size would be undone. */
 +		inode_lock(inode);
 +		filemap_write_and_wait(inode->i_mapping);
 +		if (stat_file(name, st, -1) || !hostfs_inode_test(inode, st))
@@ -2753,14 +2764,14 @@ index abe86d72d..154cac1d8 100644
 +	if (other)
 +		invalidate_inode_pages2(inode->i_mapping);
 +out:
-+	if (cached)
++	if (file)
 +		inode_unlock(inode);
 +}
 +
  static struct inode *hostfs_iget(struct super_block *sb, char *name)
  {
  	struct inode *inode;
-@@ -584,9 +675,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
+@@ -584,9 +677,7 @@ static struct inode *hostfs_iget(struct super_block *sb, char *name)
  	if (inode_state_read_once(inode) & I_NEW) {
  		unlock_new_inode(inode);
  	} else {
@@ -2771,7 +2782,7 @@ index abe86d72d..154cac1d8 100644
  	}
  
  	return inode;
-@@ -936,6 +1025,9 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
+@@ -936,6 +1027,9 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
  	sb->s_magic = HOSTFS_SUPER_MAGIC;
  	sb->s_op = &hostfs_sbops;
  	sb->s_d_flags = DCACHE_DONTCACHE;
@@ -2781,7 +2792,7 @@ index abe86d72d..154cac1d8 100644
  	sb->s_maxbytes = MAX_LFS_FILESIZE;
  	err = super_setup_bdi(sb);
  	if (err)
-@@ -1063,6 +1155,9 @@ static int hostfs_init_fs_context(struct fs_context *fc)
+@@ -1063,6 +1157,9 @@ static int hostfs_init_fs_context(struct fs_context *fc)
  
  static void hostfs_kill_sb(struct super_block *s)
  {
@@ -2829,6 +2840,27 @@ index 485df9c2d..68e84615a 100644
  
  #ifndef CONFIG_MMU
  #define randomize_va_space 0
+diff --git a/lib/crc/Kconfig b/lib/crc/Kconfig
+index 927fc6a6b..5bacef8b9 100644
+--- a/lib/crc/Kconfig
++++ b/lib/crc/Kconfig
+@@ -66,6 +66,7 @@ config CRC32_ARCH
+ 	default y if ARM && KERNEL_MODE_NEON
+ 	default y if ARM64
+ 	default y if LOONGARCH && 64BIT
++	default y if UML_HOST_LINOXS
+ 	default y if MIPS && CPU_MIPSR6
+ 	default y if PPC64 && ALTIVEC
+ 	default y if RISCV && RISCV_ISA_ZBC
+@@ -89,7 +90,7 @@ config CRC64_ARCH
+ 
+ config CRC_OPTIMIZATIONS
+ 	bool "Enable optimized CRC implementations" if EXPERT
+-	depends on !UML
++	depends on !UML || UML_HOST_LINOXS
+ 	default y
+ 	help
+ 	  Disabling this option reduces code size slightly by disabling the
 diff --git a/scripts/link-vmlinux.sh b/scripts/link-vmlinux.sh
 index a890aa83d..59c5d5366 100755
 --- a/scripts/link-vmlinux.sh

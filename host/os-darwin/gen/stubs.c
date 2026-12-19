@@ -915,3 +915,13 @@ __attribute__((weak)) void os_stream_abort(int fd)
 	missing("os_stream_abort");
 }
 
+__attribute__((weak)) int os_memory_give(void *addr, unsigned long len)
+{
+	missing("os_memory_give");
+}
+
+__attribute__((weak)) void os_memory_take(void *addr, unsigned long len)
+{
+	missing("os_memory_take");
+}
+

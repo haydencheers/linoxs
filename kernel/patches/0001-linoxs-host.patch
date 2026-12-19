@@ -630,10 +630,10 @@ index 6cf0c1e59..188fe789e 100644
 +obj-y += os-Linux/
 +endif
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
-index 23be046b9..ab8ae8e5a 100644
+index 23be046b9..86e117a2b 100644
 --- a/arch/um/Kconfig
 +++ b/arch/um/Kconfig
-@@ -143,6 +143,21 @@ config SMP
+@@ -143,6 +143,22 @@ config SMP
  	  across different processes, but remains limited within threads
  	  of the same process in userspace.
  
@@ -642,6 +642,7 @@ index 23be046b9..ab8ae8e5a 100644
 +	depends on UML_ARM64
 +	select HAVE_GENERIC_VDSO
 +	select GENERIC_GETTIMEOFDAY
++	select PAGE_REPORTING
 +	help
 +	  Build the kernel as a position-independent ELF image with no libc,
 +	  to be loaded by the linoxs host program on macOS. The host-side code
@@ -1136,6 +1137,25 @@ index 31e49e089..0fed6c782 100644
 +#endif
  
  #define ARCH_IRQ_DISABLED	0
+ 
+diff --git a/arch/um/include/asm/page.h b/arch/um/include/asm/page.h
+index e348ff489..4213c694a 100644
+--- a/arch/um/include/asm/page.h
++++ b/arch/um/include/asm/page.h
+@@ -90,6 +90,14 @@ extern unsigned long uml_physmem;
+ 
+ #define virt_addr_valid(v) pfn_valid(phys_to_pfn(__pa(v)))
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++/* os-linoxs/giveback.c: the Mac may have this memory, take it back first */
++struct page;
++void linoxs_take_back(struct page *page, unsigned int order);
++#define arch_alloc_page(page, order) linoxs_take_back(page, order)
++#define HAVE_ARCH_ALLOC_PAGE
++#endif
++
+ #include <asm-generic/memory_model.h>
+ #include <asm-generic/getorder.h>
  
 diff --git a/arch/um/include/asm/pgalloc.h b/arch/um/include/asm/pgalloc.h
 index 826ec44b5..4c3b28824 100644

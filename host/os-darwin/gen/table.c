@@ -184,4 +184,6 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_stream_accept = os_stream_accept,
 	.os_stream_writev = os_stream_writev,
 	.os_stream_abort = os_stream_abort,
+	.os_memory_give = os_memory_give,
+	.os_memory_take = os_memory_take,
 };

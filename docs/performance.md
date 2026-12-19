@@ -232,6 +232,28 @@ for it. The NAT process also did part of the work on a CPU of its own.
 Only published TCP ports take this way. Published UDP ports and connections
 that the guest makes still pass through the NAT.
 
+## Memory given back to the Mac
+
+Memory that programs in the guest free now goes back to macOS after about two
+seconds (`os-linoxs/giveback.c`). Same Mac; `-m 4G`, 8 CPUs; what macOS counts
+as the VM's memory (`footprint`); `results/memory/2026-12-19-giveback/`:
+
+| | Before | Now |
+|---|---:|---:|
+| Idle | 83 MB | 83 MB |
+| A program has written 2 GB | 2,155 MB | 2,155 MB |
+| It has freed them | 2,155 MB | 121 MB, within 6 s |
+
+Cost: giving 1 MB back takes the host about 30 us, and so does taking it back
+when it is used again. In 25 figures (start, system calls, memory, `fork`,
+builds, Java; four rounds each, old and new builds in turn) nothing changed
+beyond the noise: from 8% slower to 12% faster, with a median of no change.
+
+macOS marks the pages as free at once and takes them when it needs some. That
+it then takes these first was not tested, as it needs the Mac to run short of
+memory. Note that `footprint` can count the guest's memory more than once,
+because the process maps it more than once.
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

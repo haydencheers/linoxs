@@ -1,0 +1,5 @@
+PASS  2 GB used and freed: 83 MB, 2155 MB, then 121 MB within 6 s
+PASS  used again it counts again: 2158 MB; writing 2 GB took 0.62 s the first time, 0.53 s now
+PASS  memory keeps its contents: stress 4097 blocks, 0 bad
+PASS  after the stress: 308 MB
+PASS

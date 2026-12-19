@@ -108,6 +108,23 @@ int os_drop_memory(void *addr, int length)
 	return -LINUX_ENOSYS;
 }
 
+/*
+ * Free guest memory. Darwin has no call that frees pages of shared memory,
+ * but these work on it, through one of its mappings for all of them, the
+ * VM's included (measured: plan B.1, results/memory/). The pages may stay
+ * until macOS wants some; they count as free.
+ */
+int os_memory_give(void *addr, unsigned long len)
+{
+	return madvise(addr, len, MADV_FREE_REUSABLE) < 0 ? NEG_ERRNO() : 0;
+}
+
+void os_memory_take(void *addr, unsigned long len)
+{
+	/* It fails for memory that was not given, which is no harm. */
+	madvise(addr, len, MADV_FREE_REUSE);
+}
+
 void stack_protections(unsigned long address)
 {
 	/* UM_THREAD_SIZE: 4 pages of 16K (THREAD_SIZE_ORDER 2, PAGE_SHIFT 14). */

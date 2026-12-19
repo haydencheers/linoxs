@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 8  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports)
+VERSION = 9  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -151,6 +151,11 @@ EXTRA = [
      "writev; bytes written (maybe fewer) or -errno"),
     ("os_stream_abort", "void os_stream_abort(int fd);",
      "close a connection with a reset, so that the peer sees an error and not an end"),
+    # Free memory back to macOS (kernel os-linoxs/giveback.c)
+    ("os_memory_give", "int os_memory_give(void *addr, unsigned long len);",
+     "macOS may take these pages of physmem, which then read as zero or as before; they no longer count as ours; 0 or -errno"),
+    ("os_memory_take", "void os_memory_take(void *addr, unsigned long len);",
+     "before pages given away are used again"),
 ]
 
 

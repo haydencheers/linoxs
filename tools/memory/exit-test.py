@@ -55,7 +55,9 @@ try:
     result(t is not None, f"and when the guest is idle: {footprint():.0f} MB" + (f" within {t:.0f} s of 10 idle seconds" if t is not None else ""))
     said = ask("stress 45")
     result(re.fullmatch(r"stress \d{3,} blocks, 0 bad", said) is not None, f"memory keeps its contents: {said}")
-    t = settles(idle + 250, 90)
+    # It goes back more slowly than above, as what is free lies scattered, and the
+    # figure shown is the first below the limit: with 250 here it took up to 90 s.
+    t = settles(idle + 350, 90)
     result(t is not None, f"after the stress: {footprint():.0f} MB")
 finally:
     vm.stdin.close()

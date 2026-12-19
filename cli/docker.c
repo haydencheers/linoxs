@@ -21,9 +21,9 @@ enum {
 	O_VOLUME = 1, O_ENV, O_ENV_FILE, O_WORKDIR, O_USER, O_ENTRYPOINT,
 	O_PUBLISH, O_IMAGE, O_DISK, O_ROOT, O_MEM, O_CPUS, O_SIZE, O_MOUNT,
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
-	O_RESTART, O_IGNORED_VALUE,
+	O_RESTART, O_SETTING, O_IGNORED_VALUE,
 	O_FLAGS,		/* from here on: without a value */
-	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH,
+	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 };
 
 static const struct {
@@ -51,7 +51,15 @@ static const struct {
 	{ "interactive", 'i', O_IGNORED }, { "tty", 't', O_IGNORED },
 	{ "init", 0, O_IGNORED }, { "privileged", 0, O_IGNORED },
 	{ "quiet", 'q', O_IGNORED },
-	{ "cap-add", 0, O_IGNORED_VALUE }, { "shm-size", 0, O_IGNORED_VALUE },
+	{ "sig-proxy", 0, O_SIG_PROXY },
+	{ "cap-add", 0, O_SETTING }, { "cap-drop", 0, O_SETTING },
+	{ "dns", 0, O_SETTING }, { "dns-option", 0, O_SETTING },
+	{ "dns-opt", 0, O_SETTING }, { "dns-search", 0, O_SETTING },
+	{ "domainname", 0, O_SETTING }, { "group-add", 0, O_SETTING },
+	{ "pids-limit", 0, O_SETTING }, { "security-opt", 0, O_SETTING },
+	{ "shm-size", 0, O_SETTING }, { "sysctl", 0, O_SETTING },
+	{ "ulimit", 0, O_SETTING }, { "umask", 0, O_SETTING },
+	{ "read-only", 0, O_READ_ONLY },
 	/* Names for docker's lists, which we do not keep. */
 	{ "name", 0, O_IGNORED_VALUE }, { "label", 'l', O_IGNORED_VALUE },
 };
@@ -59,9 +67,9 @@ static const struct {
 
 static void mount_option(struct opts *o, const char *spec);
 
-static void set(struct opts *o, int what, const char *shown, const char *v)
+static void set(struct opts *o, int k, const char *shown, const char *v)
 {
-	switch (what) {
+	switch (table[k].what) {
 	case O_VOLUME: add(&o->vols, v); break;
 	case O_ENV: add(&o->env, v); break;
 	case O_ENV_FILE: add(&o->env_files, v); break;
@@ -101,6 +109,10 @@ static void set(struct opts *o, int what, const char *shown, const char *v)
 		if (strcmp(v, "no"))
 			fail("--restart %s: linoxs does not restart programs", v);
 		break;
+	case O_SETTING:
+		setting(o, strcmp(table[k].name, "dns-opt") ? table[k].name : "dns-option", v);
+		break;
+	case O_READ_ONLY: setting(o, "read-only", "true"); break;
 	case O_NO_NET: o->no_net = 1; break;
 	case O_NO_CWD: o->no_cwd = 1; break;
 	case O_RM: o->rm = 1; break;
@@ -133,6 +145,8 @@ int parse(struct opts *o, int argc, char **argv)
 				fail("unknown option %s (see linoxs run --help)", a);
 			v = a[2 + n] ? a + 2 + n + 1 : NULL;
 			if (table[k].what > O_FLAGS) {
+				if (v && !strcmp(v, "false") && table[k].what == O_SIG_PROXY)
+					fail("%s: signals are always passed on", a);
 				if (v && !strcmp(v, "false"))
 					continue;
 				if (v && strcmp(v, "true"))
@@ -142,12 +156,14 @@ int parse(struct opts *o, int argc, char **argv)
 					fail("%s needs a value", a);
 				v = argv[i];
 			}
-			set(o, table[k].what, a, v);
+			set(o, (int)k, a, v);
 			continue;
 		}
 		/* -h alone asks for help; docker's -h NAME is --hostname */
-		if (!strcmp(a, "-h") && i + 1 == argc)
-			set(o, O_HELP, a, NULL);
+		if (!strcmp(a, "-h") && i + 1 == argc) {
+			usage();
+			exit(0);
+		}
 		for (const char *c = a + 1; *c; c++) {
 			for (k = 0; k < N_TABLE; k++)
 				if (table[k].letter == *c)
@@ -155,7 +171,7 @@ int parse(struct opts *o, int argc, char **argv)
 			if (k == N_TABLE)
 				fail("unknown option -%c in %s (see linoxs run --help)", *c, a);
 			if (table[k].what > O_FLAGS) {
-				set(o, table[k].what, a, NULL);
+				set(o, (int)k, a, NULL);
 				continue;
 			}
 			v = c[1] == '=' ? c + 2 : c + 1;
@@ -164,7 +180,7 @@ int parse(struct opts *o, int argc, char **argv)
 					fail("%s needs a value", a);
 				v = argv[i];
 			}
-			set(o, table[k].what, a, v);
+			set(o, (int)k, a, v);
 			break;
 		}
 	}

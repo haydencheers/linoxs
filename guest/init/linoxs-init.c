@@ -123,7 +123,7 @@ static int hexval(int c)
 }
 
 /* Split a LINOXS_* list into decoded, NULL-terminated elements. */
-static char **decode_list(const char *s)
+char **decode_list(const char *s)
 {
 	size_t n = 1, k = 0;
 	char **v;
@@ -791,6 +791,13 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	/* so that the user can reopen them (/dev/stdout, /dev/tty) */
 	for (int fd = 0; id.uid && fd <= 2; fd++)
 		fchown(fd, id.uid, -1);
+	uerr = program_settings(id.groups, &id.ngroups, 64);
+	if (uerr) {
+		fprintf(stderr, "linoxs: %s\n", uerr);
+		if (isatty(2))
+			tcdrain(2);
+		_exit(126);
+	}
 	if (setgroups(id.ngroups, id.groups) || setgid(id.gid) ||
 	    setuid(id.uid)) {
 		fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
@@ -900,8 +907,11 @@ int main(void)
 	 * (Python multiprocessing, sem_open), as on any Linux system */
 	mkdir("/newroot/dev/pts", 0755);
 	must_mount("devpts", "/newroot/dev/pts", "devpts", 0, "gid=5,mode=620,ptmxmode=666");
+	char shm[64] = "mode=1777";
+	if (setting("shm-size"))
+		snprintf(shm, sizeof(shm), "mode=1777,size=%s", setting("shm-size"));
 	mkdir("/newroot/dev/shm", 01777);
-	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, shm);
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
 	/* container runtimes (runc, dockerd) and systemd expect cgroup v2 here */
@@ -911,13 +921,16 @@ int main(void)
 		must_mount("tmpfs", "/newroot/tmp", "tmpfs", 0, "mode=1777");
 	if (getenv("LINOXS_NET") && !strcmp(getenv("LINOXS_NET"), "1")) {
 		network_up();
-		write_file("/newroot/etc/resolv.conf", "nameserver 10.0.2.3\n", 1);
+		char conf[2048];
+		resolv_conf(conf, sizeof(conf));
+		write_file("/newroot/etc/resolv.conf", conf, 1);
 	}
 
 	hosts_file();
 
 	for (char **v = vols; *v; v++)
 		add_volume(*v, (int)(v - vols));
+	machine_settings();
 
 	/* Move the new root over the initramfs, as switch_root does, rather
 	 * than only chroot into it: a chrooted process may not create user

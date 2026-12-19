@@ -474,6 +474,7 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
 	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
+	put_settings(cmd, o);
 }
 
 /* Start NAME's keeper, which owns LOCK_FD from now on. */
@@ -798,8 +799,8 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		fail("arguments and environment too long (%zu bytes, max %d)", req.len, SES_MAX);
 
 	int s = reach(name, &o, &started);
-	if (!started && (given->vols.n || given->ports.n || given->mem || given->no_net))
-		fail("%s is already running: -v, -p, -m and --no-net apply only when it "
+	if (!started && (given->vols.n || given->ports.n || given->mem || given->no_net || given->set.n))
+		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	return attend(s, &req);
 }
@@ -959,6 +960,15 @@ int env_create(int argc, char **argv)
 		save(f, "--cpus", o.cpus);
 	if (o.no_net)
 		fputs("--no-net\n", f);
+	for (int i = 0; i < o.set.n; i++) {
+		char *opt = xasprintf("--%s", o.set.v[i]), *v = strchr(opt, '=');
+
+		*v++ = 0;
+		if (!strcmp(opt, "--read-only"))
+			fputs("--read-only\n", f);
+		else
+			save(f, opt, !strcmp(v, "max") ? "-1" : v);
+	}
 	if (fclose(f))
 		fail("%s: %s", tmp, strerror(errno));
 

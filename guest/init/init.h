@@ -2,6 +2,8 @@
 #ifndef LINOXS_INIT_H
 #define LINOXS_INIT_H
 
+#include <sys/types.h>
+
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* In a forked child whose fds 0-2 are set up: become the program. CWD ""
@@ -19,6 +21,14 @@ void say(const char *fmt, ...);
 void die(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void must_mount(const char *src, const char *dst, const char *type,
 		unsigned long flags, const char *data);
+
+char **decode_list(const char *s);
+
+/* settings.c: docker run's --ulimit, --sysctl and others */
+const char *setting(const char *name);
+void resolv_conf(char *out, size_t size);
+void machine_settings(void);
+const char *program_settings(gid_t *groups, int *ngroups, int max);
 
 /* volume.c */
 void mount_volume(const char *dev, const char *dst, int ro, int nocopy);

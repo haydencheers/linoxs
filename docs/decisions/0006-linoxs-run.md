@@ -86,12 +86,13 @@ image, which is pulled if it is missing.
 | `host.docker.internal` | the Mac, as in Docker Desktop |
 | `--rm` | accepted: a run of an image never keeps changes. Without it docker keeps the stopped container, and linoxs keeps nothing |
 | `-i`, `-t` | accepted. Input is always passed on, and the program has a terminal when linoxs has one |
-| `--init`, `--privileged`, `--cap-add`, `--shm-size`, `-q` | accepted: it is so already. The program is root in a machine of its own |
+| `--init`, `--privileged`, `-q` | accepted: it is so already. The program is root in a machine of its own |
 | `--name`, `--label` | accepted, without effect: there is no list of containers |
 | `-d`, `--restart` | refused; `linoxs create` and `linoxs start` keep something running |
 | `--platform` | `linux/arm64` only |
 | `--pull` | `missing` only; `linoxs pull` fetches an image again |
-| anything else (`--cap-drop`, `--read-only`, `--ulimit`, ...) | refused, not ignored |
+| `--cap-drop`, `--cap-add`, `--dns`, `--dns-option`, `--dns-search`, `--domainname`, `--group-add`, `--pids-limit`, `--read-only`, `--shm-size`, `--sysctl`, `--ulimit`, `--umask`, `--security-opt` | the same, carried out by init (`guest/init/settings.c`). Of `--security-opt`, `no-new-privileges`; there is no seccomp filter, AppArmor or SELinux. For a running environment they wait for its next start |
+| anything else | refused, not ignored; every option of docker's is in `docs/docker-cli.md` |
 
 ## Not done
 

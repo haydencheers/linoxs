@@ -54,6 +54,25 @@ has "--platform linux/amd64 is refused" "$(D --platform linux/amd64 debian:13 tr
 has "-d is refused, with advice" "$(D -d debian:13 true)" "linoxs start"
 has "an unknown option is refused" "$(D --isolation=x debian:13 true)" "unknown option --isolation"
 D --help >"$tmp/h"; check "--help" "$? $(head -1 "$tmp/h" | cut -c1-17)" "0 usage: linoxs run"
+check "--ulimit" "$(D --ulimit nofile=100:200 --ulimit core=0 --ulimit=memlock=-1 debian:13 bash -c 'ulimit -Sn; ulimit -Hn; ulimit -c; ulimit -l' | tr '\n' ' ')" "100 200 0 unlimited "
+check "--sysctl, --domainname, --umask" "$(D --sysctl net.core.somaxconn=99 --sysctl net.ipv4.ip_forward=1 --domainname nis --umask 027 debian:13 sh -c 'cat /proc/sys/net/core/somaxconn /proc/sys/net/ipv4/ip_forward /proc/sys/kernel/domainname; umask' | tr '\n' ' ')" "99 1 nis 0027 "
+has "an unknown --sysctl is an error" "$(D --sysctl net.no.such=1 debian:13 true)" "no such setting"
+check "--read-only, but not what is mounted" "$(D --read-only --tmpfs /run -v "$tmp/dir:/d" debian:13 sh -c 'for f in /x /etc/x /run/x /dev/shm/x /d/x; do (echo 1 >$f) 2>/dev/null && echo $f; done' | tr '\n' ' ')" "/run/x /dev/shm/x /d/x "
+check "--shm-size" "$(D --shm-size 64m debian:13 df -k --output=size /dev/shm | tail -1 | tr -d ' ')" 65536
+check "--group-add, by number and name" "$(D -u 1000:1000 --group-add 44 --group-add audio debian:13 id -G)" "1000 29 44"
+has "--group-add of an unknown group fails" "$(D --group-add nobodys debian:13 true)" "no matching entry"
+check "--dns, --dns-search, --dns-option" "$(D --dns 1.1.1.1 --dns=9.9.9.9 --dns-search a.example --dns-search b.example --dns-option ndots:2 debian:13 cat /etc/resolv.conf | tr '\n' '|')" "nameserver 1.1.1.1|nameserver 9.9.9.9|search a.example b.example|options ndots:2|"
+check "without --dns, names are found through the Mac" "$(D --dns-search a.example debian:13 cat /etc/resolv.conf | tr '\n' '|')" "nameserver 10.0.2.3|search a.example|"
+check "--cap-drop ALL --cap-add" "$(D --cap-drop ALL --cap-add CAP_NET_BIND_SERVICE --cap-add=chown debian:13 grep -E 'Cap(Eff|Bnd)' /proc/self/status | tr -s '\t\n' ' ')" "CapEff: 0000000000000401 CapBnd: 0000000000000401 "
+check "--cap-drop takes the right away" "$(D --cap-drop=MKNOD debian:13 sh -c 'mknod /tmp/n c 1 3 2>/dev/null || echo refused; chown 5 /etc/issue && echo chown')" "refused
+chown"
+has "an unknown capability is an error" "$(D --cap-drop NO_SUCH debian:13 true)" "no such capability"
+check "--pids-limit" "$(D --pids-limit 8 debian:13 bash -c 'exec 2>/dev/null; cat /sys/fs/cgroup/linoxs/pids.max; for i in 1 2 3 4 5 6 7 8 9 10; do sleep 5 & done; echo made all' | tr '\n' ' ')" "8 "
+check "--pids-limit -1, none" "$(D --pids-limit=-1 debian:13 cat /sys/fs/cgroup/linoxs/pids.max)" max
+check "--security-opt" "$(D --security-opt seccomp=unconfined --security-opt no-new-privileges debian:13 grep NoNewPrivs /proc/self/status | tr -d '\t')" "NoNewPrivs:1"
+has "a seccomp filter of one's own is refused" "$(D --security-opt seccomp=my.json debian:13 true)" "not supported"
+has "--sig-proxy=false is refused" "$(D --sig-proxy=false debian:13 true)" "always passed on"
+has "a malformed --ulimit is refused" "$(D --ulimit nofile debian:13 true)" "NAME=SOFT"
 check "./PROGRAM is still the Mac's" "$(cd build/m4/bin && D ./busybox echo mac)" mac
 
 # Ports: one, a range, IPv6, a free one, UDP range
@@ -85,8 +104,11 @@ wait
 
 E=t-$$-flags
 L() { "$root/tools/lib/timeout.pl" 90 "$B" "$@" </dev/null 2>&1; }
-L create $E --image debian:13 --hostname=box --add-host db:10.1.2.3 -v "$tmp/file:/conf:ro" --tmpfs /scratch >/dev/null
+L create $E --image debian:13 --hostname=box --add-host db:10.1.2.3 --ulimit nofile=77 --cap-drop=ALL --cap-add chown --shm-size 1m --read-only --pids-limit -1 -v "$tmp/file:/conf:ro" --tmpfs /scratch >/dev/null
 check "an environment keeps these options" "$(L run $E sh -c 'hostname; getent hosts db | cut -d" " -f1; head -1 /conf; grep -c " /scratch tmpfs" /proc/mounts' | tr '\n' ' ')" "box 10.1.2.3 hello 1 "
+check "and the settings" "$(L run $E bash -c 'ulimit -n; grep CapEff /proc/self/status | cut -f2; df -k --output=size /dev/shm | tail -1 | tr -d " "; (echo >/x) 2>/dev/null || echo read-only' | tr '\n' ' ')" "77 0000000000000001 1024 read-only "
+L start $E >/dev/null
+has "settings wait for its next start" "$(L run --umask 077 $E true)" "already running"
 check "and a second start adds nothing twice" "$(L stop $E >/dev/null; L run $E grep -c db /etc/hosts)" 1
 L stop $E; L rm $E
 

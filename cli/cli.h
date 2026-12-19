@@ -18,6 +18,7 @@ struct list {
 /* The options of run and create; a later one replaces or adds to an earlier. */
 struct opts {
 	struct list vols, env, env_files, ports, hosts;
+	struct list set;	/* NAME=VALUE for init (settings.c) */
 	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size, *hostname;
 	int no_cwd, debug, no_net, rm;
 };
@@ -50,6 +51,10 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus);
 /* Start the network helper, then become linoxs-vm. KEEPER: our fds 0 and 1
  * are a keeper's channel, which the helper must not hold. */
 void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((noreturn));
+
+/* settings.c */
+void setting(struct opts *o, const char *name, const char *value);
+void put_settings(struct buf *cmd, const struct opts *o);
 
 /* env.c */
 int env_exists(const char *name);

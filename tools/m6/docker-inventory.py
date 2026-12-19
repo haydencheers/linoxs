@@ -47,7 +47,8 @@ result({r[1] for n in ("Commands", "Options of `run`") for r in rows(n)} - {"sam
 run = {o: r for r in rows("Options of `run`") for o in re.findall(r"`--([^`]+)`", r[0])}
 result(set(options["run"]) ^ set(run), "every option of run is there, and no other")
 result(set(options["create"]) - set(run), "and those of create")
-VALUE = {"platform": "linux/arm64", "pull": "missing", "restart": "no", "add-host": "a:1.2.3.4", "network": "none", "mount": "type=tmpfs,dst=/x", "volume": "/tmp:/x"}
+VALUE = {"platform": "linux/arm64", "pull": "missing", "restart": "no", "add-host": "a:1.2.3.4", "network": "none", "mount": "type=tmpfs,dst=/x", "volume": "/tmp:/x",
+         "cap-add": "ALL", "cap-drop": "ALL", "dns": "1.1.1.1", "pids-limit": "5", "security-opt": "no-new-privileges", "shm-size": "1m", "sysctl": "a=b", "ulimit": "core=0", "umask": "022"}
 def accepted(o):
     a = [linoxs, "run", f"--{o}" + (f"={VALUE.get(o, 'x')}" if options["run"][o] else ""), "--help"]
     return subprocess.run(a, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0

@@ -82,8 +82,8 @@ A row covers all options of its command, unless a section below lists them.
 | `--annotation` | no | Metadata for docker's runtimes |
 | `--attach` | to do | Standard input, output and error are always attached |
 | `--blkio-weight`, `--blkio-weight-device` | no | Shares of a disk between containers; each run has its own |
-| `--cap-add` | differs | Ignored: programs have all capabilities, in a machine of their own |
-| `--cap-drop` | to do | |
+| `--cap-add` | same | Programs have all capabilities, in a machine of their own, so it matters only after `--cap-drop ALL` |
+| `--cap-drop` | same | |
 | `--cgroup-parent`, `--cgroupns` | no | One machine for each run |
 | `--cidfile` | to do | *(b)* There is no ID |
 | `--cpu-count`, `--cpu-percent`, `--io-maxbandwidth`, `--io-maxiops`, `--isolation` | no | Windows only |
@@ -96,13 +96,13 @@ A row covers all options of its command, unless a section below lists them.
 | `--detach-keys` | to do | With `attach` |
 | `--device`, `--device-cgroup-rule` | no | No devices of the Mac are passed on |
 | `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops` | no | |
-| `--dns`, `--dns-option`, `--dns-search` | to do | |
-| `--domainname` | to do | |
+| `--dns`, `--dns-option`, `--dns-search` | same | |
+| `--domainname` | same | |
 | `--entrypoint` | same | |
 | `--env`, `--env-file` | same | |
 | `--expose` | to do | Only informs; needed by `--publish-all` |
 | `--gpus` | no | B.3c |
-| `--group-add` | to do | |
+| `--group-add` | same | |
 | `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | to do | Wait for `run -d`: nobody asks for the health of a run in the foreground |
 | `--help` | same | |
 | `--hostname` | same | |
@@ -119,27 +119,27 @@ A row covers all options of its command, unless a section below lists them.
 | `--name` | differs | *(b)* Ignored |
 | `--network` | differs | `none`, `bridge`, `default`; others are refused |
 | `--oom-kill-disable`, `--oom-score-adj` | no | |
-| `--pids-limit` | to do | |
+| `--pids-limit` | same | |
 | `--platform` | same | `linux/arm64` only; others are refused |
 | `--privileged` | differs | Ignored: always so, within the run's own machine |
 | `--publish` | same | |
 | `--publish-all` | to do | |
 | `--pull` | differs | `missing`; others are refused |
 | `--quiet` | differs | Ignored: the progress lines stay |
-| `--read-only` | to do | |
+| `--read-only` | same | |
 | `--restart` | differs | `no`; others are refused |
 | `--rm` | differs | Ignored for images: always so. Refused for an environment |
 | `--runtime` | no | |
-| `--security-opt` | to do | Often given as `seccomp=unconfined`, which is so here |
-| `--shm-size` | differs | Ignored: `/dev/shm` may use half of the memory |
-| `--sig-proxy` | to do | Signals are always passed on |
+| `--security-opt` | differs | `no-new-privileges`; turning seccomp, AppArmor or SELinux off is accepted, as there is none; a seccomp profile is refused |
+| `--shm-size` | differs | Without it `/dev/shm` may use half of the memory; docker's has 64 MB |
+| `--sig-proxy` | differs | Always so; `false` is refused |
 | `--stop-signal`, `--stop-timeout` | to do | With `stop` |
 | `--storage-opt` | no | `linoxs create --size` |
-| `--sysctl` | to do | |
+| `--sysctl` | same | Any the kernel has: docker allows some only |
 | `--tmpfs` | same | |
 | `--tty` | differs | Ignored: there is a terminal if linoxs has one |
-| `--ulimit` | to do | |
-| `--umask` | to do | |
+| `--ulimit` | same | |
+| `--umask` | same | |
 | `--use-api-socket` | no | |
 | `--user` | same | |
 | `--volume` | same | A missing folder is made, as docker does |

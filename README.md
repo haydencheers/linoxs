@@ -44,6 +44,8 @@ build/host/linoxs start dev      # keep it running; linoxs stop dev
 build/host/linoxs ls
 ```
 
+- [Example](examples/compose/README.md): an application, PostgreSQL and Redis with Docker Compose
+- [Docker's commands and options](docs/docker-cli.md), and which of them linoxs has
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
 - [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
 - [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`

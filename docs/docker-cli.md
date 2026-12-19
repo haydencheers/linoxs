@@ -63,7 +63,7 @@ A row covers all options of its command, unless a section below lists them.
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | to do | With D.4 |
-| `compose` | to do | D.4 decides: in an environment through dockerd, or ours |
+| `compose` | no | Docker's own runs in an environment: `examples/compose` (D.4) |
 | `import` | to do | `linoxs load` takes images, not plain file trees |
 | `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
 | `manifest` | out | Images for several kinds of CPU |

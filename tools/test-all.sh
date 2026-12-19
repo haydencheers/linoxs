@@ -18,6 +18,7 @@ t net env LINOXS_HOME="$S" python3 tools/net/exit-test.py
 t flags env LINOXS_HOME="$S" tools/m6/docker-flags-test.sh
 t memory env LINOXS_HOME="$S" python3 tools/memory/exit-test.py
 t login tools/m6/login-test.sh
+t compose env LINOXS_HOME="$S" tools/m6/compose-test.sh
 t volume env LINOXS_HOME="$S" tools/env/volume-test.sh
 t watch env LINOXS_HOME="$S" python3 tools/watch/exit-test.py
 t watch-tools env LINOXS_HOME="$S" python3 tools/watch/tools-test.py

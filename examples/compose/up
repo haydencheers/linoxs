@@ -1,0 +1,15 @@
+#!/bin/sh
+# In an environment made from docker:dind: start docker if it is not running,
+# then docker compose up with our arguments, in this directory.
+if ! docker info >/dev/null 2>&1; then
+	# What ran when the VM was killed; a machine's /run is empty at its start
+	rm -rf /run/docker /run/containerd /run/docker.pid
+	# In a session of its own, or Ctrl-C would end it before the services
+	setsid dockerd >/var/log/dockerd.log 2>&1 </dev/null &
+	n=0
+	until docker info >/dev/null 2>&1; do
+		[ $((n += 1)) -le 600 ] || { tail /var/log/dockerd.log >&2; exit 1; }
+		sleep 0.1
+	done
+fi
+cd "$(dirname "$0")" && exec docker compose up "$@"

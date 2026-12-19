@@ -346,24 +346,36 @@ slowest.
 Its time for reading the image's files is left out of the tables: `tar`
 crashed there, and the first version of that test did not notice.
 
-## Memory that macOS keeps (open)
+## Memory that macOS keeps (solved)
 
-On 19 Dec 2026, at 15:47, 22 GB of the Mac's 24 GB were wired: macOS could not
-use them for anything else, and no process owned them. 18 GB had been available
-at 04:00, and 4.9 at 13:30, so it happened on a day of many linoxs tests. The
-cause is not known. Later in the day it was 20.9 GB and steady.
+On 19 Dec 2026, after a day of tests, 22 GB of the Mac's 24 GB were wired:
+macOS could not use them for anything else, and no process owned them. Only a
+restart gave them back.
 
-Not the cause, each measured with `vm_stat` before and after (noise up to
-about 70 MB):
-- VMs that end, are stopped or are killed: their memory is not wired, and all
-  of it is back within a second;
-- sharing, giving back and taking back memory, each alone;
-- a file's mapping given to a VM (decision 0011);
-- the host, m2, m3, watch and net sets. After m4 and the docker options it was
-  89 and 136 MB more; not repeated.
+The cause is a bug in macOS that linoxs set off (`docs/upstream-bugs.md`, 15):
+it keeps 544 bytes for good for nearly every executable mapping of shared
+memory, and Linux made four for the stack of each new process or thread. With
+one CPU the stacks were used again, and nothing was lost. Now the mappings are
+not executable.
 
-In a run of 1,447 tests of the Linux test suite 1.1 GB were wired during
-`writev03`. That test alone does not do it, and the memory came back.
+Wired memory afterwards, against before (`vm_stat`; samples in
+`results/memory/2026-12-19-wired/`):
 
-To settle it: restart the Mac, then run `tools/memory/wired.py` with the
-regression sets, and with the Linux test suite.
+| | before the fix | after |
+|---|---:|---:|
+| The Linux test suite (1,626 tests, three VMs) | +2,399 MB | -23 MB |
+| 200,000 threads | +365 MB | not measured; no records kept in 10,000 |
+| All regression sets | -138 MB | +73 MB |
+
+M4 Pro, 4 CPUs in the guest, 40,000 of each, median of 7, old and new in turn:
+
+| | before | after |
+|---|---:|---:|
+| start and end a thread | 24.4 us | 19.1 us |
+| `fork`, exit, wait | 48.3 us | 42.1 us |
+| `vfork`, exit, wait | 21.1 us | 16.3 us |
+
+`tools/memory/kept-test.py` (part of `tools/test-all.sh`) counts macOS's
+records, so that this does not come back. `tools/memory/wired.py COMMAND` shows
+wired memory before and after any command; differences up to about 120 MB come
+and go by themselves.

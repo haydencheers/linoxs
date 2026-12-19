@@ -23,22 +23,18 @@ M4 Pro, macOS 26.7.3, a file of 512 MB:
 
 | Speed, GB/s, file in macOS's cache | median of 7 | lowest to highest |
 |---|---:|---:|
-| The VM reads it, first time | 9.2 | 0.7 to 9.5 |
-| second time | 7.3 | 0.5 to 8.8 |
-| third time | 52 | 2.3 to 57 |
-| `read()` into a buffer on the Mac, and the same sum | 14 | 7.1 to 15 |
+| The VM reads it, first time | 9.5 | 7.2 to 9.6 |
+| second time | 9.7 | 9.5 to 57 |
+| third time | 58 | 57 to 59 |
+| `read()` into a buffer on the Mac, and the same sum | 17 | 17 to 17 |
 
 Asking macOS for the pages beforehand (`MADV_WILLNEED`, or touching each) did
-not make the first time faster. Files written a moment before are slow too
-(0.4 to 1 GB/s at first).
-
-**These speeds are to be measured again after a restart of the Mac.** It had 5%
-of its memory free, because 22 GB were wired for a reason not found
-(`docs/performance.md`). The very slow runs are probably macOS taking pages
-back; that was not checked.
+not make the first time faster. Measured with 28% of the Mac's memory free.
+With 5% free, earlier that day, some runs were more than ten times slower
+(down to 0.4 GB/s).
 
 So pages can be shared and can be taken back by macOS. The first use of each
-page costs about 1.8 us; reading once and never again is slower than `read()`.
+page costs about 1.7 us; reading once and never again is slower than `read()`.
 
 ## Images
 

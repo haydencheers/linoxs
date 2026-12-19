@@ -385,6 +385,34 @@ kernel's fix, 40 of 40 starts crashed; with it, none of 40.
 
 ---
 
+## 15. macOS keeps memory for every executable mapping of shared memory
+
+**Project:** macOS (its kernel). **Found:** 19 Dec 2026, macOS 26.7.3.
+**Confirmed:** with a 40-line macOS program that uses no VM
+(`tools/memory/exec-maps.c`).
+
+**What goes wrong.** A program can ask macOS to make a piece of shared memory
+visible at an address, and to allow running code from it. Nearly every time,
+macOS makes two small records, 544 bytes together, and never frees them: not
+when the mapping goes, and not when the program ends. Only a restart of the Mac
+gives them back. No program is shown as the owner. Without permission to run
+code nothing is lost.
+
+**Why it matters.** Linux's kernel asks for four such mappings for the stack of
+a new process or thread, and UML asks for permission to run code in all of them,
+though nothing ever does. So each process cost the Mac 1.9 KB for good. The
+Linux test suite, with a million processes in one of its tests, cost 2.4 GB
+each time. After a day of such runs 22 of the Mac's 24 GB were gone.
+
+**What we do.** The kernel asks for that permission only if it is built with
+something that needs it (modules, generated code); ours is not
+(`arch/um/kernel/tlb.c`, `kern_map`). Nothing is lost any more, and starting a
+thread takes 19.1 us instead of 24.4, a process 42.1 instead of 48.3.
+
+**To see it:** the comment in `tools/memory/exec-maps.c`.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

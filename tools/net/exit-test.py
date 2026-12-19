@@ -45,18 +45,21 @@ try:
                 out[i] = g.check(s, n, seed) == b"OK\n"
             else:
                 g.send(s, n, seed)
-                out[i] = s.recv(10) == b"OK\n"
+                a = s.recv(10)
+                out[i] = a == b"OK\n"
+                if not out[i]: why.append(f"the guest answered {a}")
             s.close()
         except OSError as e:
             out[i] = False
+            why.append(repr(e))
     for op, name in ((b"S", "from the guest"), (b"R", "to the guest")):
         for k, each in ((1, 400_000_000), (16, 25_000_000), (64, 6_000_000)):
-            out = [None] * k
+            out = [None] * k; why = []
             t = time.time()
             T = [threading.Thread(target=stream, args=(op, each, i, out, i)) for i in range(k)]
             [x.start() for x in T]; [x.join() for x in T]
             d = time.time() - t
-            result(all(out), f"{name}, {k} at once: {sum(map(bool, out))} of {k} unharmed, {k*each*8/d/1e9:.1f} Gbit/s with checking")
+            result(all(out), f"{name}, {k} at once: {sum(map(bool, out))} of {k} unharmed, {k*each*8/d/1e9:.1f} Gbit/s with checking" + (f" ({why[0]}; {len(set(why))} kinds)" if why else ""))
     # Connections that end in other ways than after a complete transfer.
     def connect():
         s = socket.create_connection(("127.0.0.1", base), 10); s.settimeout(20)

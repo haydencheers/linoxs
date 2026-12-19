@@ -14,13 +14,20 @@ Plan D.5. M4 Pro, macOS 26.7.3, Dec 2026. "Test" names what repeats it;
 | Damaged, cut off and foreign backup files (17 kinds) | All refused, nothing made, nothing written outside | same |
 | Heavy load: 24 runs; 600 starts, eight at a time | Found three crashes, all fixed | `docs/upstream-bugs.md` |
 | Compose: the VM killed under a running database | Data is right after a new start | `tools/m6/compose-test.sh` |
+| Memory left after a day of tests | 22 GB were lost until a restart: a macOS bug that each new process set off. Avoided; the Linux test suite now costs none | `tools/memory/kept-test.py` |
+
+## Seen once, not explained
+
+- `tools/net/exit-test.py`, in a run of all sets: 16 of 16 connections to the
+  guest failed at once, after about 30 ms, and the next 64 worked. Not again in
+  28 runs of it alone or three at a time, and 2 runs of all sets. macOS had
+  refused requests for network memory, which may be the reason. The test now
+  prints the error.
 
 ## Not tried yet
 
 - The Mac asleep and awake again with an environment running.
 - A day of builds, and a week of real use.
-- Memory that macOS keeps after a day of tests (`docs/performance.md`): needs
-  a restart of the Mac to settle.
 
 ## Backups
 

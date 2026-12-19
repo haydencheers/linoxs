@@ -54,6 +54,29 @@ a multiple of 16 KiB can be shared. `tools/image-layout.py`:
 
 Files are never scattered; they only start at the wrong place.
 
+### Aligned images
+
+ext4 can hand out space in pieces of 16 KiB (its `bigalloc` option with
+`cluster_size = 16384`). Every file then starts at a multiple of 16 KiB. The
+same layers, unpacked both ways, once each:
+
+| Image | usable, now | usable, aligned | on the Mac, now | aligned | unpacking |
+|---|---:|---:|---:|---:|---:|
+| debian:13 | 28% | 100% | 162 MB | 216 MB (+33%) | 0.7 to 0.9 s |
+| nginx | 27% | 100% | 201 MB | 251 MB (+25%) | 0.8 to 0.9 s |
+| node:22 | 47% | 100% | 1,224 MB | 1,534 MB (+25%) | 3.3 to 3.7 s |
+| postgres:17 | 55% | 100% | 525 MB | 626 MB (+19%) | 1.6 to 1.8 s |
+
+Environments work on such images: e2fsck finds nothing wrong after growing the
+disk from 16 to 64 GB and adding the journal (three images), nor after the VM
+was killed while it wrote (3,902 saved files right), nor after PostgreSQL's
+pgbench. The times were taken while the Mac was short of memory.
+
+**Not switched on:** it costs space, and gains nothing until Linux can use the
+shared pages. It needs only a `/etc/mke2fs.conf` in the unpack root, or
+`-O bigalloc -C 16384` for mke2fs; images already unpacked must be unpacked
+again.
+
 ## What is left to find out
 
 - How Linux gives such pages to programs. They are not part of its memory

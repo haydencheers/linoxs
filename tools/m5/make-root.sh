@@ -9,6 +9,7 @@
 set -eu
 name=$1 image=$2 setup=$3
 roots=${ROOTS:-/Volumes/linoxs-cs/roots}
+"$(dirname "$0")/../source-disk.sh" "$roots"
 rm -rf "$roots/$name" "$roots/$name.tar"
 # The tar is written by GNU tar inside the container, not by
 # `container export`: export (container CLI 1.8.0, 19 Dec 2026) corrupts sparse

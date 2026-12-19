@@ -180,6 +180,7 @@ void need_tick(void);
 void read_source(Source *src, NSString *mime, void (^then)(NSData *));
 void toplevel_do(Xdg *x, const char *what);
 void popup_grab(Xdg *x);
+void dock_icon(NSData *file);	/* nil: the program has none */
 void surface_gone(Surface *s);
 void focus_check(void);
 void cursor_surface(Surface *s);

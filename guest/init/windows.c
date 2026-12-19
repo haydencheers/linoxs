@@ -5,6 +5,7 @@
  * compositor on the Mac (windows.h). It runs as the program's user.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
@@ -13,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -307,6 +309,119 @@ static void hold(struct client *c, int fd)
 		close(fd);
 }
 
+/* ---- icons ---- */
+
+/* The value of KEY in the first part of a .desktop file; "" if there is none */
+static void desktop_key(FILE *f, const char *key, char *v, size_t size)
+{
+	char line[1024];
+	size_t n = strlen(key);
+	int part = 0;
+
+	*v = 0;
+	rewind(f);
+	while (fgets(line, sizeof(line), f)) {
+		if (*line == '[' && part++)
+			return;
+		if (strncmp(line, key, n) || line[n] != '=')
+			continue;
+		line[strcspn(line, "\r\n")] = 0;
+		snprintf(v, size, "%s", line + n + 1);
+		return;
+	}
+}
+
+/* Does this .desktop file belong to windows with the id APP? Not all programs
+ * take the file's name for it, as they should. */
+static int desktop_is(const char *dir, const char *file, const char *app, char *icon, size_t size)
+{
+	char path[1536], class[256];
+	size_t n = strlen(file);
+	FILE *f;
+	int is;
+
+	if (n < 9 || strcmp(file + n - 8, ".desktop"))
+		return 0;
+	snprintf(path, sizeof(path), "%s/%s", dir, file);
+	if (!(f = fopen(path, "re")))
+		return 0;
+	is = strlen(app) == n - 8 && !strncasecmp(file, app, n - 8);
+	if (!is) {
+		desktop_key(f, "StartupWMClass", class, sizeof(class));
+		is = !strcasecmp(class, app);
+	}
+	if (is)
+		desktop_key(f, "Icon", icon, size);
+	fclose(f);
+	return is && *icon;
+}
+
+static void icon_file(const char *path)
+{
+	struct stat st;
+	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+	char *b = NULL;
+	ssize_t n = 0;
+
+	if (fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < WIN_MAX &&
+	    (b = malloc((size_t)st.st_size)))
+		n = read(fd, b, (size_t)st.st_size);
+	frame(W_ICON, 0, 0, b, n > 0 ? (size_t)n : 0);
+	free(b);
+	if (fd >= 0)
+		close(fd);
+}
+
+static void send_icon(const char *app)
+{
+	/* A large picture, else one that can be drawn at any size, else a small one */
+	static const char *const places[] = {
+		"icons/hicolor/512x512/apps/%s.png", "icons/hicolor/256x256/apps/%s.png",
+		"icons/hicolor/scalable/apps/%s.svg", "icons/hicolor/128x128/apps/%s.png",
+		"icons/Adwaita/scalable/apps/%s.svg", "icons/breeze/apps/48/%s.svg",
+		"icons/hicolor/96x96/apps/%s.png", "icons/hicolor/64x64/apps/%s.png",
+		"icons/hicolor/48x48/apps/%s.png", "pixmaps/%s.svg", "pixmaps/%s.png",
+		"icons/hicolor/32x32/apps/%s.png",
+	};
+	const char *home = getenv("HOME");
+	char mine[512], path[1024], name[512], icon[512] = "";
+	const char *dirs[] = { mine, "/usr/local/share", "/usr/share", "/var/lib/flatpak/exports/share" };
+	size_t nd = sizeof(dirs) / sizeof(*dirs);
+
+	snprintf(mine, sizeof(mine), "%s/.local/share", home ? home : "");
+	if (!*app || strchr(app, '/'))
+		goto none;
+	for (size_t d = 0; d < nd && !*icon; d++) {
+		snprintf(path, sizeof(path), "%s/applications", dirs[d]);
+		DIR *dir = opendir(path);
+		struct dirent *e;
+		while (dir && (e = readdir(dir)))
+			if (desktop_is(path, e->d_name, app, icon, sizeof(icon)))
+				break;
+		if (dir)
+			closedir(dir);
+	}
+	if (*icon == '/') {
+		icon_file(icon);
+		return;
+	}
+	snprintf(name, sizeof(name), "%s", *icon ? icon : app);
+	if (strchr(name, '/'))
+		goto none;
+	for (size_t i = 0; i < sizeof(places) / sizeof(*places); i++)
+		for (size_t d = 0; d < nd; d++) {
+			char rest[768];
+			snprintf(rest, sizeof(rest), places[i], name);
+			snprintf(path, sizeof(path), "%s/%s", dirs[d], rest);
+			if (!access(path, R_OK)) {
+				icon_file(path);
+				return;
+			}
+		}
+none:
+	frame(W_ICON, 0, 0, NULL, 0);
+}
+
 static void handle(struct win_frame *f, char *p)
 {
 	struct client *c = client_of(f->type == W_DATA || f->type == W_GONE ? f->id : f->arg);
@@ -393,6 +508,12 @@ static void handle(struct win_frame *f, char *p)
 			forget(t);
 		}
 		return;
+	case W_ICON: {
+		char app[256];
+		snprintf(app, sizeof(app), "%.*s", (int)f->len, p);
+		send_icon(app);
+		return;
+	}
 	case W_END:
 		leave(0);
 	}

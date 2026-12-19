@@ -6,6 +6,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 ksrc=${KSRC:-/Volumes/linoxs-cs/linux}
+"$here/../tools/source-disk.sh" "$ksrc"
 base=$(git -C "$ksrc" rev-list --max-parents=0 HEAD)
 exclude=$(cd "$here/overlay" && find . -type f | sed 's#^\./#:(exclude)#')
 # shellcheck disable=SC2086

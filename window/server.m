@@ -963,7 +963,17 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 
 	case ON(TOPLEVEL, 1): { Obj *p = get(c, a, TOPLEVEL); Xdg *x = o->link; if (x) x->parent = p ? p->link : nil; return; }
 	case ON(TOPLEVEL, 2): { Xdg *x = o->link; NSString *t = S(a); if (x) { x->title = t; [x->win retitle]; } return; }
-	case ON(TOPLEVEL, 3): case ON(TOPLEVEL, 4): case ON(TOPLEVEL, 6): return;
+	case ON(TOPLEVEL, 3): {
+		/* The Dock has one icon for us all: the first window's */
+		static BOOL asked;
+		const char *app = S(a).UTF8String;
+		if (app && *app && !asked) {
+			asked = YES;
+			channel_send(W_ICON, 0, 0, app, strlen(app));
+		}
+		return;
+	}
+	case ON(TOPLEVEL, 4): case ON(TOPLEVEL, 6): return;
 	case ON(TOPLEVEL, 5): toplevel_do(o->link, "move"); return;
 	case ON(TOPLEVEL, 7): { double w = I(a), h = I(a); Xdg *x = o->link; if (x) x->max = NSMakeSize(w, h); return; }
 	case ON(TOPLEVEL, 8): { double w = I(a), h = I(a); Xdg *x = o->link; if (x) x->min = NSMakeSize(w, h); return; }
@@ -1165,6 +1175,9 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_MEMORY:
 		if (f->len >= 8)
 			memory(f->id, f->arg, p, f->len);
+		break;
+	case W_ICON:
+		dock_icon(f->len ? [NSData dataWithBytes:p length:f->len] : nil);
 		break;
 	case W_PIPE:
 		if (c)

@@ -41,6 +41,10 @@ enum {
 	W_NEW_PIPE,	/* the writing end of a new pipe; `id`, from 1 << 31, for W_READ */
 	W_PASS,		/* descriptor `id`, which another client sent */
 	W_END,		/* no windows are left: end the program */
+
+	/* Both ways */
+	W_ICON,		/* from the Mac: payload, an app_id. Back: its icon, a PNG
+			 * or SVG file; no payload: there is none */
 };
 
 #endif

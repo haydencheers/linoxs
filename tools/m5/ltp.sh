@@ -20,6 +20,7 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 side=$1; shift
 R=${ROOT:-/Volumes/linoxs-cs/roots/debian13-ltp}
+"$root/tools/source-disk.sh" "$R"
 out=$root/build/m5/ltp/$side
 
 summarise() {

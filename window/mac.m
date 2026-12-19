@@ -1126,6 +1126,25 @@ void toplevel_do(Xdg *x, const char *what)
 	}
 }
 
+/* A PNG or an SVG, which AppKit draws too */
+void dock_icon(NSData *file)
+{
+	NSImage *from = file ? [[NSImage alloc] initWithData:file] : nil;
+
+	if (!from.isValid || from.size.width <= 0 || from.size.height <= 0) {
+		/* Any window, rather than the picture of a command in a terminal */
+		NSImageSymbolConfiguration *c = [NSImageSymbolConfiguration configurationWithPointSize:360 weight:NSFontWeightRegular];
+		from = [[NSImage imageWithSystemSymbolName:@"macwindow" accessibilityDescription:nil] imageWithSymbolConfiguration:c];
+	}
+	NSSize z = from.size;
+	double k = 512 / MAX(z.width, z.height);
+	NSRect r = NSMakeRect(256 - z.width * k / 2, 256 - z.height * k / 2, z.width * k, z.height * k);
+	NSApp.applicationIconImage = [NSImage imageWithSize:NSMakeSize(512, 512) flipped:NO drawingHandler:^(NSRect all) {
+		[from drawInRect:r];
+		return YES;
+	}];
+}
+
 /* ---- frames ---- */
 
 @interface Ticker : NSObject @end
@@ -1248,7 +1267,7 @@ void mac_start(void)
  *   windows | shot N FILE | move N X Y | down [right] | up [right] |
  *   key MACKEY [shift] [cmd] [alt] | text: what the clipboard has |
  *   copy TEXT: put it there | scroll DY | size N W H | close N |
- *   front: are we the active program, and has a window the keyboard? |
+ *   icon FILE: the Dock's | front: are we the active program, and has a window the keyboard? |
  *   number N: the Mac's, for screencapture |
  *   stats: pictures copied, MB, ms for that, windows drawn; since the last
  * Windows count from 0, the oldest. Each answers with a line. */
@@ -1316,6 +1335,10 @@ BOOL test_command(NSString *line)
 		if (focus)
 			send_selection(focus->client);
 		printf("ok\n");
+	} else if ([c isEqual:@"icon"]) {
+		NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithData:NSApp.applicationIconImage.TIFFRepresentation];
+		[[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:w[1] atomically:YES];
+		printf("%dx%d\n", (int)r.pixelsWide, (int)r.pixelsHigh);
 	} else if ([c isEqual:@"front"]) {
 		printf("%d %d\n", NSApp.isActive, focus != nil);
 	} else if ([c isEqual:@"number"] && win) {

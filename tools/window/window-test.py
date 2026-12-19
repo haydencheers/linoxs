@@ -110,6 +110,12 @@ def png(path):
     return w, h, rows
 
 
+def icon(g):
+    path = tmp + '/icon.png'
+    g.do('icon ' + path)
+    return open(path, 'rb').read()
+
+
 def colours(pic):
     s = set()
     for r in pic[2][::4]:
@@ -146,6 +152,7 @@ def setup():
 
 def main():
     setup()
+    icons = {}
 
     for prog, title, bar in (('thunar', 'demo', True), ('nautilus', 'demo', False), ('pcmanfm-qt', 'demo', True)):
         t = time.time()
@@ -164,8 +171,18 @@ def main():
         edge = {r[-400:-396] for r in p[2][200:1200:50]}
         check('%s takes another size' % prog, '900x650' in a and p[:2] == (1800, 1300) and len(edge) < 4 and
               b'\0\0\0\0' not in edge and b'\x80\x80\x80\xff' not in edge, (a, p[:2], edge))
+        icons[prog] = icon(g)
         g.do('close 0')
         check('%s ends when its window is closed' % prog, g.end() == 0, g.p.returncode)
+
+    g = Gui('foot', '--app-id=nobody-knows-this')
+    g.until('window')
+    time.sleep(0.3)
+    icons['none'] = icon(g)
+    g.do('close 0')
+    g.end()
+    check("the Dock has each program's own icon, and one for those without",
+          len(set(icons.values())) == 4 and min(map(len, icons.values())) > 2000, {k: len(v) for k, v in icons.items()})
 
     g = Gui('thunar', '/home/user/demo')
     g.until('demo')

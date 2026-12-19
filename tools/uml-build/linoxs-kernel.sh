@@ -13,6 +13,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 ksrc=${KSRC:-/Volumes/linoxs-cs/linux}
+"$root/tools/source-disk.sh" "$ksrc"
 variant=${VARIANT:-}
 out="$root/build/uml-linoxs$variant"
 mkdir -p "$out"

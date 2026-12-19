@@ -46,3 +46,12 @@ ARCH=um SUBARCH=arm64 LLVM=1 -j12`.
   `tests/guest/lld-check.sh` (uses Apple `container` and Debian 13).
 - M2: `e2fsprogs` (`mkfs.ext4` for root images), an aarch64 cross toolchain or
   the Linux container for building kernel objects.
+
+## The kernel source's disk
+
+The kernel source and the test roots are on a disk image of their own,
+`build/linoxs-cs.sparsebundle`, at `/Volumes/linoxs-cs`: Linux's source has
+files whose names differ only in upper and lower case, which the Mac's disk
+does not keep apart. The scripts that need it connect it themselves
+(`tools/source-disk.sh`), without an icon on the Desktop. Running linoxs does
+not need it.

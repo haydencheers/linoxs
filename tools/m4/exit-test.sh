@@ -17,6 +17,7 @@ cd "$root"
 L=build/host/linoxs
 B=build/m4/bin
 LROOT=${ROOT:-/Volumes/linoxs-cs/roots/debian13}
+tools/source-disk.sh "$LROOT"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-m4.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 fails=0

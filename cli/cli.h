@@ -20,9 +20,11 @@ struct opts {
 	struct list vols, env, env_files, ports, hosts;
 	struct list set;	/* NAME=VALUE for init (settings.c) */
 	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size, *hostname;
-	int no_cwd, debug, no_net, rm;
+	const char *name, *cidfile, *stop_signal, *stop_timeout;
+	int no_cwd, debug, no_net, rm, detach, interactive, tty;
 };
 
+extern int fail_status;		/* what fail() exits with: 125 */
 void fail(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void put(struct buf *b, const void *s, size_t n);
 void puts_(struct buf *b, const char *s);
@@ -45,6 +47,7 @@ void volumes(const struct list *vols, struct list *out);
 #define MAX_TCP_PORTS 128	/* as os-linoxs/hostport.c */
 struct port { int fd, guest; };
 void publish(const struct list *specs, struct list *udp, struct port *tcp, int *ntcp);
+extern const char *ports_file;
 void usage(void);
 /* The start of every kernel command line: memory and initramfs. */
 void kernel_words(struct buf *cmd, const char *mem, const char *cpus);
@@ -62,10 +65,8 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	    int argc, char **argv);
 int env_create(int argc, char **argv);
 int env_shell(int argc, char **argv);
-int env_start(int argc, char **argv);
-int env_stop(int argc, char **argv);
+int is_container(const char *name);
 int env_ls(int argc, char **argv);
-int env_rm(int argc, char **argv);
 int env_copy(int argc, char **argv);	/* backup.c */
 int env_backup(int argc, char **argv);
 int env_restore(int argc, char **argv);
@@ -83,6 +84,13 @@ long long size_option(const char *s, long long min);	/* "100G" */
 void prepare_disk(const char *mode, const char *disk);
 /* The environments whose saved options name this volume: "a, b", or "" */
 const char *volume_users(const char *volume);
+
+/* container.c: docker's words (decision 0012) */
+int signal_number(const char *s);	/* Linux's; or fail */
+int stop_seconds(const char *s);	/* -1: no limit; or fail */
+int container_run(struct opts *o, int argc, char **argv);
+int container_create(struct opts *o, int argc, char **argv);
+int docker_word(int argc, char **argv);	/* -1: not one of them */
 
 /* volume.c */
 struct locks { int fd[16], n; };

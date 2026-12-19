@@ -15,14 +15,16 @@ Plan D.5. M4 Pro, macOS 26.7.3, Dec 2026. "Test" names what repeats it;
 | Heavy load: 24 runs; 600 starts, eight at a time | Found three crashes, all fixed | `docs/upstream-bugs.md` |
 | Compose: the VM killed under a running database | Data is right after a new start | `tools/m6/compose-test.sh` |
 | Memory left after a day of tests | 22 GB were lost until a restart: a macOS bug that each new process set off. Avoided; the Linux test suite now costs none | `tools/memory/kept-test.py` |
+| Containers with `--rm`: 480, eight at a time, ended by themselves, by `rm -f`, after a restart or by Ctrl-C at any moment | Found three faults, all fixed: Ctrl-C lost while starting (two causes), `wait` without a status. Since then none left behind and none wrong | `tools/m6/container-rm.py` |
 
-## Seen once, not explained
+## Seen twice, under heavy load
 
-- `tools/net/exit-test.py`, in a run of all sets: 16 of 16 connections to the
-  guest failed at once, after about 30 ms, and the next 64 worked. Not again in
-  28 runs of it alone or three at a time, and 2 runs of all sets. macOS had
-  refused requests for network memory, which may be the reason. The test now
-  prints the error.
+- `tools/net/exit-test.py`, only when all sets run at once: many of 16
+  connections to the guest failed together, and the next 64 worked. The error
+  is macOS's, to the test's own sockets on the Mac: "No buffer space
+  available" (ENOBUFS), so it had no network memory left. Whether linoxs uses
+  more of it than it must is not measured. The test tries again after this
+  error, and says so; any other error fails it.
 
 ## Not tried yet
 

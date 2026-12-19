@@ -31,6 +31,8 @@ build/host/linoxs run -it debian:13 bash
 build/host/linoxs images          # also: pull, load, rmi, login, logout
 build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... postgres:17
 build/host/linoxs run -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=... postgres:17   # keeps its data
+build/host/linoxs run -d --name web -p 8080:80 nginx   # as docker's: ps, logs, exec, stop, start, rm
+build/host/linoxs run -d --rm --name tmp redis         # deleted when it ends
 ```
 
 An environment is a Linux system that keeps its changes (decision 0008).

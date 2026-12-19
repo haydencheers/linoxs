@@ -71,7 +71,7 @@ check "ls shows it running" "$(L ls | awk -v e=$E '$1==e{print $2, $3, $4, $5}')
 L run -m 1G $E true </dev/null 2>"$tmp/err"
 check "options that need a start are refused" "$? $(grep -c 'already running' "$tmp/err")" "125 1"
 L rm $E 2>"$tmp/err"
-check "a running environment is not removed" "$? $(grep -c 'is running' "$tmp/err")" "125 1"
+check "a running environment is not removed" "$? $(grep -c 'is running' "$tmp/err")" "1 1"
 pkill -INT -P $a 2>/dev/null || kill -INT $a
 wait $a
 check "a signal reaches the program" "$?" 130

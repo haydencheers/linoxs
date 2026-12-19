@@ -3,7 +3,7 @@
 unharmed: published TCP and UDP ports, many connections at once, and outbound
 connections from the guest. IMAGE needs python3 (default linoxs-perf:1).
 Prints PASS/FAIL per check with the speed, then PASS or FAIL."""
-import os, random, socket, subprocess, sys, threading, time
+import errno, os, random, socket, subprocess, sys, threading, time
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 sys.path.insert(0, root + "/tools/net")
 import importlib
@@ -54,11 +54,18 @@ try:
             why.append(repr(e))
     for op, name in ((b"S", "from the guest"), (b"R", "to the guest")):
         for k, each in ((1, 400_000_000), (16, 25_000_000), (64, 6_000_000)):
-            out = [None] * k; why = []
-            t = time.time()
-            T = [threading.Thread(target=stream, args=(op, each, i, out, i)) for i in range(k)]
-            [x.start() for x in T]; [x.join() for x in T]
-            d = time.time() - t
+            for again in range(3):
+                out = [None] * k; why = []
+                t = time.time()
+                T = [threading.Thread(target=stream, args=(op, each, i, out, i)) for i in range(k)]
+                [x.start() for x in T]; [x.join() for x in T]
+                d = time.time() - t
+                # macOS can run out of network memory (ENOBUFS, to our own
+                # sockets here) when all sets run at once: only then, again
+                if not why or not all(repr(OSError(errno.ENOBUFS, ""))[:11] in w for w in why):
+                    break
+                print(f"      {why[0]}: the Mac has no network memory left; again", flush=True)
+                time.sleep(2)
             result(all(out), f"{name}, {k} at once: {sum(map(bool, out))} of {k} unharmed, {k*each*8/d/1e9:.1f} Gbit/s with checking" + (f" ({why[0]}; {len(set(why))} kinds)" if why else ""))
     # Connections that end in other ways than after a complete transfer.
     def connect():

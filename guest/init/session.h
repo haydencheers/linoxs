@@ -52,10 +52,30 @@ enum {
 	S_STOP,		/* client: shut down; the connection closes after */
 	S_INFO,		/* client: asks; keeper: struct ses_info */
 	S_FAIL,		/* keeper: text for the user; the program is lost */
+	/* Containers (decision 0012): a main program, which the keeper runs */
+	S_MAIN,		/* client -> keeper: start it (payload as S_OPEN), or, with
+			 * no payload, only attach to it. arg: SES_* below */
+	S_STARTED,	/* init -> client, if SES_REPORT. arg: 0, or the exit status
+			 * of a program that could not be run */
+	S_WAIT,		/* client -> keeper: send S_EXIT when the container ends */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */
 #define SES_TTY_ERR	2	/* and so is stderr */
+#define SES_REPORT	4	/* say S_STARTED */
+#define SES_QUIET	8	/* keeper: the client goes after S_STARTED */
+#define SES_HOLD_IN	16	/* keeper: stdin stays open whatever clients do */
+
+/* S_SIGNAL's arg: the signal, and: */
+#define SES_ONE		0x100	/* for the program only, not its group */
+/* S_SHUTDOWN's and S_STOP's arg: 0, or 1 + the seconds that programs get
+ * (SES_FOREVER: as long as they want). S_STOP's payload: struct ses_stop. */
+#define SES_FOREVER	0xffffffffu
+
+struct ses_stop {
+	int32_t signal;		/* for the main program */
+	int32_t keep;		/* despite --rm: it is started again */
+};
 
 struct ses_info {
 	int32_t vm_pid;

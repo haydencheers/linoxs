@@ -12,37 +12,38 @@ missing, and that `linoxs run` accepts or refuses each option as said here.
 - **out**: out of scope (building images; the owner, 19 Dec 2026)
 
 No option is ignored without a note here. What docker calls a container is
-either a one-off run or an environment in linoxs; which of docker's words
-should mean which is the decision still to be made (B.5b). Rows marked *(b)*
-wait for it.
+an environment in linoxs if it has a name or runs detached, and otherwise a
+one-off run (decision 0012). `tools/m6/container-test.sh` gives the same
+command lines to real docker and to linoxs and compares output and exit status;
+messages on standard error have other words.
 
 ## Commands
 
 A row covers all options of its command, unless a section below lists them.
 `docker container X` is the same as `docker X`, and `docker image X` as
 `docker X`, with `image ls` for `images`, `image rm` for `rmi`, and
-`container ls` for `ps`. linoxs has neither long form yet: to do.
+`container ls` for `ps`; linoxs has both long forms.
 
 | docker | linoxs | Notes |
 |---|---|---|
-| `run` | differs | Below. Nothing is kept after the program ends, as with `--rm`. The first word may also be an environment's name |
-| `create` | differs | *(b)* Takes a name and `--image`; docker's takes an image and `--name` |
-| `start` | differs | *(b)* An environment; its own command does not run, it waits for `run` and `shell` |
-| `stop` | differs | *(b)* An environment; no `--signal`, `--timeout` |
-| `rm` | differs | *(b)* An environment; no `--force`, `--link`, `--volumes` |
-| `ps` | to do | *(b)* `linoxs ls` lists environments |
-| `exec` | to do | *(b)* `linoxs run NAME PROGRAM`, `linoxs shell NAME` |
-| `attach` | to do | *(b)* Needs `run -d` |
-| `logs` | to do | *(b)* Needs `run -d` |
+| `run` | differs | Below. With `--name`, `--detach` or `--cidfile` as docker's; otherwise nothing is kept after the program ends, as with `--rm`. The first word may also be an environment's name |
+| `create` | same | With `--image` it is linoxs's own: `create NAME --image IMAGE` makes an environment without a main program |
+| `start` | same | Below. An environment without a main program waits for `run` and `shell` |
+| `stop` | same | Below. The main program is not process 1, so without a handler of its own SIGTERM ends it at once |
+| `rm` | same | Below. Environments too, if named |
+| `ps` | same | Below. Containers only; `linoxs ls` lists environments too |
+| `exec` | same | Below |
+| `attach` | differs | Below. One terminal at a time |
+| `logs` | same | Below |
 | `inspect` | to do | |
 | `cp` | to do | A shared folder does it today |
-| `kill` | to do | |
-| `wait` | to do | |
-| `restart` | to do | `stop`, then `start` |
+| `kill` | same | Containers only |
+| `wait` | same | |
+| `restart` | same | |
 | `stats` | to do | `linoxs ls` shows memory and disk |
-| `top` | to do | `linoxs run NAME ps` |
-| `port` | to do | |
-| `rename` | to do | |
+| `top` | to do | `linoxs exec NAME ps` |
+| `port` | same | |
+| `rename` | differs | Only while it is stopped |
 | `update` | to do | Memory and CPUs of an environment, at its next start |
 | `export` | to do | With D.5, backup of an environment |
 | `diff` | to do | |
@@ -54,7 +55,8 @@ A row covers all options of its command, unless a section below lists them.
 | `login`, `logout` | same | Below; the password goes to the macOS keychain |
 | `push`, `tag`, `save` | to do | |
 | `history` | to do | |
-| `image prune`, `container prune` | to do | |
+| `container prune` | same | Never environments made with `create NAME --image` |
+| `image prune` | to do | |
 | `volume create`, `volume ls`, `volume rm` | same | Below |
 | `volume inspect`, `volume prune` | to do | |
 | `volume update` | no | Swarm |
@@ -85,15 +87,15 @@ A row covers all options of its command, unless a section below lists them.
 | `--cap-add` | same | Programs have all capabilities, in a machine of their own, so it matters only after `--cap-drop ALL` |
 | `--cap-drop` | same | |
 | `--cgroup-parent`, `--cgroupns` | no | One machine for each run |
-| `--cidfile` | to do | *(b)* There is no ID |
+| `--cidfile` | same | |
 | `--cpu-count`, `--cpu-percent`, `--io-maxbandwidth`, `--io-maxiops`, `--isolation` | no | Windows only |
 | `--cpu-period`, `--cpu-quota` | to do | `--cpus` |
 | `--cpu-rt-period`, `--cpu-rt-runtime` | no | |
 | `--cpu-shares` | no | Shares between containers; macOS divides the CPUs |
 | `--cpus` | differs | The number of CPUs the machine has, whole; docker's is a limit on time |
 | `--cpuset-cpus`, `--cpuset-mems` | no | macOS chooses the cores |
-| `--detach` | to do | *(b)* |
-| `--detach-keys` | to do | With `attach` |
+| `--detach` | same | |
+| `--detach-keys` | to do | The usual ones, ^P ^Q, work |
 | `--device`, `--device-cgroup-rule` | no | No devices of the Mac are passed on |
 | `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops` | no | |
 | `--dns`, `--dns-option`, `--dns-search` | same | |
@@ -103,20 +105,20 @@ A row covers all options of its command, unless a section below lists them.
 | `--expose` | to do | Only informs; needed by `--publish-all` |
 | `--gpus` | no | B.3c |
 | `--group-add` | same | |
-| `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | to do | Wait for `run -d`: nobody asks for the health of a run in the foreground |
+| `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | to do | Next |
 | `--help` | same | |
 | `--hostname` | same | |
 | `--init` | differs | Ignored: always so |
-| `--interactive` | differs | Ignored: input is always passed on |
+| `--interactive` | differs | Input is always passed on; with `--detach` as docker's |
 | `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--network-alias`, `--link` | to do | With D.4; docker itself calls `--link` old |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |
-| `--label` | differs | Ignored: no list shows it |
+| `--label` | differs | Ignored: `ps` does not know them yet |
 | `--label-file` | to do | With labels |
-| `--log-driver`, `--log-opt` | to do | With `logs` |
+| `--log-driver`, `--log-opt` | to do | Output is kept in one file without a limit, as docker's default |
 | `--memory` | differs | The machine's memory; docker's is a limit. Default 512 MB (environments 2 GB), not all there is |
 | `--memory-reservation`, `--memory-swap`, `--memory-swappiness` | no | No swap |
 | `--mount` | differs | `bind`, `volume`, `tmpfs`; not their less common options, which are refused |
-| `--name` | differs | *(b)* Ignored |
+| `--name` | same | |
 | `--network` | differs | `none`, `bridge`, `default`; others are refused |
 | `--oom-kill-disable`, `--oom-score-adj` | no | |
 | `--pids-limit` | same | |
@@ -128,16 +130,16 @@ A row covers all options of its command, unless a section below lists them.
 | `--quiet` | differs | Ignored: the progress lines stay |
 | `--read-only` | same | |
 | `--restart` | differs | `no`; others are refused |
-| `--rm` | differs | Ignored for images: always so. Refused for an environment |
+| `--rm` | same | Also if the container is killed or cannot start. Refused for an environment |
 | `--runtime` | no | |
 | `--security-opt` | differs | `no-new-privileges`; turning seccomp, AppArmor or SELinux off is accepted, as there is none; a seccomp profile is refused |
 | `--shm-size` | differs | Without it `/dev/shm` may use half of the memory; docker's has 64 MB |
 | `--sig-proxy` | differs | Always so; `false` is refused |
-| `--stop-signal`, `--stop-timeout` | to do | With `stop` |
+| `--stop-signal`, `--stop-timeout` | same | Without them the image's signal, then SIGTERM; 10 seconds |
 | `--storage-opt` | no | `linoxs create --size` |
 | `--sysctl` | same | Any the kernel has: docker allows some only |
 | `--tmpfs` | same | |
-| `--tty` | differs | Ignored: there is a terminal if linoxs has one |
+| `--tty` | differs | There is a terminal if linoxs has one; with `--detach` as docker's |
 | `--ulimit` | same | |
 | `--umask` | same | |
 | `--use-api-socket` | no | |
@@ -162,6 +164,13 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
 | `volume ls` | `--quiet` | `--filter`, `--format` | `--cluster` |
 | `volume rm` | | `--force` | |
-| `start` | | `--attach`, `--interactive`, `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
-| `stop` | | `--signal`, `--timeout` | |
-| `rm` | | `--force`, `--volumes` | `--link` |
+| `start` | `--attach`, `--interactive` | `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
+| `stop` | `--signal`, `--timeout` | | |
+| `restart` | `--signal`, `--timeout` | | |
+| `kill` | `--signal` | | |
+| `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`), `--format` (only fields) | |
+| `logs` | `--follow`, `--tail`, `--timestamps` | `--details`, `--since`, `--until` | |
+| `exec` | `--detach`, `--env`, `--env-file`, `--interactive`, `--privileged`, `--tty`, `--user`, `--workdir` | `--detach-keys` | |
+| `attach` | | `--detach-keys`, `--no-stdin`, `--sig-proxy` | |
+| `container prune` | `--force` | `--filter` | |
+| `rm` | `--force`, `--volumes` | | `--link` |

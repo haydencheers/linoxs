@@ -50,11 +50,20 @@ static const char *usage_text =
 	"       linoxs ls                list them\n"
 	"       linoxs start NAME        keep it running until linoxs stop\n"
 	"       linoxs stop NAME...      end its programs and shut it down\n"
-	"       linoxs rm NAME...        delete it and everything in it\n"
+	"       linoxs rm [-f] NAME...   delete it and everything in it\n"
 	"       linoxs copy NAME NEWNAME      the same again under another name\n"
 	"       linoxs backup NAME FILE       save it in a .tar.gz file (- for\n"
 	"                                     standard output)\n"
 	"       linoxs restore FILE NAME      make an environment from one\n"
+	"\n"
+	"Containers, as docker's: kept until linoxs rm, or with --rm until they end\n"
+	"       linoxs run -d [--rm] [--name NAME] [OPTIONS] IMAGE [PROGRAM [ARGS...]]\n"
+	"       linoxs create [--name NAME] [OPTIONS] IMAGE [PROGRAM [ARGS...]]\n"
+	"       linoxs ps [-a] [-q]      list them\n"
+	"       linoxs logs [-f] [-n LINES] [-t] NAME\n"
+	"       linoxs exec [-it] [-d] [-e, -u, -w] NAME PROGRAM [ARGS...]\n"
+	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm\n"
+	"       linoxs container prune   delete those that have stopped\n"
 	"\n"
 	"Images\n"
 	"       linoxs pull IMAGE        fetch an image again\n"
@@ -98,7 +107,9 @@ static const char *usage_text =
 	"      --domainname, --group-add, --pids-limit, --read-only,\n"
 	"      --security-opt, --shm-size, --sysctl, --ulimit, --umask\n"
 	"                                as docker's\n"
-	"      --rm, -i, -t, --init, --privileged, --name, --label\n"
+	"      --stop-signal, --stop-timeout, --cidfile\n"
+	"                                as docker's, for containers\n"
+	"      --rm (without --name or -d), -i, -t, --init, --privileged, --label\n"
 	"                                accepted for docker's sake: without effect,\n"
 	"                                as it is so already or has no meaning here\n"
 	"      --image IMAGE             the same as IMAGE as the first word, e.g.\n"
@@ -136,6 +147,8 @@ static const char *usage_text =
 	"override where linoxs-vm, the kernel image, the initramfs and the\n"
 	"network helper are found.\n";
 
+int fail_status = 125;
+
 void fail(const char *fmt, ...)
 {
 	va_list ap;
@@ -145,7 +158,7 @@ void fail(const char *fmt, ...)
 	vfprintf(stderr, fmt, ap);
 	fputc('\n', stderr);
 	va_end(ap);
-	exit(125);
+	exit(fail_status);
 }
 
 /* ---- a growable string ---- */
@@ -387,7 +400,7 @@ char *image_dir(const char *image)
 	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
 		;
 	if (!WIFEXITED(st) || WEXITSTATUS(st) || !dir)
-		exit(125);	/* it has said why */
+		exit(fail_status);	/* it has said why */
 	dir[strcspn(dir, "\n")] = 0;
 	return dir;
 }
@@ -606,13 +619,22 @@ static int run(int argc, char **argv)
 	/* After "--" it is a PROGRAM */
 	if (i < argc && !(i && !strcmp(argv[i - 1], "--"))) {
 		const char *w = argv[i];
-		if (!o.root && !o.image && !o.disk && !strchr(w, '/') && env_exists(w))
+		int kept = o.name || o.detach || o.cidfile;
+		if (!o.root && !o.image && !o.disk && !strchr(w, '/') && env_exists(w) && !is_container(w)) {
+			if (kept)
+				fail("%s is an environment here; for the image of that name, write %s:latest",
+				     w, w);
 			return env_run(w, &o, i, argv, argc - i - 1, argv + i + 1);
+		}
 		if (names_image(&o, w)) {
 			o.image = w;
 			i++;
 		}
 	}
+	if ((o.name || o.detach || o.cidfile) && o.image)
+		return container_run(&o, argc - i, argv + i);
+	if (o.detach || o.cidfile)
+		fail("%s is for images", o.detach ? "--detach" : "--cidfile");
 	const char *root = o.root, *workdir = o.workdir, *user = o.user, *image = o.image, *disk = o.disk;
 	int no_cwd = o.no_cwd;
 	if (o.rm && !image)
@@ -797,11 +819,31 @@ int main(int argc, char **argv)
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
-		{ "create", env_create }, { "shell", env_shell }, { "start", env_start },
-		{ "stop", env_stop }, { "ls", env_ls }, { "rm", env_rm },
+		{ "create", env_create }, { "shell", env_shell }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd },
 	};
+	/* docker's long forms */
+	if (argc >= 3 && !strcmp(argv[1], "container")) {
+		argv++;
+		argc--;
+		if (!strcmp(argv[1], "ls") || !strcmp(argv[1], "list"))
+			argv[1] = "ps";
+		else if (!strcmp(argv[1], "run"))
+			return run(argc - 2, argv + 2);
+	} else if (argc >= 3 && !strcmp(argv[1], "image")) {
+		argv++;
+		argc--;
+		if (!strcmp(argv[1], "ls") || !strcmp(argv[1], "list"))
+			argv[1] = "images";
+		else if (!strcmp(argv[1], "rm"))
+			argv[1] = "rmi";
+	}
+	if (argc >= 2 && !(argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help")))) {
+		int st = docker_word(argc - 1, argv + 1);
+		if (st >= 0)
+			return st;
+	}
 	for (size_t i = 0; argc >= 2 && i < sizeof(cmds) / sizeof(*cmds); i++)
 		if (!strcmp(argv[1], cmds[i].name)) {
 			if (argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help")))

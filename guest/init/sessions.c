@@ -35,6 +35,7 @@ struct session {
 	size_t in_len;
 	int in_eof;
 	int exited, status;
+	int report;		/* -1, or: closed by exec, or says why not */
 	long long exit_ms;
 };
 
@@ -111,7 +112,7 @@ static char **push(char **v, int *n, char *s)
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
 	char **argv = NULL, **env = NULL, *user = "", *cwd = "";
-	int na = 0, ne = 0, slot, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
+	int na = 0, ne = 0, slot, rep[2] = { -1, -1 }, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
 	const char *why = NULL;
 
 	env = push(env, &ne, NULL);
@@ -158,14 +159,21 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		ours[i] = pp[i ? 0 : 1];
 	}
 
+	if (!why && (flags & SES_REPORT) && pipe2(rep, O_CLOEXEC))
+		why = "cannot make a pipe";
+	/* A signal for the new program may come before it has begun: it waits
+	 * until become() has undone our own handling of signals. */
+	sigset_t all, before;
+	sigfillset(&all);
+	sigprocmask(SIG_BLOCK, &all, &before);
 	pid_t pid = why ? -1 : fork();
+	if (pid)
+		sigprocmask(SIG_SETMASK, &before, NULL);
 	if (pid == 0) {
-		sigset_t none;
+		report_fd = rep[1];
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);
-		sigemptyset(&none);
-		sigprocmask(SIG_SETMASK, &none, NULL);
 		become(argv, env, user, cwd);
 	}
 	if (pid < 0 && !why)
@@ -177,13 +185,19 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	}
 	free(argv);
 	free(env);
+	if (rep[1] >= 0)
+		close(rep[1]);
 	if (why) {
 		char msg[128];
 		int n = snprintf(msg, sizeof(msg), "linoxs: %s\n", why);
 		for (int i = 0; i < 3; i++)
 			if (ours[i] >= 0 && !(i && ours[i] == ours[0]))
 				close(ours[i]);
+		if (rep[0] >= 0)
+			close(rep[0]);
 		send_frame(id, S_DATA, 2, msg, (uint32_t)n);
+		if (flags & SES_REPORT)
+			send_frame(id, S_STARTED, 126, NULL, 0);
 		send_frame(id, S_EXIT, 126, NULL, 0);
 		return;
 	}
@@ -191,6 +205,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	s->id = id;
 	s->pid = pid;
 	s->tty = !!(flags & SES_TTY);
+	s->report = rep[0];
 	s->credit[1] = s->credit[2] = SES_WINDOW;
 	for (int i = 0; i < 3; i++) {
 		s->fd[i] = ours[i];
@@ -265,11 +280,25 @@ static void reap(void)
 			}
 }
 
-/* End every process and leave the disk clean, then power off. */
-static void shut_down(void) __attribute__((noreturn));
-static void shut_down(void)
+/* The program runs, or could not be run: tell the client. */
+static void report(struct session *s)
 {
-	long long until = now_ms() + 5000;
+	char c = 0;
+	ssize_t n;
+
+	while ((n = read(s->report, &c, 1)) < 0 && errno == EINTR)
+		;
+	close(s->report);
+	s->report = -1;
+	send_frame(s->id, S_STARTED, n == 1 ? (uint32_t)(unsigned char)c : 0, NULL, 0);
+}
+
+/* End every process and leave the disk clean, then power off. ARG as
+ * S_SHUTDOWN's. */
+static void shut_down(uint32_t arg) __attribute__((noreturn));
+static void shut_down(uint32_t arg)
+{
+	long long until = now_ms() + (arg ? (arg - 1) * 1000LL : 5000);
 	struct timespec tick = { 0, 5000000 };
 	int killed = 0;
 
@@ -310,7 +339,7 @@ static void handle(struct ses_frame *f, char *p)
 
 	say("%lld frame %u: type %u arg %u len %u", now_ms(), f->id, f->type, f->arg, f->len);
 	if (f->type == S_SHUTDOWN)
-		shut_down();
+		shut_down(f->arg);
 	if (f->type == S_OPEN) {
 		open_session(f->id, f->arg, p, f->len);
 		return;
@@ -339,8 +368,8 @@ static void handle(struct ses_frame *f, char *p)
 		}
 		break;
 	case S_SIGNAL:
-		if (!s->exited && f->arg > 0 && f->arg < 32)
-			kill(-s->pid, (int)f->arg);
+		if (!s->exited && (f->arg & 0xff) > 0 && (f->arg & 0xff) <= 64)
+			kill(f->arg & SES_ONE ? s->pid : -s->pid, (int)(f->arg & 0xff));
 		break;
 	case S_SIZE: {
 		struct winsize w = { .ws_row = f->arg >> 16, .ws_col = f->arg & 0xffff };
@@ -365,7 +394,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[1 + 3 * MAX_SESSIONS];
+	static struct pollfd pf[1 + 4 * MAX_SESSIONS];
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -390,6 +419,8 @@ void serve_sessions(void)
 				continue;
 			if (s->exited && wait_ms < 0)
 				wait_ms = 20;
+			if (s->report >= 0)
+				pf[n++] = (struct pollfd){ .fd = s->report, .events = POLLIN };
 			if (s->fd[0] >= 0 && s->in_len)
 				pf[n++] = (struct pollfd){ .fd = s->fd[0], .events = POLLOUT };
 			for (int k = 1; k < 3; k++)
@@ -398,12 +429,12 @@ void serve_sessions(void)
 		}
 		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
 		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
-			shut_down();
+			shut_down(0);
 
 		if (pf[0].revents) {
 			ssize_t r = read(0, buf + len, cap - len);
 			if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN))
-				shut_down();	/* the keeper has gone */
+				shut_down(0);	/* the keeper has gone */
 			if (r > 0)
 				len += (size_t)r;
 			size_t at = 0;
@@ -411,7 +442,7 @@ void serve_sessions(void)
 			while (len - at >= sizeof(f)) {
 				memcpy(&f, buf + at, sizeof(f));
 				if (f.len > SES_MAX)
-					shut_down();
+					shut_down(0);
 				if (len - at < sizeof(f) + f.len)
 					break;
 				handle(&f, buf + at + sizeof(f));
@@ -427,6 +458,11 @@ void serve_sessions(void)
 			if (!s)
 				continue;
 			int gone = s->exited;	/* seen before the last read */
+			if (s->report >= 0) {
+				struct pollfd r = { .fd = s->report, .events = POLLIN };
+				if (poll(&r, 1, 0) > 0)
+					report(s);
+			}
 			feed(s);
 			int more = drain(s, 1) | drain(s, 2);
 			if (!gone)

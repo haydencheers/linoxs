@@ -8,6 +8,7 @@ void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* In a forked child whose fds 0-2 are set up: become the program. CWD ""
  * means the user's home directory, NULL means stay. */
+extern int report_fd;
 void become(char **argv, char **env, const char *user, const char *cwd)
 	__attribute__((noreturn));
 

@@ -51,7 +51,7 @@ has "other networks are refused" "$(D --network=mine debian:13 true)" "there is 
 check "--add-host, host.docker.internal" "$(D --add-host db:10.1.2.3 debian:13 sh -c 'getent hosts db host.docker.internal; grep localhost /etc/hosts' | awk '{print $1}' | tr '\n' ' ')" "10.1.2.3 10.0.2.2 127.0.0.1 ::1 "
 check "--cpus 1.5 -m 1g" "$(D --cpus 1.5 -m 1g debian:13 sh -c 'nproc; awk "/MemTotal/ {print (\$2 > 900000)}" /proc/meminfo' | tr '\n' ' ')" "2 1 "
 has "--platform linux/amd64 is refused" "$(D --platform linux/amd64 debian:13 true)" "only linux/arm64"
-has "-d is refused, with advice" "$(D -d debian:13 true)" "linoxs start"
+check "-d --rm gives an ID (more: container-test.sh)" "$(D -d --rm debian:13 true | grep -cE '^[0-9a-f]{64}$')" 1
 has "an unknown option is refused" "$(D --isolation=x debian:13 true)" "unknown option --isolation"
 D --help >"$tmp/h"; check "--help" "$? $(head -1 "$tmp/h" | cut -c1-17)" "0 usage: linoxs run"
 check "--ulimit" "$(D --ulimit nofile=100:200 --ulimit core=0 --ulimit=memlock=-1 debian:13 bash -c 'ulimit -Sn; ulimit -Hn; ulimit -c; ulimit -l' | tr '\n' ' ')" "100 200 0 unlimited "

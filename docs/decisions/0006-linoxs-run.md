@@ -84,10 +84,11 @@ image, which is pulled if it is missing.
 | `--cpus 1.5` | whole CPUs, rounded up |
 | `--network none` | the same; other networks, `host` included, are refused |
 | `host.docker.internal` | the Mac, as in Docker Desktop |
-| `--rm` | accepted: a run of an image never keeps changes. Without it docker keeps the stopped container, and linoxs keeps nothing |
+| `--rm` | as docker's with `--name` or `-d` (decision 0012). A run without those never keeps changes, with or without it |
 | `-i`, `-t` | accepted. Input is always passed on, and the program has a terminal when linoxs has one |
 | `--init`, `--privileged`, `-q` | accepted: it is so already. The program is root in a machine of its own |
-| `--name`, `--label` | accepted, without effect: there is no list of containers |
+| `--name` | as docker's: decision 0012 |
+| `--label` | accepted, without effect |
 | `-d`, `--restart` | refused; `linoxs create` and `linoxs start` keep something running |
 | `--platform` | `linux/arm64` only |
 | `--pull` | `missing` only; `linoxs pull` fetches an image again |

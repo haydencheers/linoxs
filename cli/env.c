@@ -11,6 +11,13 @@
  *   lock         held (flock) by everything that belongs to a running VM
  *   sock         the keeper's socket, while it runs
  *   log          the keeper's, kernel's and init's messages from this start
+ * and a container (decision 0012), which is an environment with a main
+ * program, also:
+ *   id           64 hex digits, then when it was made; says that it is one
+ *   stopsignal   the image's
+ *   state        when the main program started and ended, its exit status
+ *   output       what it wrote (struct out_head)
+ *   ports        where its published ports are on the Mac, while it runs
  *
  * Every program is a client of the environment's keeper: a process that
  * starts linoxs-vm, passes frames between clients and the guest's init
@@ -38,14 +45,14 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "cli.h"
-#include "../guest/init/session.h"
+#include "env.h"
 
 #define DEFAULT_MEM "2G"
 
@@ -79,12 +86,12 @@ int good_name(const char *n)
 	return 1;
 }
 
-static char *dir_of(const char *name)
+char *dir_of(const char *name)
 {
 	return xasprintf("%s/envs/%s", home(), name);
 }
 
-static char *file_of(const char *name, const char *file)
+char *file_of(const char *name, const char *file)
 {
 	return xasprintf("%s/envs/%s/%s", home(), name, file);
 }
@@ -94,13 +101,13 @@ int env_exists(const char *name)
 	return good_name(name) && !access(file_of(name, "disk.ext4"), F_OK);
 }
 
-static void need(const char *name)
+void need(const char *name)
 {
 	if (!env_exists(name))
 		fail("no environment called %s (see linoxs ls)", name);
 }
 
-static long long now_ms(void)
+long long now_ms(void)
 {
 	struct timespec t;
 
@@ -108,8 +115,60 @@ static long long now_ms(void)
 	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
 
+long long wall_ms(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_REALTIME, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+int is_container(const char *name)
+{
+	return !access(file_of(name, "id"), F_OK);
+}
+
+/* Is it running, or being changed? */
+int is_up(const char *name)
+{
+	int fd = open(file_of(name, "lock"), O_RDONLY | O_CLOEXEC), busy;
+
+	if (fd < 0)
+		return 0;
+	busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
+	close(fd);
+	return busy;
+}
+
+struct state get_state(const char *name)
+{
+	struct state st = { 0 };
+	FILE *f = fopen(file_of(name, "state"), "r");
+
+	if (f) {
+		if (fscanf(f, "started %lld\nfinished %lld\nstatus %d", &st.started, &st.finished, &st.status) < 1)
+			st.started = 0;
+		fclose(f);
+	}
+	return st;
+}
+
+static void put_state(const char *name, const struct state *st)
+{
+	char *tmp = file_of(name, "state.new");
+	FILE *f = fopen(tmp, "w");
+
+	if (!f)
+		return;
+	fprintf(f, "started %lld\n", st->started);
+	if (st->finished)
+		fprintf(f, "finished %lld\nstatus %d\n", st->finished, st->status);
+	if (!fclose(f))
+		rename(tmp, file_of(name, "state"));
+}
+
 /* The environment's lock, or -1 if it is still held after WAIT_MS. */
-static int lock(const char *name, int wait_ms)
+int lock(const char *name, int wait_ms)
 {
 	long long until = now_ms() + wait_ms;
 	int fd = open(file_of(name, "lock"), O_RDWR | O_CREAT, 0600);
@@ -164,8 +223,8 @@ static int sock(const char *name, int serve)
 
 /* ---- frames ---- */
 
-static void put_frame(struct buf *b, uint32_t id, uint32_t type, uint32_t arg,
-		      const void *p, size_t len)
+void put_frame(struct buf *b, uint32_t id, uint32_t type, uint32_t arg,
+	       const void *p, size_t len)
 {
 	struct ses_frame f = { id, type, arg, (uint32_t)len };
 
@@ -229,11 +288,53 @@ struct client {
 	int fd;			/* -1: slot free */
 	uint32_t id;		/* its program; 0: none */
 	int waits_ready;	/* S_KEEP: tell it when init is up */
+	int waits_end;		/* S_WAIT */
+	int quiet;		/* SES_QUIET: hears of the start, not of output */
+	uint32_t owed[3];	/* output sent to it and not yet reported used */
 	struct buf in, out;
 };
 
 static struct client *clients;
 static int nclients;
+
+/* A container's main program */
+static struct {
+	uint32_t id;		/* 0: not asked for yet */
+	int running, hold_in, output, keep;
+	int cannot;		/* exit status, if it could not be run */
+	long long kill_at;
+	struct state st;
+	char first[4096];	/* its first output: says why it cannot run */
+	size_t nfirst;
+} mainp = { .output = -1 };
+
+static void main_output(const char *name, uint32_t stream, const char *p, uint32_t len)
+{
+	struct out_head h = { wall_ms(), stream, len };
+	struct iovec v[2] = { { &h, sizeof(h) }, { (void *)p, len } };
+	size_t k = sizeof(mainp.first) - mainp.nfirst;
+
+	if (k > len)
+		k = len;
+	memcpy(mainp.first + mainp.nfirst, p, k);
+	mainp.nfirst += k;
+	if (mainp.output < 0)
+		mainp.output = open(file_of(name, "output"),
+				    O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (mainp.output < 0)
+		return;
+	/* All or nothing: logs could not read on after half of one. */
+	off_t end = lseek(mainp.output, 0, SEEK_END);
+	if (writev(mainp.output, v, 2) != (ssize_t)(sizeof(h) + len))
+		(void)!ftruncate(mainp.output, end);
+}
+
+/* What the program wrote has been used. */
+static void ack(struct buf *out, uint32_t id, uint32_t stream, uint32_t n)
+{
+	if (n)
+		put_frame(out, id, S_WINDOW, stream, &n, sizeof(n));
+}
 
 static struct client *client_of(uint32_t id)
 {
@@ -280,6 +381,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 
 	long long began = now_ms(), kill_at = 0;
 	int ready = 0, keep = 0, programs = 0, used = 0, stopping = 0, gone = 0;
+	uint32_t grace = 0;	/* S_SHUTDOWN's arg */
 	uint32_t next_id = 1;
 	struct pollfd *pf = NULL;
 
@@ -295,8 +397,12 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			unlink(file_of(name, "sock"));
 			close(listener);
 			listener = -1;
-			put_frame(&out, 0, S_SHUTDOWN, 0, NULL, 0);
-			kill_at = now_ms() + 15000;
+			put_frame(&out, 0, S_SHUTDOWN, grace, NULL, 0);
+			kill_at = grace == SES_FOREVER ? 0 : now_ms() + 10000 + (grace ? grace - 1 : 5) * 1000LL;
+		}
+		if (mainp.kill_at && mainp.running && !stopping && now_ms() >= mainp.kill_at) {
+			mainp.kill_at = 0;
+			put_frame(&out, mainp.id, S_SIGNAL, SIGKILL | SES_ONE, NULL, 0);
 		}
 		if (kill_at && now_ms() > kill_at) {
 			fprintf(stderr, "linoxs: the guest did not shut down; killed\n");
@@ -315,7 +421,9 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			pf[np++] = (struct pollfd){ .fd = ev ? c->fd : -1, .events = ev };
 		}
 		int polled = nclients;
-		if (poll(pf, (nfds_t)np, kill_at || !used ? 500 : -1) < 0)
+		if (poll(pf, (nfds_t)np, mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
+				mainp.kill_at - now_ms() < 500 ? mainp.kill_at - now_ms() : 500 : 0) :
+			 kill_at || !used ? 500 : -1) < 0)
 			continue;
 
 		/* the guest */
@@ -335,11 +443,41 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 							put_frame(&clients[i].out, 0, S_READY, 0, NULL, 0);
 					continue;
 				}
+				int is_main = mainp.id && f.id == mainp.id;
 				if (f.type == S_EXIT)
 					programs--;
+				if (is_main && f.type == S_STARTED) {
+					mainp.cannot = (int)f.arg;
+					if (!f.arg) {
+						mainp.st = (struct state){ .started = wall_ms() };
+						put_state(name, &mainp.st);
+					}
+				}
+				if (is_main && f.type == S_DATA)
+					main_output(name, f.arg, p, f.len);
+				if (is_main && f.type == S_EXIT) {
+					/* The container ends with it, and with
+					 * the VM the client hears of it. */
+					mainp.running = 0;
+					mainp.st.status = (int)f.arg;
+					mainp.st.finished = wall_ms();
+					if (mainp.st.started)
+						put_state(name, &mainp.st);
+					if (!stopping)
+						stopping = 1;
+					grace = 1;
+					continue;
+				}
+				if (f.type == S_DATA && f.arg < 3) {
+					if (!c || c->quiet) {
+						ack(&out, f.id, f.arg, f.len);
+						continue;
+					}
+					c->owed[f.arg] += f.len;
+				}
 				if (c) {
 					put_frame(&c->out, 0, f.type, f.arg, p, f.len);
-					if (f.type == S_EXIT)
+					if (f.type == S_EXIT || (f.type == S_STARTED && c->quiet && !f.arg))
 						c->id = 0;
 				}
 			}
@@ -365,9 +503,42 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					if (c->id || stopping)
 						break;
 					c->id = next_id++;
+					c->quiet = !!(f.arg & SES_QUIET);
 					programs++;
 					used = 1;
 					put_frame(&out, c->id, S_OPEN, f.arg, p, f.len);
+					if (c->quiet)
+						put_frame(&out, c->id, S_EOF, 0, NULL, 0);
+					break;
+				case S_MAIN:
+					if (c->id || stopping)
+						break;
+					if (mainp.running || !f.len) {
+						if (!mainp.running) {
+							static const char no[] = "linoxs: it is not running\n";
+							put_frame(&c->out, 0, S_FAIL, 0, no, sizeof(no) - 1);
+						} else if (f.arg & SES_QUIET) {
+							put_frame(&c->out, 0, S_STARTED, 0, NULL, 0);
+						} else if (client_of(mainp.id)) {
+							static const char no[] = "linoxs: another terminal is attached to it\n";
+							put_frame(&c->out, 0, S_FAIL, 0, no, sizeof(no) - 1);
+						} else {
+							c->id = mainp.id;
+							put_frame(&c->out, 0, S_STARTED, 0, NULL, 0);
+						}
+						break;
+					}
+					c->id = mainp.id = next_id++;
+					c->quiet = !!(f.arg & SES_QUIET);
+					mainp.running = used = 1;
+					mainp.hold_in = !!(f.arg & SES_HOLD_IN);
+					programs++;
+					put_frame(&out, c->id, S_OPEN, f.arg | SES_REPORT, p, f.len);
+					if (c->quiet && !mainp.hold_in)
+						put_frame(&out, c->id, S_EOF, 0, NULL, 0);
+					break;
+				case S_WAIT:
+					c->waits_end = 1;
 					break;
 				case S_KEEP:
 					keep = used = 1;
@@ -375,16 +546,44 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					if (ready)
 						put_frame(&c->out, 0, S_READY, 0, NULL, 0);
 					break;
-				case S_STOP:
-					if (!stopping)
+				case S_STOP: {
+					struct ses_stop how = { 0 };
+					if (f.len == sizeof(how))
+						memcpy(&how, p, sizeof(how));
+					if (how.keep)
+						mainp.keep = 1;
+					if (mainp.running && !stopping) {
+						/* ends with its main program */
+						if (how.signal > 0 && how.signal <= 64)
+							put_frame(&out, mainp.id, S_SIGNAL,
+								  (uint32_t)how.signal | SES_ONE, NULL, 0);
+						if (f.arg != SES_FOREVER)
+							mainp.kill_at = now_ms() + (f.arg ? f.arg - 1 : 10) * 1000LL;
+						break;
+					}
+					if (!stopping) {
 						stopping = 1;
+						grace = f.arg;
+					}
 					break;
+				}
 				case S_INFO: {
 					struct ses_info inf = { vm, programs, keep };
 					put_frame(&c->out, 0, S_INFO, 0, &inf, sizeof(inf));
 					break;
 				}
 				case S_DATA: case S_EOF: case S_WINDOW: case S_SIGNAL: case S_SIZE:
+					if (f.type == S_SIGNAL && mainp.running && (!c->id || c->id == mainp.id)) {
+						put_frame(&out, mainp.id, S_SIGNAL, f.arg | SES_ONE, NULL, 0);
+						break;
+					}
+					if (f.type == S_WINDOW && f.arg < 3 && f.len == sizeof(uint32_t)) {
+						uint32_t n;
+						memcpy(&n, p, sizeof(n));
+						c->owed[f.arg] -= n < c->owed[f.arg] ? n : c->owed[f.arg];
+					}
+					if (f.type == S_EOF && c->id == mainp.id && mainp.hold_in)
+						break;
 					if (c->id)
 						put_frame(&out, c->id, f.type, f.arg, p, f.len);
 					break;
@@ -392,8 +591,14 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			}
 			eat(&c->in, at);
 			if (g < 0 || lost) {
-				if (c->id)	/* its program gets SIGHUP */
+				if (c->id && c->id == mainp.id) {	/* goes on without it */
+					for (uint32_t k = 1; k < 3; k++)
+						ack(&out, c->id, k, c->owed[k]);
+					if (!mainp.hold_in)
+						put_frame(&out, c->id, S_EOF, 0, NULL, 0);
+				} else if (c->id && !c->quiet) {	/* its program gets SIGHUP */
 					put_frame(&out, c->id, S_CLOSE, 0, NULL, 0);
+				}
 				close(c->fd);
 				free(c->in.s);
 				free(c->out.s);
@@ -431,6 +636,15 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	waitpid(vm, &st, 0);
 	if (listener >= 0)
 		unlink(file_of(name, "sock"));
+	if (mainp.id) {
+		if (mainp.running) {		/* the VM went first */
+			mainp.st.status = 137;
+			mainp.st.finished = wall_ms();
+		}
+		if (mainp.st.started)
+			put_state(name, &mainp.st);
+	}
+	unlink(file_of(name, "ports"));
 	char text[4096] = "";
 	if (!ready) {
 		FILE *l = fopen(file_of(name, "log"), "r");
@@ -444,11 +658,19 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		snprintf(text, sizeof(text), "linoxs: %s ended unexpectedly; its messages are in %s\n",
 			 name, file_of(name, "log"));
 	}
+	if (o->rm && mainp.id && !mainp.keep)
+		remove_env(name);
 	for (int i = 0; i < nclients; i++) {
 		struct client *c = &clients[i];
 		if (c->fd < 0)
 			continue;
-		if (c->id || (c->waits_ready && !ready))
+		if (c->waits_end || (c->id && c->id == mainp.id && ready && (stopping || !mainp.running))) {
+			if (c->quiet)
+				put_frame(&c->out, 0, S_DATA, 2, mainp.first, mainp.nfirst);
+			put_frame(&c->out, 0, S_EXIT, (uint32_t)mainp.st.status, NULL, 0);
+		} else if (c->id && mainp.id && stopping)	/* killed with the container */
+			put_frame(&c->out, 0, S_EXIT, 137, NULL, 0);
+		else if (c->id || (c->waits_ready && !ready))
 			put_frame(&c->out, 0, S_FAIL, 0, text, strlen(text));
 		struct timeval tv = { .tv_sec = 2 };
 		fcntl(c->fd, F_SETFL, fcntl(c->fd, F_GETFL) & ~O_NONBLOCK);
@@ -471,7 +693,8 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	 * takes its own lock on the file too. */
 	puts_(cmd, xasprintf(" ubd0d=%s LINOXS_ROOTDEV=/dev/ubda LINOXS_ROOTRW=1",
 			     file_of(name, "disk.ext4")));
-	add(&host, o->hostname ? o->hostname : name);
+	char *id = read_line(file_of(name, "id"));	/* a container's host name, in docker */
+	add(&host, o->hostname ? o->hostname : id ? xasprintf("%.12s", id) : name);
 	put_list(cmd, "LINOXS_NAME", &host);
 	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
@@ -496,6 +719,7 @@ static void launch(const char *name, const struct opts *o, int lock_fd)
 	if (pid == 0) {
 		/* Nothing of the caller's may stay open: its terminal, or a
 		 * pipe whose reader waits for the end. The lock stays. */
+		hold_signals(0);
 		int null = open("/dev/null", O_RDWR);
 		int log = open(file_of(name, "log"), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
 		setsid();
@@ -513,6 +737,7 @@ static void launch(const char *name, const struct opts *o, int lock_fd)
 		}
 		if (chdir("/"))
 			_exit(1);
+		ports_file = file_of(name, "ports");
 		keeper(name, listener, o, &cmd);
 	}
 	close(listener);
@@ -523,21 +748,47 @@ static void launch(const char *name, const struct opts *o, int lock_fd)
 		;
 }
 
+void hold_signals(int on)
+{
+	sigset_t s;
+
+	sigemptyset(&s);
+	sigaddset(&s, SIGINT);
+	sigaddset(&s, SIGTERM);
+	sigaddset(&s, SIGHUP);
+	sigaddset(&s, SIGQUIT);
+	sigprocmask(on ? SIG_BLOCK : SIG_UNBLOCK, &s, NULL);
+}
+
+int served(const char *name)
+{
+	struct ses_frame f;
+	int s = sock(name, 0);
+
+	if (s < 0)
+		return -1;
+	/* It may be closing down: then it never says hello. */
+	if (recv(s, &f, sizeof(f), MSG_WAITALL) == sizeof(f) && f.type == S_HELLO)
+		return s;
+	close(s);
+	return -1;
+}
+
 /* A served connection to NAME's keeper, starting one with O if there is
  * none (O NULL: return -1 then). *STARTED says which it was. */
-static int reach(const char *name, const struct opts *o, int *started)
+int reach(const char *name, const struct opts *o, int *started)
 {
 	long long until = now_ms() + 30000;
 
 	*started = 0;
 	while (1) {
-		int s = sock(name, 0);
-		if (s >= 0) {
-			/* It may be closing down: then it never says hello. */
-			struct ses_frame f;
-			if (recv(s, &f, sizeof(f), MSG_WAITALL) == sizeof(f) && f.type == S_HELLO)
-				return s;
-			close(s);
+		int s = served(name);
+		if (s >= 0)
+			return s;
+		if (!env_exists(name)) {	/* --rm: it has just gone */
+			if (!o)
+				return -1;
+			fail("no such container: %s", name);
 		}
 		int l = lock(name, 0);
 		if (l >= 0 && !o) {
@@ -578,7 +829,7 @@ static void restore_tty(void)
 	tio_saved = 0;
 }
 
-static void send_all(int s, struct buf *b)
+void send_all(int s, struct buf *b)
 {
 	size_t at = 0;
 
@@ -619,10 +870,42 @@ static void put_size(struct buf *b)
 		put_frame(b, 0, S_SIZE, (uint32_t)w.ws_row << 16 | w.ws_col, NULL, 0);
 }
 
-/* Run one program (REQUEST: an S_OPEN payload) and return its status. */
-static int attend(int s, const struct buf *request)
+/*
+ * docker's way to leave a main program and its terminal running: ^P ^Q.
+ * Takes the keys out of the N bytes at B; a ^P at the end waits for the next
+ * key. Returns how many bytes are for the program; *LEAVE: go after them.
+ */
+static ssize_t detach_keys(char *b, ssize_t n, int *leave)
 {
-	int tty = isatty(0) && isatty(1), in_open = 1, status = -1;
+	static int held;
+	ssize_t k = 0;
+	char *out = malloc((size_t)n + 1);
+
+	for (ssize_t i = 0; i < n; i++) {
+		if (held && b[i] == 0x11) {
+			*leave = 1;
+			break;
+		}
+		if (held)
+			out[k++] = 0x10;
+		held = b[i] == 0x10;
+		if (!held)
+			out[k++] = b[i];
+	}
+	memcpy(b, out, (size_t)k);
+	free(out);
+	return k;
+}
+
+/*
+ * Run one program (TYPE S_OPEN) or a container's main one (S_MAIN), with
+ * REQUEST from build_request, and return its exit status. FLAGS: SES_*.
+ * INPUT: our stdin is for it. -1: it was not started, as the environment was
+ * just stopping.
+ */
+int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int input)
+{
+	int tty = !!(flags & SES_TTY), in_open = input, status = -1, begun = 0, leave = 0;
 	uint32_t credit = SES_WINDOW;
 	struct buf out = { 0 }, in = { 0 };
 	static const int sigs[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
@@ -634,12 +917,14 @@ static int attend(int s, const struct buf *request)
 	struct sigaction sa = { .sa_handler = on_signal, .sa_flags = SA_RESTART };
 	for (size_t i = 0; i < sizeof(sigs) / sizeof(*sigs); i++)
 		sigaction(sigs[i], &sa, NULL);
-	put_frame(&out, 0, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0,
-		  request->s, request->len);
+	hold_signals(0);	/* they reach the program from here on */
+	put_frame(&out, 0, type, flags, request->s, request->len);
+	if (!input)
+		put_frame(&out, 0, S_EOF, 0, NULL, 0);
 	if (tty) {
 		put_size(&out);
 		sigaction(SIGWINCH, &sa, NULL);
-		if (!tcgetattr(0, &saved_tio)) {
+		if (input && !tcgetattr(0, &saved_tio)) {
 			struct termios raw = saved_tio;
 			tio_saved = 1;
 			atexit(restore_tty);
@@ -668,10 +953,22 @@ static int attend(int s, const struct buf *request)
 		}
 		if (pf[2].revents) {
 			static char b[SES_CHUNK];
-			ssize_t n = read(0, b, credit < sizeof(b) ? credit : sizeof(b));
+			ssize_t n = read(0, b, credit < sizeof(b) ? credit - (credit > 1) : sizeof(b) - 1);
+			int got = n > 0;
+			if (got && tty && type == S_MAIN)
+				n = detach_keys(b, n, &leave);
 			if (n > 0) {
 				credit -= (uint32_t)n;
 				put_frame(&out, 0, S_DATA, 0, b, (size_t)n);
+			}
+			if (leave) {
+				send_all(s, &out);
+				restore_tty();
+				fprintf(stderr, "\nlinoxs: left it running\n");
+				return 0;
+			}
+			if (got) {
+				;	/* also if it was only a ^P, so far */
 			} else if (n == 0 || (errno != EINTR && errno != EAGAIN)) {
 				in_open = 0;
 				put_frame(&out, 0, S_EOF, 0, NULL, 0);
@@ -685,6 +982,7 @@ static int attend(int s, const struct buf *request)
 			while (status < 0 && get_frame(&in, at, &f, &p) > 0) {
 				at += sizeof(f) + f.len;
 				uint32_t n = f.len;
+				begun |= f.type != S_HELLO;
 				if (f.type == S_DATA && (f.arg == 1 || f.arg == 2)) {
 					write_out((int)f.arg, p, f.len);
 					put_frame(&out, 0, S_WINDOW, f.arg, &n, sizeof(n));
@@ -700,6 +998,12 @@ static int attend(int s, const struct buf *request)
 				}
 			}
 			eat(&in, at);
+			if (end && status < 0 && !begun && type == S_MAIN) {
+				restore_tty();
+				for (size_t i = 0; i < sizeof(sigs) / sizeof(*sigs); i++)
+					signal(sigs[i], SIG_DFL);
+				return -1;
+			}
 			if (end && status < 0) {
 				restore_tty();
 				fprintf(stderr, "linoxs: lost contact with the environment\n");
@@ -720,7 +1024,7 @@ static int attend(int s, const struct buf *request)
 /* ---- commands ---- */
 
 /* create's options, as run parses them */
-static void saved_options(const char *name, struct opts *o)
+void saved_options(const char *name, struct opts *o)
 {
 	FILE *f = fopen(file_of(name, "options"), "r");
 	char *line = NULL;
@@ -758,25 +1062,17 @@ static void warn_if_full(void)
 			size_text((long long)st.f_bavail * st.f_bsize));
 }
 
-int env_run(const char *name, const struct opts *given, int nopts, char **optv,
-	    int argc, char **argv)
+/* What S_OPEN and S_MAIN carry: the program (ARGV, or the environment's own
+ * if there is none), its variables, user and directory. */
+void build_request(const char *name, const struct opts *o, int tty, int argc, char **argv, struct buf *req)
 {
-	struct opts o = { 0 };
 	struct list ep = { 0 }, cmd = { 0 }, args = { 0 }, envv = { 0 };
-	struct buf req = { 0 };
-	int started;
-
-	need(name);
-	saved_options(name, &o);
-	parse(&o, nopts, optv);		/* run's own come after, and win */
-	if (o.rm)
-		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
 
 	/* Only as docker start: with no PROGRAM, the image's own. With one,
 	 * it runs by itself, as docker exec does. */
-	if (o.entrypoint) {
-		if (*o.entrypoint)
-			add(&args, o.entrypoint);
+	if (o->entrypoint) {
+		if (*o->entrypoint)
+			add(&args, o->entrypoint);
 	} else if (!argc) {
 		read_args(file_of(name, "entrypoint"), &ep);
 		read_args(file_of(name, "cmd"), &cmd);
@@ -791,31 +1087,48 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		fail("no program given, and the image has no command");
 
 	env_set(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "");
-	if (getenv("TERM") && isatty(1))
+	if (tty)
+		env_set(&envv, xasprintf("TERM=%s", getenv("TERM") && isatty(1) ? getenv("TERM") : "xterm"), "");
+	else if (getenv("TERM") && isatty(1))
 		env_set(&envv, xasprintf("TERM=%s", getenv("TERM")), "");
 	if (!access(file_of(name, "env"), F_OK))
 		env_file(&envv, file_of(name, "env"));
-	for (int i = 0; i < o.env_files.n; i++)
-		env_file(&envv, o.env_files.v[i]);
-	for (int i = 0; i < o.env.n; i++)
-		env_set(&envv, o.env.v[i], "--env");
+	for (int i = 0; i < o->env_files.n; i++)
+		env_file(&envv, o->env_files.v[i]);
+	for (int i = 0; i < o->env.n; i++)
+		env_set(&envv, o->env.v[i], "--env");
 
-	const char *user = o.user ? o.user : read_line(file_of(name, "user"));
-	const char *dir = o.workdir ? o.workdir : read_line(file_of(name, "workdir"));
+	const char *user = o->user ? o->user : read_line(file_of(name, "user"));
+	const char *dir = o->workdir ? o->workdir : read_line(file_of(name, "workdir"));
 	for (int i = 0; i < args.n; i++)
-		field(&req, 'A', args.v[i]);
+		field(req, 'A', args.v[i]);
 	for (int i = 0; i < envv.n; i++)
-		field(&req, 'E', envv.v[i]);
-	field(&req, 'U', user ? user : "");
-	field(&req, 'W', dir ? dir : "");
-	if (req.len > SES_MAX)
-		fail("arguments and environment too long (%zu bytes, max %d)", req.len, SES_MAX);
+		field(req, 'E', envv.v[i]);
+	field(req, 'U', user ? user : "");
+	field(req, 'W', dir ? dir : "");
+	if (req->len > SES_MAX)
+		fail("arguments and environment too long (%zu bytes, max %d)", req->len, SES_MAX);
+}
+
+int env_run(const char *name, const struct opts *given, int nopts, char **optv,
+	    int argc, char **argv)
+{
+	struct opts o = { 0 };
+	struct buf req = { 0 };
+	int started, tty = isatty(0) && isatty(1);
+
+	need(name);
+	if (given->rm)
+		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
+	saved_options(name, &o);
+	parse(&o, nopts, optv);		/* run's own come after, and win */
+	build_request(name, &o, tty, argc, argv, &req);
 
 	int s = reach(name, &o, &started);
 	if (!started && (given->vols.n || given->ports.n || given->mem || given->no_net || given->set.n))
 		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
-	int status = attend(s, &req);
+	int status = attend(s, &req, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0, 1);
 	warn_if_full();
 	return status;
 }
@@ -844,7 +1157,7 @@ static void copy_file(const char *from, const char *to)
 /* What belongs to an environment that does not run. The image's name is last
  * in a backup: with it, all of it is there. */
 const char *const env_files[] = { "disk.ext4", "env", "workdir", "user", "entrypoint",
-	"cmd", "options", "image", NULL };
+	"cmd", "options", "id", "stopsignal", "image", NULL };
 
 static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
 {
@@ -859,6 +1172,17 @@ static void remove_dir(const char *dir)
 		fail("%s: %s", dir, strerror(errno));
 }
 
+/* Out of sight first, so that no run can find half of it. */
+void remove_env(const char *name)
+{
+	static int n;
+	char *old = xasprintf("%s/envs/.old-%d-%d", home(), (int)getpid(), n++);
+
+	if (rename(dir_of(name), old))
+		fail("%s: %s", name, strerror(errno));
+	remove_dir(old);
+}
+
 static char *making;		/* a half-made environment, removed if we fail */
 
 static void unmake(void)
@@ -870,8 +1194,28 @@ static void unmake(void)
 	}
 }
 
+/* A container made with --rm whose keeper was killed? */
+static void sweep_one(const char *name)
+{
+	struct opts o = { 0 };
+	struct state st = get_state(name);
+
+	/* Or killed just before it removed it; not one between the two halves
+	 * of a restart. */
+	if (!st.started || (st.finished && wall_ms() - st.finished < 60000) || is_up(name))
+		return;
+	saved_options(name, &o);
+	int l = o.rm ? lock(name, 0) : -1;
+	if (l >= 0) {
+		st = get_state(name);
+		if (st.started && (!st.finished || wall_ms() - st.finished >= 60000))
+			remove_env(name);
+		close(l);
+	}
+}
+
 /* Remove what commands that were killed have left: .new-PID, .old-PID-N. */
-static void sweep(void)
+void sweep(void)
 {
 	struct dirent *e;
 	DIR *d = opendir(xasprintf("%s/envs", home()));
@@ -882,6 +1226,8 @@ static void sweep(void)
 		if ((sscanf(e->d_name, ".new-%d", &pid) == 1 || sscanf(e->d_name, ".old-%d", &pid) == 1) &&
 		    pid > 0 && kill(pid, 0) && errno == ESRCH)
 			remove_dir(dir_of(e->d_name));
+		else if (env_exists(e->d_name) && is_container(e->d_name))
+			sweep_one(e->d_name);
 	}
 	if (d)
 		closedir(d);
@@ -903,6 +1249,20 @@ char *env_new_dir(void)
 /* The directory is complete: it becomes the environment NAME. */
 void env_named(char *tmp, const char *name)
 {
+	char *id = xasprintf("%s/id", tmp);
+
+	if (!access(id, F_OK)) {	/* a container; a copy needs an id of its own */
+		unsigned char b[32];
+		FILE *f;
+
+		arc4random_buf(b, sizeof(b));
+		unlink(id);
+		f = fopen(id, "w");
+		for (size_t i = 0; f && i < sizeof(b); i++)
+			fprintf(f, "%02x", b[i]);
+		if (!f || fprintf(f, "\n%lld\n", wall_ms()) < 0 || fclose(f))
+			fail("%s: %s", id, strerror(errno));
+	}
 	if (renamex_np(tmp, dir_of(name), RENAME_EXCL))
 		fail("%s: %s", name, errno == EEXIST ? "already exists" : strerror(errno));
 	making = NULL;
@@ -942,26 +1302,51 @@ long long size_option(const char *s, long long min)
 	return (long long)v & ~0xfffffLL;
 }
 
+static volatile sig_atomic_t interrupted;
+
+static void on_interrupt(int sig)
+{
+	interrupted = sig;
+}
+
 void prepare_disk(const char *mode, const char *disk)
 {
-	char *self = xasprintf("%s/linoxs", exe_dir());
+	char *self = xasprintf("%s/linoxs", exe_dir()), b[4096];
+	int p[2];
+	ssize_t n;
+
+	if (pipe(p))
+		fail("pipe: %s", strerror(errno));
 	pid_t pid = fork();
 	if (pid < 0)
 		fail("fork: %s", strerror(errno));
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDONLY);
 		dup2(null, 0);
-		dup2(2, 1);
+		/* Not our terminal: its console would set it up, and lose what
+		 * has been typed for the program that comes after this. */
+		dup2(p[1], 1);
+		dup2(p[1], 2);
+		close(p[0]);
+		close(p[1]);
 		execl(self, self, "run", "--no-net", "--no-cwd", "--root",
 		      xasprintf("%s/../guest/unpack-root", exe_dir()), "--disk", disk,
 		      "linoxs-unpack", mode, "/dev/ubda", (char *)NULL);
 		_exit(125);
 	}
 	int status;
-	void (*old)(int) = signal(SIGINT, SIG_IGN);	/* ends the child, and we clean up */
+	/* ^C ends the child, or comes too late to: either way we clean up */
+	void (*old)(int) = signal(SIGINT, on_interrupt);
+	close(p[1]);
+	while ((n = read(p[0], b, sizeof(b))) > 0 || (n < 0 && errno == EINTR))
+		if (n > 0)
+			(void)!write(2, b, (size_t)n);
+	close(p[0]);
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
 	signal(SIGINT, old);
+	if (interrupted)
+		exit(130);
 	if (status)
 		fail("preparing the disk failed");
 }
@@ -973,34 +1358,49 @@ static void save(FILE *f, const char *opt, const char *v)
 	fprintf(f, "%s\n%s\n", opt, v);
 }
 
-int env_create(int argc, char **argv)
+static void write_args(const char *path, const struct list *l)
 {
-	struct opts o = { 0 };
-	const char *name = name_and_options(argc, argv, &o,
-		"create NAME --image IMAGE [--size SIZE] [OPTIONS]");
+	unlink(path);		/* it may be a clone of the image's */
+	FILE *f = l->n ? fopen(path, "w") : NULL;
 
-	env_free_name(name);
-	if (!o.image)
-		fail("create needs --image IMAGE");
-	if (o.root || o.disk || o.rm)
-		fail("--root, --disk and --rm are not for create");
+	for (int i = 0; f && i < l->n; i++)
+		fwrite(l->v[i], 1, strlen(l->v[i]) + 1, f);
+	if (l->n && (!f || fclose(f)))
+		fail("%s: %s", path, strerror(errno));
+}
 
+/* Make an environment, or a CONTAINER. ENTRYPOINT, CMD: instead of the
+ * image's, or NULL. */
+void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
+	      const struct list *cmd)
+{
 	/* Check everything before the long part. */
 	struct list vabs = { 0 }, envv = { 0 };
-	volumes(&o.vols, &vabs);
-	for (int i = 0; i < o.env_files.n; i++)
-		env_file(&envv, o.env_files.v[i]);
-	for (int i = 0; i < o.env.n; i++)
-		env_set(&envv, o.env.v[i], "--env");
-	char *img = image_dir(o.image);
+	volumes(&o->vols, &vabs);
+	for (int i = 0; i < o->env_files.n; i++)
+		env_file(&envv, o->env_files.v[i]);
+	for (int i = 0; i < o->env.n; i++)
+		env_set(&envv, o->env.v[i], "--env");
+	char *img = image_dir(o->image);
 
 	char *tmp = env_new_dir();
 	static const char *const conf[] = { "env", "workdir", "user", "entrypoint", "cmd" };
 	for (size_t i = 0; i < sizeof(conf) / sizeof(*conf); i++)
 		copy_file(xasprintf("%s/%s", img, conf[i]), xasprintf("%s/%s", tmp, conf[i]));
 
+	if (container) {
+		copy_file(xasprintf("%s/stopsignal", img), xasprintf("%s/stopsignal", tmp));
+		if (entrypoint)
+			write_args(xasprintf("%s/entrypoint", tmp), entrypoint);
+		if (cmd)
+			write_args(xasprintf("%s/cmd", tmp), cmd);
+		FILE *id = fopen(xasprintf("%s/id", tmp), "w");	/* env_named fills it in */
+		if (id)
+			fclose(id);
+	}
+
 	FILE *f = fopen(xasprintf("%s/image", tmp), "w");
-	if (!f || fprintf(f, "%s\n", o.image) < 0 || fclose(f))
+	if (!f || fprintf(f, "%s\n", o->image) < 0 || fclose(f))
 		fail("%s: %s", tmp, strerror(errno));
 	f = fopen(xasprintf("%s/options", tmp), "w");
 	if (!f)
@@ -1010,28 +1410,38 @@ int env_create(int argc, char **argv)
 			volume_make(strndup(vabs.v[i], strcspn(vabs.v[i], ":")), NULL);
 		save(f, "-v", vabs.v[i]);
 	}
-	for (int i = 0; i < o.ports.n; i++)
-		save(f, "-p", o.ports.v[i]);
+	for (int i = 0; i < o->ports.n; i++)
+		save(f, "-p", o->ports.v[i]);
 	for (int i = 0; i < envv.n; i++)
 		save(f, "-e", envv.v[i]);
-	for (int i = 0; i < o.hosts.n; i++)
-		save(f, "--add-host", o.hosts.v[i]);
-	if (o.hostname)
-		save(f, "--hostname", o.hostname);
-	if (o.user)
-		save(f, "-u", o.user);
-	if (o.workdir)
-		save(f, "-w", o.workdir);
-	if (o.entrypoint)
-		save(f, "--entrypoint", o.entrypoint);
-	if (o.mem)
-		save(f, "-m", o.mem);
-	if (o.cpus)
-		save(f, "--cpus", o.cpus);
-	if (o.no_net)
+	for (int i = 0; i < o->hosts.n; i++)
+		save(f, "--add-host", o->hosts.v[i]);
+	if (o->hostname)
+		save(f, "--hostname", o->hostname);
+	if (o->user)
+		save(f, "-u", o->user);
+	if (o->workdir)
+		save(f, "-w", o->workdir);
+	if (o->entrypoint && !container)
+		save(f, "--entrypoint", o->entrypoint);
+	if (o->mem)
+		save(f, "-m", o->mem);
+	if (o->cpus)
+		save(f, "--cpus", o->cpus);
+	if (o->no_net)
 		fputs("--no-net\n", f);
-	for (int i = 0; i < o.set.n; i++) {
-		char *opt = xasprintf("--%s", o.set.v[i]), *v = strchr(opt, '=');
+	if (o->rm)
+		fputs("--rm\n", f);
+	if (o->interactive)
+		fputs("-i\n", f);
+	if (o->tty)
+		fputs("-t\n", f);
+	if (o->stop_signal)
+		save(f, "--stop-signal", o->stop_signal);
+	if (o->stop_timeout)
+		save(f, "--stop-timeout", o->stop_timeout);
+	for (int i = 0; i < o->set.n; i++) {
+		char *opt = xasprintf("--%s", o->set.v[i]), *v = strchr(opt, '=');
 
 		*v++ = 0;
 		if (!strcmp(opt, "--read-only"))
@@ -1052,12 +1462,34 @@ int env_create(int argc, char **argv)
 	struct stat st;
 	if (clonefile(xasprintf("%s/rootfs.ext4", img), disk, 0) || chmod(disk, 0600) || stat(disk, &st))
 		fail("%s: %s", disk, strerror(errno));
-	if (o.size) {
-		if (truncate(disk, (off_t)size_option(o.size, (long long)st.st_size)))
+	if (o->size) {
+		if (truncate(disk, (off_t)size_option(o->size, (long long)st.st_size)))
 			fail("%s: %s", disk, strerror(errno));
 	}
 	prepare_disk("--writable", disk);
+	if (container)
+		hold_signals(1);
 	env_named(tmp, name);
+}
+
+/* create NAME --image IMAGE, or docker's create [OPTIONS] IMAGE [PROGRAM] */
+int env_create(int argc, char **argv)
+{
+	struct opts o = { 0 };
+	int n = parse(&o, argc, argv), ours = o.image && !o.name;
+
+	for (int i = n; i < argc && !ours; i++)
+		ours = !o.name && (!strcmp(argv[i], "--image") || !strncmp(argv[i], "--image=", 8));
+	if (!ours)
+		return container_create(&o, argc - n, argv + n);
+
+	memset(&o, 0, sizeof(o));
+	const char *name = name_and_options(argc, argv, &o,
+		"create NAME --image IMAGE [--size SIZE] [OPTIONS]");
+	env_free_name(name);
+	if (o.root || o.disk || o.rm || o.detach || o.cidfile || o.name)
+		fail("--root, --disk, --rm, --detach, --cidfile and --name are not for create NAME");
+	env_make(name, &o, 0, NULL, NULL);
 	fprintf(stderr, "linoxs: created %s from %s\n", name, o.image);
 	return 0;
 }
@@ -1073,18 +1505,17 @@ int env_shell(int argc, char **argv)
 	return env_run(argv[n], &o, n, argv, 3, sh);
 }
 
-int env_start(int argc, char **argv)
+/* Keep it running, with no program in it. OPTV: options for this start. */
+void env_start_keep(const char *name, int nopts, char **optv)
 {
 	struct opts given = { 0 }, o = { 0 };
-	const char *name = name_and_options(argc, argv, &given, "start NAME");
 	struct buf b = { 0 };
 	struct ses_frame f;
 	int started;
 
-	need(name);
+	parse(&given, nopts, optv);
 	saved_options(name, &o);
-	int n = parse(&o, argc, argv);
-	parse(&o, argc - n - 1, argv + n + 1);
+	parse(&o, nopts, optv);
 	int s = reach(name, &o, &started);
 	if (!started && (given.vols.n || given.ports.n || given.mem || given.cpus || given.no_net))
 		fail("%s is already running: linoxs stop %s first", name, name);
@@ -1096,40 +1527,39 @@ int env_start(int argc, char **argv)
 		char *t = calloc(1, f.len + 1);
 		recv(s, t, f.len, MSG_WAITALL);
 		fputs(t, stderr);
-		return 125;
+		exit(125);
 	}
-	return 0;
+	close(s);
 }
 
-int env_stop(int argc, char **argv)
+/* Stop it and wait until its ports are free too. 0; -1: it did not run;
+ * 1: it has not stopped. */
+int env_stop_one(const char *name, uint32_t grace, struct ses_stop how)
 {
-	int bad = 0, started;
+	struct buf b = { 0 };
+	char c[256];
+	int started, s = reach(name, NULL, &started);
 
-	if (!argc)
-		fail("usage: linoxs stop NAME...");
-	for (int i = 0; i < argc; i++) {
-		need(argv[i]);
-		int s = reach(argv[i], NULL, &started);
-		if (s < 0) {
-			fprintf(stderr, "linoxs: %s is not running\n", argv[i]);
-			continue;
-		}
-		struct buf b = { 0 };
-		char c[256];
-		put_frame(&b, 0, S_STOP, 0, NULL, 0);
-		send_all(s, &b);
-		while (read(s, c, sizeof(c)) > 0)
-			;
-		close(s);
-		int l = lock(argv[i], 5000);	/* its ports are free too, then */
-		if (l < 0) {
-			fprintf(stderr, "linoxs: %s is still stopping\n", argv[i]);
-			bad = 1;
-		} else {
+	if (s < 0)
+		return -1;
+	/* Ours from before it goes: with --rm the name is gone after it. */
+	int l = open(file_of(name, "lock"), O_RDWR | O_CLOEXEC);
+	put_frame(&b, 0, S_STOP, grace, &how, sizeof(how));
+	send_all(s, &b);
+	while (read(s, c, sizeof(c)) > 0)
+		;
+	close(s);
+	for (int i = 0; l >= 0 && flock(l, LOCK_EX | LOCK_NB); i++) {
+		if (i == 500) {
+			fprintf(stderr, "linoxs: %s is still stopping\n", name);
 			close(l);
+			return 1;
 		}
+		usleep(10000);
 	}
-	return bad;
+	if (l >= 0)
+		close(l);
+	return 0;
 }
 
 /* Bytes that FILE does not share with a clone (macOS 10.15+), else all. */
@@ -1224,23 +1654,4 @@ const char *volume_users(const char *volume)
 	if (d)
 		closedir(d);
 	return users;
-}
-
-int env_rm(int argc, char **argv)
-{
-	if (!argc)
-		fail("usage: linoxs rm NAME...");
-	for (int i = 0; i < argc; i++)
-		need(argv[i]);
-	for (int i = 0; i < argc; i++) {
-		int l = env_lock(argv[i]);
-		/* Out of sight first, so that no run can find half of it. */
-		char *old = xasprintf("%s/envs/.old-%d-%d", home(), (int)getpid(), i);
-		if (rename(dir_of(argv[i]), old))
-			fail("%s: %s", argv[i], strerror(errno));
-		remove_dir(old);
-		close(l);
-		fprintf(stderr, "linoxs: removed %s\n", argv[i]);
-	}
-	return 0;
 }

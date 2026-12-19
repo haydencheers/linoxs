@@ -68,5 +68,5 @@ refuses them when the environment is already running.
 - `/run` and `/tmp` are on the disk and are kept, as in a stopped and
   restarted Docker container.
 - Terminal output makes two more hops than in a one-off run.
-- `linoxs run --image` stays a throwaway run; `--rm` is accepted and
-  changes nothing.
+- `linoxs run --image` stays a throwaway run unless it has `--name` or `-d`
+  (decision 0012).

@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* What env.c (environments, their keeper) and container.c (docker's words
+ * for them) share. */
+#ifndef LINOXS_ENV_H
+#define LINOXS_ENV_H
+
+#include <stdint.h>
+
+#include "cli.h"
+#include "../guest/init/session.h"
+
+char *file_of(const char *name, const char *file);
+char *dir_of(const char *name);
+void need(const char *name);
+long long now_ms(void);
+long long wall_ms(void);
+int lock(const char *name, int wait_ms);
+void put_frame(struct buf *b, uint32_t id, uint32_t type, uint32_t arg, const void *p, size_t len);
+void send_all(int s, struct buf *b);
+int reach(const char *name, const struct opts *o, int *started);
+int served(const char *name);		/* a connection to its keeper, or -1 */
+/* From when a container exists until someone looks after it, ^C waits. */
+void hold_signals(int on);
+void saved_options(const char *name, struct opts *o);
+void build_request(const char *name, const struct opts *o, int tty, int argc, char **argv, struct buf *req);
+int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int input);
+void sweep(void);
+void remove_env(const char *name);	/* we hold its lock, or are its keeper */
+void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
+	      const struct list *cmd);
+void env_start_keep(const char *name, int nopts, char **optv);
+int env_stop_one(const char *name, uint32_t grace, struct ses_stop how);
+
+/* A container's state: zero for what has not happened yet. */
+struct state {
+	long long started, finished;	/* ms since 1970 */
+	int status;
+};
+struct state get_state(const char *name);
+int is_up(const char *name);		/* does something hold its lock? */
+
+/* The output file: after each of these, LEN bytes */
+struct out_head {
+	int64_t ms;
+	uint32_t stream, len;
+};
+
+#endif

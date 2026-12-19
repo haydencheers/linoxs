@@ -21,9 +21,11 @@ enum {
 	O_VOLUME = 1, O_ENV, O_ENV_FILE, O_WORKDIR, O_USER, O_ENTRYPOINT,
 	O_PUBLISH, O_IMAGE, O_DISK, O_ROOT, O_MEM, O_CPUS, O_SIZE, O_MOUNT,
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
-	O_RESTART, O_SETTING, O_IGNORED_VALUE,
+	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
+	O_STOP_SIGNAL, O_STOP_TIMEOUT,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
+	O_INTERACTIVE, O_TTY,
 };
 
 static const struct {
@@ -45,10 +47,13 @@ static const struct {
 	{ "no-net", 0, O_NO_NET }, { "no-cwd", 0, O_NO_CWD },
 	{ "rm", 0, O_RM }, { "debug", 0, O_DEBUG }, { "help", 0, O_HELP },
 	{ "detach", 'd', O_DETACH },
-	/* Already so here: stdin is always passed on, a terminal is one when
-	 * ours is, init reaps, and the program is alone in its machine, with
-	 * all its rights. */
-	{ "interactive", 'i', O_IGNORED }, { "tty", 't', O_IGNORED },
+	/* These two matter to containers and exec. For run, stdin is always
+	 * passed on, and a terminal is one when ours is. */
+	{ "interactive", 'i', O_INTERACTIVE }, { "tty", 't', O_TTY },
+	{ "name", 0, O_NAME }, { "cidfile", 0, O_CIDFILE },
+	{ "stop-signal", 0, O_STOP_SIGNAL }, { "stop-timeout", 0, O_STOP_TIMEOUT },
+	/* Already so here: init reaps, and the program is alone in its
+	 * machine, with all its rights. */
 	{ "init", 0, O_IGNORED }, { "privileged", 0, O_IGNORED },
 	{ "quiet", 'q', O_IGNORED },
 	{ "sig-proxy", 0, O_SIG_PROXY },
@@ -60,14 +65,13 @@ static const struct {
 	{ "shm-size", 0, O_SETTING }, { "sysctl", 0, O_SETTING },
 	{ "ulimit", 0, O_SETTING }, { "umask", 0, O_SETTING },
 	{ "read-only", 0, O_READ_ONLY },
-	/* Names for docker's lists, which we do not keep. */
-	{ "name", 0, O_IGNORED_VALUE }, { "label", 'l', O_IGNORED_VALUE },
+	{ "label", 'l', O_IGNORED_VALUE },
 };
 #define N_TABLE (sizeof(table) / sizeof(*table))
 
 static void mount_option(struct opts *o, const char *spec);
 
-static void set(struct opts *o, int k, const char *shown, const char *v)
+static void set(struct opts *o, int k, const char *v)
 {
 	switch (table[k].what) {
 	case O_VOLUME: add(&o->vols, v); break;
@@ -117,9 +121,13 @@ static void set(struct opts *o, int k, const char *shown, const char *v)
 	case O_NO_CWD: o->no_cwd = 1; break;
 	case O_RM: o->rm = 1; break;
 	case O_DEBUG: o->debug = 1; break;
-	case O_DETACH:
-		fail("%s: not supported; to keep something running, use linoxs create "
-		     "and linoxs start", shown);
+	case O_DETACH: o->detach = 1; break;
+	case O_INTERACTIVE: o->interactive = 1; break;
+	case O_TTY: o->tty = 1; break;
+	case O_NAME: o->name = v; break;
+	case O_CIDFILE: o->cidfile = v; break;
+	case O_STOP_SIGNAL: signal_number(v); o->stop_signal = v; break;
+	case O_STOP_TIMEOUT: stop_seconds(v); o->stop_timeout = v; break;
 	case O_HELP: usage(); exit(0);
 	}
 }
@@ -156,7 +164,7 @@ int parse(struct opts *o, int argc, char **argv)
 					fail("%s needs a value", a);
 				v = argv[i];
 			}
-			set(o, (int)k, a, v);
+			set(o, (int)k, v);
 			continue;
 		}
 		/* -h alone asks for help; docker's -h NAME is --hostname */
@@ -171,7 +179,7 @@ int parse(struct opts *o, int argc, char **argv)
 			if (k == N_TABLE)
 				fail("unknown option -%c in %s (see linoxs run --help)", *c, a);
 			if (table[k].what > O_FLAGS) {
-				set(o, (int)k, a, NULL);
+				set(o, (int)k, NULL);
 				continue;
 			}
 			v = c[1] == '=' ? c + 2 : c + 1;
@@ -180,7 +188,7 @@ int parse(struct opts *o, int argc, char **argv)
 					fail("%s needs a value", a);
 				v = argv[i];
 			}
-			set(o, (int)k, a, v);
+			set(o, (int)k, v);
 			break;
 		}
 	}
@@ -342,6 +350,8 @@ static int ports_at(char **s, int *from, int *to)
 	return a >= 1 && b <= 65535 && a <= b;
 }
 
+const char *ports_file;		/* where publish() writes what it did */
+
 /* Listen on ADDR; port 0: a free one, stored in *port. -1 if not. */
 static int listen_on(const char *addr, int *port)
 {
@@ -387,6 +397,8 @@ static int listen_on(const char *addr, int *port)
  */
 void publish(const struct list *specs, struct list *udp, struct port *tcp, int *ntcp)
 {
+	FILE *said = ports_file ? fopen(ports_file, "w") : NULL;
+
 	*ntcp = 0;
 	for (int k = 0; k < specs->n; k++) {
 		const char *all = specs->v[k];
@@ -434,6 +446,8 @@ void publish(const struct list *specs, struct list *udp, struct port *tcp, int *
 				if (strchr(on, ':'))
 					fail("-p %s: UDP is for IPv4 addresses", all);
 				add(udp, xasprintf("%s:%d:%d/udp", on, port, g));
+				if (said)
+					fprintf(said, "%d/udp %s:%d\n", g, on, port);
 				continue;
 			}
 			if (*ntcp + 2 > MAX_TCP_PORTS)
@@ -442,7 +456,9 @@ void publish(const struct list *specs, struct list *udp, struct port *tcp, int *
 			if (fd < 0)
 				fail("cannot listen on %s:%d/tcp: %s", on, port, strerror(errno));
 			tcp[(*ntcp)++] = (struct port){ fd, g };
-			if (!hf)
+			if (said)
+				fprintf(said, strchr(on, ':') ? "%d/tcp [%s]:%d\n" : "%d/tcp %s:%d\n", g, on, port);
+			else if (!hf)
 				fprintf(stderr, "linoxs: port %d is at %s:%d\n", g, on, port);
 			/* "localhost" is ::1 as well, for many programs the first
 			 * they try. If another program has it, then not. */
@@ -454,4 +470,6 @@ bad:
 		fail("bad -p %s (want [[ADDR:]HOST:]GUEST[/tcp|/udp], HOST and GUEST "
 		     "a port or a range FROM-TO)", all);
 	}
+	if (said)
+		fclose(said);
 }

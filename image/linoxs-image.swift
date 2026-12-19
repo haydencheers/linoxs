@@ -20,7 +20,7 @@
 //   refs/ENCODED-REF        digests: the image's config, then its layers
 //   images/HEX/             one per config digest:
 //     rootfs.ext4           the layers, unpacked (mounted read-only)
-//     env workdir user entrypoint cmd    what linoxs run needs from the
+//     env workdir user entrypoint cmd stopsignal    what linoxs run needs from the
 //                           config, in the format of tools/m5/image-config.sh
 //
 // Layers are unpacked by a linoxs guest (guest/unpack/linoxs-unpack.c), so
@@ -273,7 +273,7 @@ struct Manifest: Decodable {
 struct ImageConfig: Decodable {
     struct Run: Decodable {
         let Env, Entrypoint, Cmd: [String]?
-        let WorkingDir, User: String?
+        let WorkingDir, User, StopSignal: String?
     }
     let architecture, os: String
     let config: Run?
@@ -528,6 +528,15 @@ struct Store {
         return dir
     }
 
+    /// For images stored before this was kept: from the config, still here.
+    func addStopSignal(_ dir: URL) {
+        let f = dir.appending(path: "stopsignal")
+        guard !fm.fileExists(atPath: f.path),
+              let d = try? Data(contentsOf: root.appending(path: "blobs/sha256/\(dir.lastPathComponent)")),
+              let c = try? JSONDecoder().decode(ImageConfig.self, from: d) else { return }
+        try? Data(((c.config?.StopSignal ?? "") + "\n").utf8).write(to: f, options: .atomic)
+    }
+
     /// Unpack the layers into DIR/rootfs.ext4 in a linoxs guest.
     func build(_ dir: URL, layers: [Digest], bytes: Int64, run: ImageConfig.Run?) throws {
         let me = URL(filePath: Bundle.main.executablePath!).resolvingSymlinksInPath().deletingLastPathComponent()
@@ -567,7 +576,7 @@ struct Store {
         try fm.removeItem(at: job)
 
         func put(_ name: String, _ text: String) throws { try Data(text.utf8).write(to: tmp.appending(path: name)) }
-        for s in (run?.Env ?? []) + [run?.WorkingDir ?? "", run?.User ?? ""] where s.contains("\n") {
+        for s in (run?.Env ?? []) + [run?.WorkingDir ?? "", run?.User ?? "", run?.StopSignal ?? ""] where s.contains("\n") {
             throw fail("the image's config has a setting with a line break: \(s.prefix(40))")
         }
         if let e = run?.Env, !e.isEmpty { try put("env", e.map { $0 + "\n" }.joined()) }
@@ -575,6 +584,7 @@ struct Store {
         if let u = run?.User, !u.isEmpty { try put("user", u + "\n") }
         if let e = run?.Entrypoint, !e.isEmpty { try put("entrypoint", e.map { $0 + "\0" }.joined()) }
         if let c = run?.Cmd, !c.isEmpty { try put("cmd", c.map { $0 + "\0" }.joined()) }
+        try put("stopsignal", (run?.StopSignal ?? "") + "\n")
         if rename(tmp.path, dir.path) != 0 && !fm.fileExists(atPath: dir.appending(path: "rootfs.ext4").path) {
             throw fail("\(dir.path): \(String(cString: strerror(errno)))")
         }
@@ -665,6 +675,7 @@ struct Main {
             case ("resolve", 2):
                 let r = try Reference(a[1])
                 if let d = store.lookup(r) {
+                    store.addStopSignal(d)
                     print(d.path)
                 } else {
                     print(try await store.add(r, from: Registry(r), pinned: r.digest).path)

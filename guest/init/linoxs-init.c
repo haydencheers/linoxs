@@ -763,6 +763,16 @@ static void forward(int sig)
 		kill(child, sig);
 }
 
+int report_fd = -1;		/* sessions.c: say here if the program cannot run */
+
+static void give_up(int status) __attribute__((noreturn));
+static void give_up(int status)
+{
+	if (report_fd >= 0)
+		(void)!write(report_fd, &(char){ (char)status }, 1);
+	_exit(status);
+}
+
 void become(char **argv, char **env, const char *user, const char *cwd)
 {
 	static struct ident id;
@@ -773,6 +783,9 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	for (int s = 1; s < 32; s++)
 		sigaction(s, &dfl, NULL);
 	setsid();
+	sigset_t none;
+	sigemptyset(&none);
+	sigprocmask(SIG_SETMASK, &none, NULL);
 	if (isatty(0))
 		ioctl(0, TIOCSCTTY, 1);
 	uerr = resolve_user(user, &id);
@@ -780,7 +793,7 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		fprintf(stderr, "linoxs: %s\n", uerr);
 		if (isatty(2))
 			tcdrain(2);
-		_exit(126);
+		give_up(126);
 	}
 	env = with_home(env, id.home);
 	if (cwd && chdir(*cwd ? cwd : id.home)) {
@@ -796,13 +809,13 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		fprintf(stderr, "linoxs: %s\n", uerr);
 		if (isatty(2))
 			tcdrain(2);
-		_exit(126);
+		give_up(126);
 	}
 	if (setgroups(id.ngroups, id.groups) || setgid(id.gid) ||
 	    setuid(id.uid)) {
 		fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
 			strerror(errno));
-		_exit(126);
+		give_up(126);
 	}
 	say("exec %s as %d:%d", argv[0], id.uid, id.gid);
 	exec_prog(argv, env);
@@ -841,7 +854,7 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	fflush(stderr);
 	if (isatty(2))
 		tcdrain(2);
-	_exit(e == ENOENT || e == ENOTDIR ? 127 : 126);
+	give_up(e == ENOENT || e == ENOTDIR ? 127 : 126);
 }
 
 int main(void)

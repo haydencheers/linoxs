@@ -31,6 +31,11 @@ void remove_env(const char *name);	/* we hold its lock, or are its keeper */
 void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
 	      const struct list *cmd);
 void env_start_keep(const char *name, int nopts, char **optv);
+/* apps.c: the Mac apps of linoxs apps */
+extern uint64_t programs_stamp;
+void apps_follow(const char *name);		/* after a session */
+void apps_renamed(const char *old, const char *name);
+void apps_removed(const char *dir);
 int env_stop_one(const char *name, uint32_t grace, struct ses_stop how);
 
 /* A container's state: zero for what has not happened yet. */

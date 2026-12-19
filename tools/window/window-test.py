@@ -212,6 +212,81 @@ def apps():
     check('and the next linoxs gui puts it right', plistlib.load(open(plist, 'rb'))['LinoxsProgram'] == ['thunar'])
 
 
+def spotlight():
+    """linoxs apps: all programs as Mac apps in a folder that Spotlight looks in (here: another one)"""
+    top = tmp + '/Linux'
+    os.environ['LINOXS_APPS'] = top
+    two = NAME + '-2'
+    ls = lambda name=NAME: sorted(os.listdir('%s/%s' % (top, name))) if os.path.isdir('%s/%s' % (top, name)) else []
+    info = lambda app, name=NAME: plistlib.load(open('%s/%s/%s.app/Contents/Info.plist' % (top, name, app), 'rb'))
+
+    linoxs('rm', '-f', two)
+    linoxs('apps', '--rm', NAME)
+    r = linoxs('apps', '-u', 'user', NAME)
+    a = ls()
+    check('linoxs apps makes an app for each program', r.returncode == 0 and
+          {'Files.app', 'Kate.app', 'Mousepad.app', 'Thunar File Manager.app'} <= set(a), (r.stderr, a))
+    check('but not for those without windows of their own', not [x for x in a if 'Vim' in x or 'Settings Daemon' in x], a)
+    check('signed, with their icons', all(
+        subprocess.run(['codesign', '-v', '%s/%s/%s' % (top, NAME, x)], capture_output=True).returncode == 0 for x in a) and
+        os.path.getsize('%s/%s/Kate.app/Contents/Resources/icon.icns' % (top, NAME)) > 1000)
+
+    linoxs('stop', NAME)
+    g = Launched('%s/%s/Mousepad.app' % (top, NAME))
+    a = g.until('Mousepad', 30)
+    check('one of them starts, with its environment stopped', 'Mousepad' in a, (a, g.said()))
+    g.do('close 0')
+    g.end()
+
+    linoxs('start', NAME)
+    before = open('%s/%s/Mousepad.app/Contents/Info.plist' % (top, NAME), 'rb').read()
+    g = Gui('mousepad', user='root')
+    g.until('Mousepad')
+    a = g.do('app')
+    g.do('close 0')
+    g.end()
+    check('linoxs gui uses the same app, and leaves its options', a.startswith(os.path.realpath(top)) and
+          before == open('%s/%s/Mousepad.app/Contents/Info.plist' % (top, NAME), 'rb').read(), a)
+
+    entry = '/usr/share/applications/linoxs-test.desktop'
+    r = linoxs('run', NAME, 'sh', '-c', "printf '[Desktop Entry]\\nType=Application\\nName=Just/Installed\\nExec=foot -a x\\n' >" + entry)
+    check('a program that is installed gets its app', 'Just-Installed.app' in ls() and '1 new' in r.stderr, (r.stderr, ls()))
+    r = linoxs('run', NAME, 'true')
+    check('nothing is done if nothing changed', r.stderr == '', r.stderr)
+    r = linoxs('run', NAME, 'rm', entry)
+    check('and loses it when it is removed', 'Just-Installed.app' not in ls() and '1 gone' in r.stderr, (r.stderr, ls()))
+
+    linoxs('stop', NAME)
+    linoxs('copy', NAME, two)
+    r = linoxs('apps', '-u', 'user', two)
+    a = ls(two)
+    check("another environment's has its name added", 'Kate (%s).app' % two in a and 'Kate.app' in ls(), (r.stderr, a))
+    linoxs('stop', two)
+    r = linoxs('rename', two, NAME + '-3')
+    a = ls(NAME + '-3')
+    check('renaming it renames them', 'Kate (%s-3).app' % NAME in a and not ls(two), (r.stderr, a))
+    g = Launched('%s/%s-3/Mousepad (%s-3).app' % (top, NAME, NAME))
+    a = g.until('Mousepad', 30)
+    check('and they still start', 'Mousepad' in a, (a, g.said()))
+    g.do('close 0')
+    g.end()
+    keep = tmp + '/left.app'
+    subprocess.run(['cp', '-cR', '%s/%s-3/Mousepad (%s-3).app' % (top, NAME, NAME), keep])
+    open('%s/%s-3/mine.txt' % (top, NAME), 'w').close()
+    linoxs('stop', NAME + '-3')
+    linoxs('rm', '-f', NAME + '-3')
+    check('removing it removes them, and nothing else', ls(NAME + '-3') == ['mine.txt'] and 'Kate.app' in ls(), ls(NAME + '-3'))
+    g = Launched(keep)
+    g.end()
+    check('one that was moved away says that its environment is gone', 'not there any more' in g.said(), g.said())
+    os.remove('%s/%s-3/mine.txt' % (top, NAME))
+    os.rmdir('%s/%s-3' % (top, NAME))
+    r = linoxs('apps', '--rm', NAME)
+    check('linoxs apps --rm removes them all', r.returncode == 0 and not os.path.exists(top), r.stderr)
+    del os.environ['LINOXS_APPS']
+    linoxs('start', NAME)
+
+
 def menus():
     """Programs' own menus in the Mac's menu bar: shared by Qt, by GTK itself, and by GTK's module"""
     for prog, name, bar, way in (
@@ -378,6 +453,7 @@ def main():
     g.end()
 
     apps()
+    spotlight()
     menus()
 
     g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')

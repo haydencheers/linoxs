@@ -229,6 +229,8 @@ extern int had_window;		/* one has been shown */
 NSDictionary *app_info(void);
 void app_become(const char *p, size_t len, NSData *icon, char **argv);
 void app_launch(int fd[3]);
+/* linoxs apps: make all of LIST, (W_APP's payload, icon) each */
+int apps_make(NSArray<NSArray<NSData *> *> *list, NSString *env, NSString *linoxs);
 NSString *app_failed(void);
 NSMenu *dock_menu(void);
 void dock_icon(NSData *file);	/* nil: the program has none */

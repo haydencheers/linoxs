@@ -11,6 +11,8 @@
  *   lock         held (flock) by everything that belongs to a running VM
  *   sock         the keeper's socket, while it runs
  *   log          the keeper's, kernel's and init's messages from this start
+ *   apps         its programs' Mac apps (window/app.m)
+ *   mac-apps     where linoxs apps has put them (apps.c)
  * and a container (decision 0012), which is an environment with a main
  * program, also:
  *   id           64 hex digits, then when it was made; says that it is one
@@ -1042,6 +1044,8 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 					credit += n;
 				} else if (f.type == S_EXIT) {
 					status = (int)f.arg;
+					if (f.len == sizeof(programs_stamp))
+						memcpy(&programs_stamp, p, f.len);
 				} else if (f.type == S_FAIL) {
 					restore_tty();
 					fwrite(p, 1, f.len, stderr);
@@ -1181,6 +1185,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	int status = attend(s, &req, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0, 1);
 	warn_if_full();
+	apps_follow(name);
 	return status;
 }
 
@@ -1276,6 +1281,7 @@ int env_gui(int argc, char **argv)
 	if (pid)
 		waitpid(pid, &st, 0);
 	warn_if_full();
+	apps_follow(name);
 	return status;
 }
 
@@ -1326,6 +1332,7 @@ void remove_env(const char *name)
 
 	if (rename(dir_of(name), old))
 		fail("%s: %s", name, strerror(errno));
+	apps_removed(old);
 	remove_dir(old);
 }
 

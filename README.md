@@ -60,6 +60,16 @@ with its own name and icon. "Keep in Dock" works: a click later starts the
 environment and the program. Its actions ("New Window" and others) are in the
 Dock's menu. `linoxs rm` removes the apps with the environment.
 
+To have all of an environment's programs in Spotlight and the Apps view, in
+`~/Applications/Linux`:
+
+```sh
+build/host/linoxs apps -u me dev
+```
+
+They follow what is installed and removed later, `linoxs rename` and `linoxs
+rm`. `linoxs apps --rm dev` takes them away again.
+
 Vulkan programs draw on the Mac's GPU (decision 0014) if the Mac has Homebrew's
 `mesa` and the environment has a Mesa with the Venus driver, as Debian 13's
 `mesa-vulkan-drivers`. GTK 4 programs do so by themselves. Without these, the

@@ -484,8 +484,11 @@ static int exec(int argc, char **argv)
 	if (s < 0)
 		fail("container %s is not running", name);
 	uint32_t flags = o.tty ? SES_TTY | SES_TTY_ERR : 0;
-	if (!o.detach)
-		return attend(s, &req, S_OPEN, flags, o.interactive);
+	if (!o.detach) {
+		int status = attend(s, &req, S_OPEN, flags, o.interactive);
+		apps_follow(name);
+		return status;
+	}
 
 	struct buf b = { 0 };
 	struct ses_frame f;
@@ -710,6 +713,7 @@ static int rename_(int argc, char **argv)
 	int l = env_lock(name);
 	if (renamex_np(dir_of(name), dir_of(w.v[1]), RENAME_EXCL))
 		fail("%s: %s", w.v[1], strerror(errno));
+	apps_renamed(name, w.v[1]);
 	close(l);
 	return 0;
 }

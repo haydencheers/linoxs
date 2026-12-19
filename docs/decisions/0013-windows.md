@@ -82,6 +82,33 @@ apps there. So linoxs makes one for each program (`window/app.m`):
 Two `linoxs gui` of one program are two processes, and two icons in the Dock
 (plan S.4: one session for all).
 
+### In Spotlight and the Apps view (20 Dec 2026)
+
+`linoxs apps NAME` makes the app for every program of an environment that has
+windows, run before or not, in `~/Applications/Linux/NAME`, where Spotlight
+looks (`cli/apps.c`). The hidden ones in `envs/NAME/apps` are then not used any
+more, but stay, as one may be in the Dock.
+
+- **Which programs:** the relay goes through the `.desktop` files, a user's own
+  before the system's. Left out are those that are hidden, for a terminal, for
+  one desktop only (`OnlyShowIn`), or whose program is not there. Programs that
+  know only X11 cannot be told apart: they get an app, and it fails (plan G.8).
+- **Options** given to `linoxs apps` (`-u`, `-e`) are kept for all its apps. A
+  later `linoxs gui` with others does not change them.
+- **Which environment:** each app has a random key, and so has the
+  environment's file `mac-apps`. So `linoxs rename` does no harm; it renames the
+  folder too. `linoxs rm` and `linoxs apps --rm` delete only apps with the key,
+  and the folder if nothing else is in it. An app that is left over says that
+  its environment has gone.
+- **Two environments with the same program:** Spotlight shows no folder, so the
+  second one's is "Files (NAME)".
+- **Packages:** at the end of each session the machine's init says what state
+  the system's folders of `.desktop` files are in. If that has changed, `linoxs
+  shell`, `run`, `exec` and `gui` bring the apps up to date when they end. A
+  program that a user installs for themself only needs `linoxs apps NAME` again.
+- 12 programs take 0.5 s the first time (one run, the environment stopped).
+  Spotlight had them about a second later.
+
 ## The menu bar
 
 Linux programs share their menus over D-Bus, in two ways, and hide their own

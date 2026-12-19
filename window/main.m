@@ -110,6 +110,29 @@ static void first_frames(char **argv)
 	app_become(p.bytes, p.length, icon, argv);
 }
 
+/* linoxs-window --apps ENVIRONMENT LINOXS, with the relay's list as its input */
+static int all_apps(char **argv)
+{
+	NSMutableArray *list = [NSMutableArray new];
+	struct win_frame f;
+
+	from_fd = 0;
+	for (;;) {
+		NSMutableArray *one = [NSMutableArray new];
+		for (uint32_t type = W_APP; type; type = type == W_APP ? W_ICON : 0) {
+			if (take(&f, sizeof(f)) || f.len > WIN_MAX || f.type != type)
+				return 1;	/* linoxs has said why */
+			if (type == W_APP && !f.len)
+				return apps_make(list, @(argv[2]), @(argv[3]));
+			NSMutableData *d = [NSMutableData dataWithLength:f.len];
+			if (f.len && take(d.mutableBytes, f.len))
+				return 1;
+			[one addObject:d];
+		}
+		[list addObject:one];
+	}
+}
+
 /* Over the list of windows, which macOS adds */
 static NSString *const new_window = @"New Window";
 NSMenu *dock_menu(void)
@@ -168,6 +191,8 @@ int main(int argc, char **argv)
 {
 	pthread_t t;
 
+	if (argc == 4 && !strcmp(argv[1], "--apps"))
+		@autoreleasepool { return all_apps(argv); }
 	BOOL app = app_info() != nil, launched = app && argc < 5;
 	if (argc < 5 && !app) {
 		fprintf(stderr, "linoxs-window is started by: linoxs gui NAME PROGRAM\n");

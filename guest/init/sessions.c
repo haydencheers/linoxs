@@ -173,6 +173,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		report_fd = rep[1];
 		serve_windows = !!(flags & SES_WINDOWS);
 		serve_gpu = !!(flags & SES_GPU);
+		serve_apps = !!(flags & SES_APPS);
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);
@@ -474,7 +475,8 @@ void serve_sessions(void)
 			int full = (s->fd[1] >= 0 && !s->credit[1]) || (s->fd[2] >= 0 && !s->credit[2]);
 			if (more && (full || now_ms() - s->exit_ms < 200))
 				continue;
-			send_frame(s->id, S_EXIT, (uint32_t)s->status, NULL, 0);
+			uint64_t stamp = programs_stamp();
+			send_frame(s->id, S_EXIT, (uint32_t)s->status, &stamp, sizeof(stamp));
 			for (int k = 0; k < 3; k++)
 				close_stream(s, k);
 			free(s->in);

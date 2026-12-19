@@ -774,7 +774,7 @@ static void give_up(int status)
 }
 
 /* Would exec_prog find PROG? */
-static int in_path(const char *prog, char **env)
+int in_path(const char *prog, char **env)
 {
 	const char *p = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 	char buf[4096];
@@ -837,6 +837,8 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 			strerror(errno));
 		give_up(126);
 	}
+	if (serve_apps)
+		list_apps(env);
 	if (serve_windows) {
 		/* Desktop programs talk to each other over D-Bus, and wait for
 		 * it if it is not there. Without a PROGRAM to run, its own

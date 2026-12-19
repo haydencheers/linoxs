@@ -451,6 +451,7 @@ static struct entry {
 		char *argv[MAX_WORDS + 1];
 	} a[1 + MAX_ACTIONS];		/* the first: the program itself */
 	int n;				/* of a; 0: there is no entry */
+	int elsewhere;			/* for a terminal, for one desktop, or its program is not there */
 } mine_is;
 
 static char **run_env;			/* the program's environment */
@@ -528,7 +529,7 @@ static void free_entry(struct entry *e)
 	memset(e, 0, sizeof(*e));
 }
 
-static int read_entry(const char *dir, const char *file, struct entry *e)
+static int read_entry(const char *dir, const char *file, struct entry *e, char **env)
 {
 	char path[1536], line[4096], order[1024] = "";
 	size_t n = strlen(file);
@@ -572,6 +573,9 @@ static int read_entry(const char *dir, const char *file, struct entry *e)
 			snprintf(e->categories, sizeof(e->categories), "%s", v);
 		else if (!strcmp(line, "Actions"))
 			snprintf(order, sizeof(order), ";%s;", v);
+		else if ((!strcmp(line, "Terminal") && !strcmp(v, "true")) || !strcmp(line, "OnlyShowIn") ||
+			 (!strcmp(line, "TryExec") && env && !in_path(v, env)))
+			e->elsewhere = 1;
 		else if ((!strcmp(line, "Type") && strcmp(v, "Application")) ||
 			 ((!strcmp(line, "NoDisplay") || !strcmp(line, "Hidden")) && !strcmp(v, "true")))
 			use = 0;
@@ -606,7 +610,7 @@ static void find_entry(char **argv)
 		DIR *at = opendir(path);
 		struct dirent *f;
 		while (at && (f = readdir(at))) {
-			if (read_entry(path, f->d_name, &e))
+			if (read_entry(path, f->d_name, &e, NULL))
 				continue;
 			int bad = fits(&e, argv);
 			/* The same each time, whatever the directory's order */
@@ -648,6 +652,71 @@ static void send_entry(void)
 	}
 	frame(W_APP, 0, 0, b, n);
 	send_named(e->icon);
+}
+
+/* ---- linoxs apps ---- */
+
+int serve_apps;				/* sessions.c: no program, but this */
+
+static void find_mine(char **env)
+{
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "HOME=", 5))
+			snprintf(mine, sizeof(mine), "%s/.local/share", *v + 5);
+}
+
+/* For each program with windows W_APP and W_ICON; an empty W_APP is the end.
+ * A user's own file comes before the system's of the same name. */
+void list_apps(char **env)
+{
+	char (*seen)[256] = NULL, path[1024];
+	size_t n = 0;
+
+	find_mine(env);
+	for (size_t d = 0; d < NSHARE; d++) {
+		snprintf(path, sizeof(path), "%s/applications", data[d]);
+		DIR *at = opendir(path);
+		struct dirent *f;
+		while (at && (f = readdir(at))) {
+			size_t i = 0;
+			while (i < n && strcmp(seen[i], f->d_name))
+				i++;
+			if (i < n || *f->d_name == '.')
+				continue;
+			void *more = realloc(seen, (n + 1) * sizeof(*seen));
+			if (!more)
+				_exit(1);
+			seen = more;
+			snprintf(seen[n++], sizeof(*seen), "%s", f->d_name);
+			if (read_entry(path, f->d_name, &mine_is, env))
+				continue;
+			if (!mine_is.elsewhere && in_path(mine_is.a[0].argv[0], env))
+				send_entry();
+			free_entry(&mine_is);
+		}
+		if (at)
+			closedir(at);
+	}
+	frame(W_APP, 0, 0, NULL, 0);
+	_exit(0);
+}
+
+/* Changes when a package brings or takes away a program. Never 0. */
+uint64_t programs_stamp(void)
+{
+	uint64_t h = 0xcbf29ce484222325;
+	char path[1024];
+	struct stat st;
+
+	for (size_t d = 1; d < NSHARE; d++) {
+		snprintf(path, sizeof(path), "%s/applications", data[d]);
+		if (stat(path, &st))
+			memset(&st, 0, sizeof(st));
+		h = (h ^ (uint64_t)st.st_ino) * 0x100000001b3;
+		h = (h ^ (uint64_t)st.st_mtim.tv_sec) * 0x100000001b3;
+		h = (h ^ (uint64_t)st.st_mtim.tv_nsec) * 0x100000001b3;
+	}
+	return h | 1;
 }
 
 /* As the program: no descriptor of ours, its output for the terminal */
@@ -1319,9 +1388,7 @@ char **start_windows(char **env, char **argv, int bus)
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
 		if (strcmp(defaults[i][0], "GTK_MODULES") || has_module())
 			env = with(env, defaults[i][0], defaults[i][1], 0);
-	for (char **v = env; *v; v++)
-		if (!strncmp(*v, "HOME=", 5))
-			snprintf(mine, sizeof(mine), "%s/.local/share", *v + 5);
+	find_mine(env);
 	if (bus)
 		env = start_bus(env);
 	run_env = env;

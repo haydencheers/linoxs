@@ -10,6 +10,9 @@
  *   LinoxsProgram   Exec of the program's .desktop file, whose name is LinoxsEntry
  *   LinoxsActions   the names of its actions, for the Dock's menu
  *   LinoxsCategories  is it a terminal?
+ *   LinoxsHome, LinoxsKey  only of those that linoxs apps puts where Spotlight
+ *                   looks: the store, and what names the environment there
+ *                   (its file mac-apps, cli/apps.c)
  *   LinoxsWindow    which linoxs-window it has a copy of; LinoxsIcon: which icon
  */
 #import "window.h"
@@ -89,33 +92,114 @@ static BOOL write_icns(NSData *picture, NSString *file)
 	return ok;
 }
 
-/* The app with this Info.plist in DIR, made or renewed if need be; nil: cannot */
-static NSString *make_app(NSString *dir, NSMutableDictionary *info, NSString *window, NSData *icon)
+static NSDictionary *info_in(NSString *app)
 {
-	NSFileManager *fm = NSFileManager.defaultManager;
+	return [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingString:@"/Contents/Info.plist"]];
+}
+
+/* A file name for the program, or nil */
+static NSString *file_name(NSDictionary *info)
+{
 	NSCharacterSet *bad = [NSCharacterSet characterSetWithCharactersInString:@"/:\n"];
 	NSString *name = [[info[@"CFBundleName"] componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"-"];
-	NSDictionary *old = nil;
-	NSString *app = nil;
 
 	while ([name hasPrefix:@"."])
 		name = [name substringFromIndex:1];
-	if (!name.length || name.length > 100)
-		return nil;
+	return name.length && name.length <= 100 ? name : nil;
+}
+
+/* Where linoxs apps has put ENV's: key, dir, options (an array). nil: nowhere,
+ * or the folder has been deleted. */
+static NSDictionary *published(NSString *env)
+{
+	NSString *all = [NSString stringWithContentsOfFile:[env stringByAppendingString:@"/mac-apps"]
+						  encoding:NSUTF8StringEncoding error:nil];
+	NSMutableDictionary *d = [@{ @"option": [NSMutableArray new] } mutableCopy];
+
+	for (NSString *line in [all componentsSeparatedByString:@"\n"]) {
+		NSRange at = [line rangeOfString:@" "];
+		if (!at.length)
+			continue;
+		NSString *k = [line substringToIndex:at.location], *v = [line substringFromIndex:at.location + 1];
+		if ([k isEqual:@"option"])
+			[d[k] addObject:v];
+		else
+			d[k] = v;
+	}
+	return d[@"key"] && d[@"dir"] && [NSFileManager.defaultManager fileExistsAtPath:d[@"dir"]] ? d : nil;
+}
+
+/* The apps in DIR with this key: their paths, by LinoxsEntry */
+static NSMutableDictionary<NSString *, NSString *> *those_in(NSString *dir, NSString *key)
+{
+	NSMutableDictionary *d = [NSMutableDictionary new];
+
+	for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) {
+		NSString *app = [NSString stringWithFormat:@"%@/%@", dir, f];
+		NSDictionary *i = [f hasSuffix:@".app"] ? info_in(app) : nil;
+		if ([i[@"LinoxsKey"] isEqual:key] && i[@"LinoxsEntry"])
+			d[i[@"LinoxsEntry"]] = app;
+	}
+	return d;
+}
+
+/* Where the program's app belongs, in ENV's own directory */
+static NSString *hidden_place(NSString *env, NSDictionary *info)
+{
+	NSString *name = file_name(info), *app = nil;
+
 	/* Two programs may have one name: the second gets its file's name too */
-	for (int i = 0; i < 2; i++) {
-		app = [NSString stringWithFormat:i ? @"%@/%@ (%@).app" : @"%@/%@.app", dir, name, info[@"LinoxsEntry"]];
-		old = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingString:@"/Contents/Info.plist"]];
+	for (int i = 0; i < 2 && name; i++) {
+		app = [NSString stringWithFormat:i ? @"%@/apps/%@ (%@).app" : @"%@/apps/%@.app", env, name, info[@"LinoxsEntry"]];
+		NSDictionary *old = info_in(app);
 		if (!old || [old[@"LinoxsEntry"] isEqual:info[@"LinoxsEntry"]])
 			break;
 	}
+	return app;
+}
+
+/* And in the folder of linoxs apps. Spotlight shows no folder: with a program
+ * of another environment that has the same name, ENV's name is added. OLD: where
+ * it is now, or nil; TAKEN: paths that others are about to get. */
+static NSString *open_place(NSString *dir, NSString *env, NSDictionary *info, NSString *old, NSMutableSet *taken)
+{
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSString *name = file_name(info), *up = dir.stringByDeletingLastPathComponent;
+	BOOL twice = NO;
+
+	if (!name || (old && [info_in(old)[@"CFBundleName"] isEqual:info[@"CFBundleName"]]))
+		return name ? old : nil;
+	for (NSString *d in [fm contentsOfDirectoryAtPath:up error:nil])
+		twice |= ![d isEqual:dir.lastPathComponent] &&
+			 [fm fileExistsAtPath:[NSString stringWithFormat:@"%@/%@/%@.app", up, d, name]];
+	for (int i = twice; i < 3; i++) {
+		NSString *app = i == 0 ? [NSString stringWithFormat:@"%@/%@.app", dir, name] :
+			[NSString stringWithFormat:@"%@/%@ (%@).app", dir, name, i == 1 ? env.lastPathComponent : info[@"LinoxsEntry"]];
+		if ([fm fileExistsAtPath:app] || [taken containsObject:app.lowercaseString])
+			continue;
+		[taken addObject:app.lowercaseString];
+		return app;
+	}
+	return nil;
+}
+
+/* The app at this place with this Info.plist, made or renewed if need be */
+static BOOL make_app(NSString *app, NSMutableDictionary *info, NSString *window, NSData *icon)
+{
+	static _Atomic int count;
+	NSFileManager *fm = NSFileManager.defaultManager;
+	NSDictionary *old = info_in(app);
+	NSString *dir = app.stringByDeletingLastPathComponent;
+
+	if (!app)
+		return NO;
 	NSMutableDictionary *same = [old mutableCopy];
 	[same removeObjectForKey:@"CFBundleIconFile"];
 	if ([same isEqual:info] && [fm isExecutableFileAtPath:[app stringByAppendingString:@"/Contents/MacOS/linoxs-window"]])
-		return app;
+		return YES;
 
 	/* Made beside it, then put in its place: never half of one */
-	NSString *tmp = [NSString stringWithFormat:@"%@/.new-%d", dir, getpid()];
+	NSString *tmp = [NSString stringWithFormat:@"%@/.new-%d-%d", dir, getpid(), count++];
 	NSString *c = [tmp stringByAppendingString:@"/Contents"];
 	[fm createDirectoryAtPath:[c stringByAppendingString:@"/MacOS"] withIntermediateDirectories:YES
 		attributes:@{ NSFilePosixPermissions: @0700 } error:nil];
@@ -132,46 +216,42 @@ static NSString *make_app(NSString *dir, NSMutableDictionary *info, NSString *wi
 	[fm removeItemAtPath:tmp error:nil];		/* after a swap: the old one */
 	if (ok)
 		utimes(app.fileSystemRepresentation, NULL);	/* so that the Finder looks at its icon again */
-	return ok ? app : nil;
+	return ok;
 }
 
-/*
- * Become the app of the program in P, W_APP's payload. ARGV, as from linoxs
- * gui: NAME FROM TO MEMORY, the environment's directory, linoxs, its options.
- * Returns if it cannot be: then there is a window without an app.
- */
-void app_become(const char *p, size_t len, NSData *icon, char **argv)
+static uint64_t hash(const void *p, NSUInteger n)	/* FNV-1a */
 {
-	NSMutableArray<NSString *> *s = [NSMutableArray new], *options = [NSMutableArray new];
-	char self[PATH_MAX];
-	uint32_t size = sizeof(self);
+	uint64_t h = 0xcbf29ce484222325;
 
-	for (size_t at = 0; at < len;) {
-		size_t n = strnlen(p + at, len - at);
-		NSString *x = [[NSString alloc] initWithBytes:p + at length:n encoding:NSUTF8StringEncoding];
+	for (const uint8_t *b = p; n--; b++)
+		h = (h ^ *b) * 0x100000001b3;
+	return h;
+}
+
+/* The Info.plist for W_APP's payload P, or nil. PUB: published(ENV) */
+static NSMutableDictionary *info_for(NSData *p, NSData *icon, NSString *env, NSString *linoxs,
+				     NSArray *options, NSDictionary *pub, NSString *window)
+{
+	NSMutableArray<NSString *> *s = [NSMutableArray new];
+	const char *b = p.bytes;
+
+	for (size_t at = 0; at < p.length;) {
+		size_t n = strnlen(b + at, p.length - at);
+		NSString *x = [[NSString alloc] initWithBytes:b + at length:n encoding:NSUTF8StringEncoding];
 		if (!x)
-			return;
+			return nil;
 		[s addObject:x];
 		at += n + 1;
 	}
 	NSUInteger words = s.count > 4 ? (NSUInteger)MAX(0, s[3].intValue) : 0;
-	if (!words || s.count < 4 + words || !argv[5] || !argv[6] || _NSGetExecutablePath(self, &size))
-		return;
-	for (char **a = argv + 7; *a; a++)
-		[options addObject:@(*a) ?: @""];
+	if (!words || s.count < 4 + words)
+		return nil;
 
-	uint64_t hash = 0xcbf29ce484222325;		/* FNV-1a: is it the same icon? */
-	const uint8_t *b = icon.bytes;
-	for (NSUInteger i = 0; i < icon.length; i++)
-		hash = (hash ^ b[i]) * 0x100000001b3;
-	uint64_t where = 0xcbf29ce484222325;
-	for (const char *c = argv[5]; *c; c++)
-		where = (where ^ (uint8_t)*c) * 0x100000001b3;
-
-	NSMutableString *ident = [NSMutableString stringWithFormat:@"linoxs.e%016llx.", where];
+	const char *e = env.UTF8String;
+	NSMutableString *ident = pub ? [NSMutableString stringWithFormat:@"linoxs.k%@.", pub[@"key"]] :
+		[NSMutableString stringWithFormat:@"linoxs.e%016llx.", hash(e, strlen(e))];
 	for (const char *c = s[0].UTF8String; *c; c++)
 		[ident appendFormat:@"%c", isalnum((unsigned char)*c) || *c == '.' ? *c : '-'];
-	NSString *window = [@(self) stringByResolvingSymlinksInPath];
 	NSMutableDictionary *info = [@{
 		@"CFBundleIdentifier": ident,
 		@"CFBundleName": s[1],
@@ -184,21 +264,100 @@ void app_become(const char *p, size_t len, NSData *icon, char **argv)
 		@"LSMinimumSystemVersion": @"26.0",
 		@"NSHighResolutionCapable": @YES,
 		@"NSPrincipalClass": @"NSApplication",
-		@"LinoxsCommand": @(argv[6]),
-		@"LinoxsOptions": options,
+		@"LinoxsCommand": linoxs,
+		@"LinoxsOptions": pub ? pub[@"option"] : options,
 		@"LinoxsProgram": [s subarrayWithRange:NSMakeRange(4, words)],
 		@"LinoxsActions": [s subarrayWithRange:NSMakeRange(4 + words, s.count - 4 - words)],
 		@"LinoxsEntry": s[0],
 		@"LinoxsCategories": s[2],
 		@"LinoxsWindow": stamp(window) ?: @"",
-		@"LinoxsIcon": [NSString stringWithFormat:@"%lu %016llx", (unsigned long)icon.length, hash],
+		@"LinoxsIcon": [NSString stringWithFormat:@"%lu %016llx", (unsigned long)icon.length, hash(icon.bytes, icon.length)],
 	} mutableCopy];
-	NSString *app = make_app([@(argv[5]) stringByAppendingString:@"/apps"], info, window, icon);
-	if (!app)
+	if (pub) {
+		info[@"LinoxsKey"] = pub[@"key"];
+		info[@"LinoxsHome"] = env.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+	}
+	return info;
+}
+
+static NSString *our_file(void)
+{
+	char self[PATH_MAX];
+	uint32_t size = sizeof(self);
+
+	return _NSGetExecutablePath(self, &size) ? nil : [@(self) stringByResolvingSymlinksInPath];
+}
+
+/*
+ * Become the app of the program in P, W_APP's payload. ARGV, as from linoxs
+ * gui: NAME FROM TO MEMORY, the environment's directory, linoxs, its options.
+ * Returns if it cannot be: then there is a window without an app.
+ */
+void app_become(const char *p, size_t len, NSData *icon, char **argv)
+{
+	NSMutableArray<NSString *> *options = [NSMutableArray new];
+	NSString *window = our_file();
+
+	if (!window || !argv[5] || !argv[6])
+		return;
+	for (char **a = argv + 7; *a; a++)
+		[options addObject:@(*a) ?: @""];
+	NSString *env = @(argv[5]);
+	NSDictionary *pub = published(env);
+	NSMutableDictionary *info = info_for([NSData dataWithBytes:p length:len], icon, env, @(argv[6]), options, pub, window);
+	if (!info)
+		return;
+	NSString *app = !pub ? hidden_place(env, info) :
+		open_place(pub[@"dir"], env, info, those_in(pub[@"dir"], pub[@"key"])[info[@"LinoxsEntry"]], [NSMutableSet new]);
+	if (!make_app(app, info, window, icon))
 		return;
 	char *exe = strdup([app stringByAppendingString:@"/Contents/MacOS/linoxs-window"].fileSystemRepresentation);
 	argv[0] = exe;
 	execv(exe, argv);
+}
+
+int apps_make(NSArray<NSArray<NSData *> *> *list, NSString *env, NSString *linoxs)
+{
+	NSDictionary *pub = published(env);
+	NSString *window = our_file(), *dir = pub[@"dir"];
+	NSMutableDictionary<NSString *, NSString *> *old = those_in(dir, pub[@"key"]);
+	NSMutableSet *taken = [NSMutableSet new];
+	NSMutableArray *infos = [NSMutableArray new], *places = [NSMutableArray new], *icons = [NSMutableArray new];
+	__block _Atomic int bad = 0;
+	int fresh = 0, gone = 0;
+
+	if (!pub || !window)
+		return 1;
+	/* The same names each time, whatever the order in Linux */
+	NSArray *sorted = [list sortedArrayUsingComparator:^(NSArray<NSData *> *a, NSArray<NSData *> *b) {
+		return (NSComparisonResult)MAX(-1, MIN(1, strcmp(a[0].bytes, b[0].bytes)));
+	}];
+	for (NSArray<NSData *> *one in sorted) {
+		NSMutableDictionary *info = info_for(one[0], one[1], env, linoxs, nil, pub, window);
+		if (!info)
+			continue;
+		NSString *was = old[info[@"LinoxsEntry"]], *app = open_place(dir, env, info, was, taken);
+		if (!app)
+			continue;
+		if ([was isEqual:app])
+			[old removeObjectForKey:info[@"LinoxsEntry"]];
+		fresh += !was;
+		[infos addObject:info];
+		[places addObject:app];
+		[icons addObject:one[1]];
+	}
+	dispatch_apply(infos.count, DISPATCH_APPLY_AUTO, ^(size_t i) {
+		@autoreleasepool { bad += !make_app(places[i], infos[i], window, icons[i]); }
+	});
+	for (NSString *entry in old) {
+		gone += ![[infos valueForKey:@"LinoxsEntry"] containsObject:entry];
+		[NSFileManager.defaultManager removeItemAtPath:old[entry] error:nil];
+	}
+	fprintf(stderr, "linoxs: %lu programs of %s are in %s (%d new, %d gone)\n", (unsigned long)infos.count,
+		env.lastPathComponent.UTF8String, dir.stringByAbbreviatingWithTildeInPath.UTF8String, fresh, gone);
+	if (bad)
+		fprintf(stderr, "linoxs: %d of them could not be made\n", bad);
+	return !!bad;
 }
 
 /* Started from the Dock or the Finder: a newer linoxs-window may be there */
@@ -229,6 +388,25 @@ static void renew(NSDictionary *info)
 	[fm removeItemAtPath:tmp error:nil];
 }
 
+/* Where is the environment of the app that we are? It may have another name
+ * now. nil: it has gone. */
+static NSString *my_env(NSDictionary *info)
+{
+	NSString *envs = [info[@"LinoxsHome"] stringByAppendingString:@"/envs"];
+
+	if (!info[@"LinoxsKey"])	/* HOME/envs/NAME/apps/X.app */
+		return NSBundle.mainBundle.bundlePath.stringByResolvingSymlinksInPath
+			.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+	for (NSString *e in [NSFileManager.defaultManager contentsOfDirectoryAtPath:envs error:nil]) {
+		NSString *env = [NSString stringWithFormat:@"%@/%@", envs, e];
+		NSString *all = [e hasPrefix:@"."] ? nil :
+			[NSString stringWithContentsOfFile:[env stringByAppendingString:@"/mac-apps"] encoding:NSUTF8StringEncoding error:nil];
+		if ([all hasPrefix:[NSString stringWithFormat:@"key %@\n", info[@"LinoxsKey"]]])
+			return env;
+	}
+	return nil;
+}
+
 /*
  * Start `linoxs gui` for the program, which is otherwise the one to start us.
  * It sends us the memory's descriptor. FD: from it, to it, memory (-1: it has
@@ -237,9 +415,7 @@ static void renew(NSDictionary *info)
 void app_launch(int fd[3])
 {
 	NSDictionary *info = app_info();
-	/* HOME/envs/NAME/apps/X.app: the environment may have another name now */
-	NSString *env = NSBundle.mainBundle.bundlePath.stringByResolvingSymlinksInPath
-		.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+	NSString *env = my_env(info);
 	NSString *home = env.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
 	NSMutableArray<NSString *> *a = [@[ info[@"LinoxsCommand"], @"gui" ] mutableCopy];
 	const char *argv[256] = { 0 };
@@ -248,6 +424,14 @@ void app_launch(int fd[3])
 	posix_spawnattr_t at;
 	char fds[64];
 
+	child_says = tmpfile();
+	fd[0] = fd[1] = fd[2] = -1;
+	if (!child_says)
+		return;
+	if (!env) {
+		fprintf(child_says, "Its Linux environment is not there any more.\n");
+		return;
+	}
 	renew(info);
 	[a addObjectsFromArray:info[@"LinoxsOptions"]];
 	[a addObject:env.lastPathComponent];
@@ -255,9 +439,7 @@ void app_launch(int fd[3])
 	for (NSString *x in a)
 		if (n < 255)
 			argv[n++] = x.UTF8String;
-	fd[0] = fd[1] = fd[2] = -1;
-	child_says = tmpfile();
-	if (!child_says || pipe(in) || pipe(out) || socketpair(AF_UNIX, SOCK_STREAM, 0, s))
+	if (pipe(in) || pipe(out) || socketpair(AF_UNIX, SOCK_STREAM, 0, s))
 		return;
 	setenv("LINOXS_HOME", home.fileSystemRepresentation, 1);
 	snprintf(fds, sizeof(fds), "%d %d %d", in[1], out[0], s[1]);

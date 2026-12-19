@@ -2,6 +2,7 @@
 #ifndef LINOXS_INIT_H
 #define LINOXS_INIT_H
 
+#include <stdint.h>
 #include <sys/types.h>
 
 void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -13,8 +14,11 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	__attribute__((noreturn));
 
 /* windows.c */
-extern int serve_windows, serve_gpu;
+extern int serve_windows, serve_gpu, serve_apps;
 char **start_windows(char **env, char **argv, int bus);
+void list_apps(char **env) __attribute__((noreturn));
+uint64_t programs_stamp(void);
+int in_path(const char *prog, char **env);
 
 /* Power off; STATUS becomes linoxs-vm's exit status. */
 void finish(int status) __attribute__((noreturn));

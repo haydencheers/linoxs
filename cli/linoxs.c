@@ -49,6 +49,9 @@ static const char *usage_text =
 	"       linoxs shell NAME        a shell in it\n"
 	"       linoxs gui [OPTIONS] NAME PROGRAM [ARGS...]\n"
 	"                                a program with windows, as windows of the Mac\n"
+	"       linoxs apps [OPTIONS] NAME    all its programs with windows as Mac apps,\n"
+	"                                for Spotlight: in ~/Applications/Linux, where\n"
+	"                                they follow what is installed; --rm: undo it\n"
 	"       linoxs ls                list them\n"
 	"       linoxs start NAME        keep it running until linoxs stop\n"
 	"       linoxs stop NAME...      end its programs and shut it down\n"
@@ -821,7 +824,7 @@ int main(int argc, char **argv)
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
-		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "ls", env_ls },
+		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd },
 	};

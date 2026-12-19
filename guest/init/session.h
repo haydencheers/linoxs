@@ -43,7 +43,8 @@ enum {
 	S_DATA,		/* arg: stream, 0-2 */
 	S_WINDOW,	/* arg: stream; payload: uint32_t, bytes used */
 	/* init -> client */
-	S_EXIT,		/* arg: exit status, 128+N for signal N */
+	S_EXIT,		/* arg: exit status, 128+N for signal N. Payload: uint64_t,
+			 * programs_stamp() */
 	S_READY,	/* init is up (to the keeper) */
 	/* client <-> keeper only */
 	S_HELLO,	/* keeper: this connection is being served */
@@ -69,6 +70,7 @@ enum {
 #define SES_HOLD_IN	16	/* keeper: stdin stays open whatever clients do */
 
 #define SES_GPU		64	/* with SES_WINDOWS: the Mac has linoxs-gpu */
+#define SES_APPS	128	/* no program: tell of all that have windows */
 #define SES_WINDOWS	32	/* stdin and stdout are for windows.h, not the program */
 
 /* S_SIGNAL's arg: the signal, and: */

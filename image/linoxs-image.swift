@@ -11,6 +11,8 @@
 //   linoxs-image list            list the store
 //   linoxs-image rm REF...       forget these names, then delete images and
 //                                blobs that no name uses any more
+//   linoxs-image login [-u USER] [-p PASSWORD | --password-stdin] [REGISTRY]
+//   linoxs-image logout [REGISTRY]     default: Docker Hub
 //
 // The store is $LINOXS_HOME, or ~/.linoxs:
 //
@@ -23,10 +25,13 @@
 //
 // Layers are unpacked by a linoxs guest (guest/unpack/linoxs-unpack.c), so
 // ownership, modes, case and whiteouts are a Linux kernel's business.
-// Registries: anonymous pulls only. Plain HTTP only for localhost.
+// Plain HTTP only for localhost. Logins are in the macOS keychain, or in the
+// file that LINOXS_LOGINS names (passwords readable in it; for tests, and
+// where there is no keychain).
 
 import CryptoKit
 import Foundation
+import Security
 
 struct Failure: Error { let text: String }
 
@@ -104,11 +109,147 @@ struct Reference {
         return n
     }
     var fileName: String { name.replacingOccurrences(of: "/", with: "%2F") }
-    var base: String {
+    var base: String { Self.api(registry) + repository }
+
+    static func isLocal(_ host: String?) -> Bool { host == "localhost" || host == "127.0.0.1" }
+    static func api(_ registry: String) -> String {
         let host = registry == "docker.io" ? "registry-1.docker.io" : registry
-        let bare = host.split(separator: ":")[0]
-        let scheme = bare == "localhost" || bare == "127.0.0.1" ? "http" : "https"
-        return "\(scheme)://\(host)/v2/\(repository)"
+        return (isLocal(String(host.split(separator: ":")[0])) ? "http" : "https") + "://\(host)/v2/"
+    }
+}
+
+// MARK: - Logins
+
+struct Login: Codable {
+    let user, password: String
+    var header: String { "Basic " + Data("\(user):\(password)".utf8).base64EncodedString() }
+}
+
+enum Logins {
+    static let file = ProcessInfo.processInfo.environment["LINOXS_LOGINS"].flatMap { $0.isEmpty ? nil : $0 }
+
+    private static func item(_ registry: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "linoxs registry login", kSecAttrAccount: registry]
+    }
+    private static func keychain(_ status: OSStatus) throws {
+        guard status != errSecSuccess else { return }
+        throw fail("macOS keychain: \(SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)")")
+    }
+    private static func readFile() throws -> [String: Login] {
+        guard FileManager.default.fileExists(atPath: file!) else { return [:] }
+        return try decode([String: Login].self, Data(contentsOf: URL(fileURLWithPath: file!)), file!)
+    }
+    /// Never readable by others, not even for a moment.
+    private static func writeFile(_ all: [String: Login]) throws {
+        let tmp = file! + ".\(getpid())"
+        unlink(tmp)
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw fail("\(tmp): \(String(cString: strerror(errno)))") }
+        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try h.write(contentsOf: JSONEncoder().encode(all))
+        try h.close()
+        guard rename(tmp, file!) == 0 else { throw fail("\(file!): \(String(cString: strerror(errno)))") }
+    }
+
+    static func get(_ registry: String) throws -> Login? {
+        if file != nil { return try readFile()[registry] }
+        var q = item(registry), out: CFTypeRef?
+        q[kSecReturnData] = true
+        let st = SecItemCopyMatching(q as CFDictionary, &out)
+        if st == errSecItemNotFound { return nil }
+        try keychain(st)
+        return try decode(Login.self, out as? Data ?? Data(), "saved login for \(registry)")
+    }
+
+    static func set(_ registry: String, _ login: Login) throws {
+        if file != nil {
+            var all = try readFile()
+            all[registry] = login
+            return try writeFile(all)
+        }
+        _ = try remove(registry)
+        var q = item(registry)
+        q[kSecAttrLabel] = "linoxs: \(registry)"
+        q[kSecValueData] = try JSONEncoder().encode(login)
+        try keychain(SecItemAdd(q as CFDictionary, nil))
+    }
+
+    static func remove(_ registry: String) throws -> Bool {
+        if file != nil {
+            var all = try readFile()
+            guard all.removeValue(forKey: registry) != nil else { return false }
+            try writeFile(all)
+            return true
+        }
+        let st = SecItemDelete(item(registry) as CFDictionary)
+        if st == errSecItemNotFound { return false }
+        try keychain(st)
+        return true
+    }
+
+    /// A registry's name as the user types it, also in Docker's old form
+    /// https://index.docker.io/v1/.
+    static func registry(_ s: String) throws -> String {
+        var h = Substring(s)
+        for p in ["https://", "http://"] where h.hasPrefix(p) { h = h.dropFirst(p.count) }
+        let name = String(h.prefix { $0 != "/" })
+        if ["docker.io", "index.docker.io", "registry-1.docker.io"].contains(name) { return "docker.io" }
+        guard name.range(of: "^[A-Za-z0-9.-]+(:[0-9]{1,5})?$", options: .regularExpression) != nil else {
+            throw fail("\(s): not a valid registry name")
+        }
+        return name
+    }
+
+    static func command(_ args: [String]) async throws {
+        var user, password, name: String?, stdin = false, i = 1
+        func value(_ o: String) throws -> String {
+            i += 1
+            guard i < args.count else { throw fail("login: \(o) needs a value") }
+            return args[i]
+        }
+        while i < args.count {
+            let a = args[i]
+            switch a {
+            case "-u", "--username": user = try value(a)
+            case "-p", "--password": password = try value(a)
+            case "--password-stdin": stdin = true
+            case _ where a.hasPrefix("--username="): user = String(a.dropFirst(11))
+            case _ where a.hasPrefix("--password="): password = String(a.dropFirst(11))
+            case _ where a.hasPrefix("-") || name != nil:
+                throw fail("usage: linoxs login [-u USER] [-p PASSWORD | --password-stdin] [REGISTRY]")
+            default: name = a
+            }
+            i += 1
+        }
+        let reg = try registry(name ?? "docker.io")
+        if stdin {
+            guard user != nil, password == nil else { throw fail("login: --password-stdin needs -u USER, and no -p") }
+            var d = try FileHandle.standardInput.readToEnd() ?? Data()
+            while d.last == 10 || d.last == 13 { d.removeLast() }
+            password = String(data: d, encoding: .utf8)
+        } else if password != nil {
+            note("a password on the command line can be seen by other programs; --password-stdin is safer")
+        } else if isatty(0) == 0 {
+            throw fail("login: no terminal to ask for the password; use --password-stdin")
+        }
+        if user == nil {
+            FileHandle.standardError.write(Data("User name for \(reg): ".utf8))
+            user = readLine()
+        }
+        if password == nil {
+            var buf = [CChar](repeating: 0, count: 8192)
+            guard readpassphrase("Password or access token: ", &buf, buf.count, RPP_REQUIRE_TTY) != nil else {
+                throw fail("login: no password")
+            }
+            password = String(cString: buf)
+        }
+        guard let u = user, let p = password, !u.isEmpty, !p.isEmpty, !u.contains(":") else {
+            throw fail("login: needs a user name and a password")
+        }
+        let login = Login(user: u, password: p)
+        try await Registry(try Reference("\(reg)/login/check")).verify(login)
+        try set(reg, login)
+        note("logged in to \(reg) as \(u)")
     }
 }
 
@@ -153,7 +294,8 @@ protocol Source {
 final class Registry: NSObject, Source, URLSessionTaskDelegate, @unchecked Sendable {
     let ref: Reference
     private let lock = NSLock()
-    private var token: String?
+    private var authorization: String?
+    private var login: Login?
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.httpAdditionalHeaders = ["User-Agent": "linoxs"]
@@ -174,49 +316,79 @@ final class Registry: NSObject, Source, URLSessionTaskDelegate, @unchecked Senda
                     newRequest: URLRequest) async -> URLRequest? {
         var n = newRequest
         if n.url?.scheme != "https" && task.originalRequest?.url?.scheme == "https" { return nil }
-        if n.url?.host != task.originalRequest?.url?.host { n.setValue(nil, forHTTPHeaderField: "Authorization") }
+        if n.url?.host != task.originalRequest?.url?.host || n.url?.port != task.originalRequest?.url?.port { n.setValue(nil, forHTTPHeaderField: "Authorization") }
         return n
     }
 
-    private func currentToken() -> String? { lock.withLock { token } }
-
     private func request(_ path: String) throws -> URLRequest {
-        guard let u = URL(string: "\(ref.base)/\(path)") else { throw fail("bad URL for \(ref.name)") }
+        try request(url: "\(ref.base)/\(path)", path)
+    }
+
+    private func request(url: String, _ path: String = "") throws -> URLRequest {
+        guard let u = URL(string: url) else { throw fail("bad URL for \(ref.name)") }
         var r = URLRequest(url: u)
         if path.hasPrefix("manifests/") { r.setValue(Self.accept, forHTTPHeaderField: "Accept") }
-        if let t = currentToken() { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        if let a = lock.withLock({ authorization }) { r.setValue(a, forHTTPHeaderField: "Authorization") }
         return r
     }
 
-    /// Answer a 401's `Bearer realm=...,service=...,scope=...` challenge.
-    private func authenticate(_ challenge: String) async throws {
+    /// Try a login, before it is saved.
+    func verify(_ l: Login) async throws {
+        login = l
+        let url = Reference.api(ref.registry)
+        let (_, r) = try await session.data(for: request(url: url))
+        guard let c = challenge(r) else {
+            guard (r as? HTTPURLResponse)?.statusCode == 200 else { return try check(r, "registry") }
+            return note("\(ref.registry) did not ask for a login, so this one is not checked")
+        }
+        try await authenticate(c, pull: false)
+        let (_, again) = try await session.data(for: request(url: url))
+        guard (again as? HTTPURLResponse)?.statusCode == 200 else { throw refused() }
+    }
+
+    private func refused() -> Failure { fail("\(ref.registry) refused the user name or password") }
+
+    /// Answer a 401's challenge: `Basic`, with the login itself, or
+    /// `Bearer realm=...,service=...,scope=...`, with a token from there.
+    private func authenticate(_ challenge: String, pull: Bool = true) async throws {
+        if login == nil { login = try Logins.get(ref.registry) }
+        if challenge.lowercased().hasPrefix("basic") {
+            guard let l = login else { throw fail("\(ref.registry) needs a login: linoxs login \(ref.registry)") }
+            return lock.withLock { authorization = l.header }
+        }
         var p: [String: String] = [:]
         let re = try NSRegularExpression(pattern: "([a-z_]+)=\"([^\"]*)\"")
         for m in re.matches(in: challenge, range: NSRange(challenge.startIndex..., in: challenge)) {
             p[String(challenge[Range(m.range(at: 1), in: challenge)!])] = String(challenge[Range(m.range(at: 2), in: challenge)!])
         }
         guard challenge.lowercased().hasPrefix("bearer"), let realm = p["realm"], var u = URLComponents(string: realm),
-              u.scheme == "https" || ref.base.hasPrefix("http:") else {
-            throw fail("\(ref.registry) needs a login, which linoxs does not support yet")
+              u.scheme == "https" || (u.scheme == "http" && ref.base.hasPrefix("http:") && Reference.isLocal(u.host)) else {
+            throw fail("\(ref.registry) asks for a kind of login that linoxs does not know")
         }
         var q = u.queryItems ?? []
         if let s = p["service"] { q.append(URLQueryItem(name: "service", value: s)) }
-        q.append(URLQueryItem(name: "scope", value: p["scope"] ?? "repository:\(ref.repository):pull"))
+        if pull { q.append(URLQueryItem(name: "scope", value: p["scope"] ?? "repository:\(ref.repository):pull")) }
         u.queryItems = q
         struct Token: Decodable { let token, access_token: String? }
-        let (d, r) = try await session.data(from: u.url!)
+        var ask = URLRequest(url: u.url!)
+        if let l = login { ask.setValue(l.header, forHTTPHeaderField: "Authorization") }
+        let (d, r) = try await session.data(for: ask)
+        let code = (r as? HTTPURLResponse)?.statusCode
+        if login != nil && (code == 401 || code == 403) {
+            throw pull ? fail("\(ref.registry) refused the saved login; linoxs login or logout \(ref.registry)") : refused()
+        }
         guard (r as? HTTPURLResponse)?.statusCode == 200,
               let t = try? JSONDecoder().decode(Token.self, from: d), let v = t.token ?? t.access_token else {
-            throw fail("\(ref.registry): no anonymous access to \(ref.repository)")
+            throw fail("\(ref.registry): no access to \(ref.repository) (HTTP \(code ?? 0)); it may need linoxs login \(ref.registry)")
         }
-        lock.withLock { token = v }
+        lock.withLock { authorization = "Bearer \(v)" }
     }
 
     private func check(_ r: URLResponse, _ what: String) throws {
         let code = (r as? HTTPURLResponse)?.statusCode ?? 0
         switch code {
         case 200: return
-        case 401, 403, 404: throw fail("\(ref.short): \(what) not found, or it needs a login (HTTP \(code))")
+        case 401, 403, 404: throw fail("\(ref.short): \(what) not found, or it needs \(login == nil ? "linoxs login \(ref.registry)" : "another login than \(login!.user)") (HTTP \(code))")
         case 429: throw fail("\(ref.registry): too many requests for now (HTTP 429); try again later")
         default: throw fail("\(ref.registry): HTTP \(code) for \(what)")
         }
@@ -482,6 +654,11 @@ struct Main {
     static func main() async {
         let a = Array(CommandLine.arguments.dropFirst())
         do {
+            if a.first == "login" { return try await Logins.command(a) }
+            if a.first == "logout" && a.count <= 2 {
+                let reg = try Logins.registry(a.count == 2 ? a[1] : "docker.io")
+                return note(try Logins.remove(reg) ? "logged out of \(reg)" : "not logged in to \(reg)")
+            }
             let store = try Store()
             try store.lock(exclusive: a.first == "rm")
             switch (a.first, a.count) {
@@ -505,7 +682,7 @@ struct Main {
             case ("list", 1):
                 try store.list()
             default:
-                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | rm REF...")
+                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | rm REF... | login | logout")
             }
         } catch let e as Failure {
             note(e.text)

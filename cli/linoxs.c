@@ -57,6 +57,9 @@ static const char *usage_text =
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"       linoxs rmi IMAGE...      remove images from the store\n"
+	"       linoxs login [-u USER] [--password-stdin] [REGISTRY]\n"
+	"                                for private images; saved in the macOS keychain\n"
+	"       linoxs logout [REGISTRY] (default for both: Docker Hub)\n"
 	"\n"
 	"Run a Linux arm64 program or a container image under linoxs.\n"
 	"\n"
@@ -795,7 +798,8 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
-			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi"))) {
+			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi") ||
+			  !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
 		char *helper = xasprintf("%s/linoxs-image", exe_dir());
 		if (!strcmp(argv[1], "images"))
 			argv[1] = "list";

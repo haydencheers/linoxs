@@ -41,9 +41,19 @@ and lookups share it.
 itself is trusted to the registry over HTTPS (plain HTTP only for
 localhost). The registry's token is not sent on to a redirect's host.
 
+**Logins** (added 19 Dec 2026). `linoxs login [-u USER] [--password-stdin]
+[REGISTRY]` tries the login, then saves it in the macOS keychain ("linoxs
+registry login"), and never in a file unless `LINOXS_LOGINS` names one:
+passwords are readable there, so that is for tests and for use without a
+keychain. The password goes to the registry, or to the token service that the
+registry names, over HTTPS (plain HTTP only between programs on this Mac).
+Docker's own saved logins are not read. linoxs is not signed with a
+developer's certificate, so after it was built anew macOS can ask whether it
+may use the saved login.
+
 ## Not done
 
-- Logins (private images). Only anonymous pulls.
+- `push`. Logins other than a name with a password or token.
 - Layers are kept after unpacking, so an image takes its compressed and its
   unpacked size until `linoxs rmi` removes it.
 - One ext4 file per image, not per layer: images that share layers share

@@ -28,7 +28,7 @@ M6 (in progress): container images, with no daemon. Images are kept in
 ```
 tools/guest/build-unpack.sh
 build/host/linoxs run -it debian:13 bash
-build/host/linoxs images          # also: pull, load, rmi
+build/host/linoxs images          # also: pull, load, rmi, login, logout
 build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... postgres:17
 ```
 

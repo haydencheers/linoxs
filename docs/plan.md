@@ -106,7 +106,7 @@ Exit: alpine, nginx, postgres and node images run unmodified with
 | 6.4 | Exit images | Claude | | done: alpine:3 (`apk add curl`, HTTPS), nginx:latest (300/300 requests through `-p`, clean shutdown), node:22 (workers, zlib, HTTP, WebAssembly, npm), pulled from Docker Hub by linoxs; postgres:17 from a local copy (server, `-p`, SQL, clean shutdown) |
 | 6.5 | 16 KiB sweep over popular images (`docs/m5-16k-compat.md`) | Claude | 6.4 | done: `tools/m6/sweep.sh`, 34 of 34 images pass; none has a page-size problem. MongoDB needed more address space: guest programs now get 127.5 TiB (was 1 TiB) |
 | 6.6 | Namespaces and cgroups; try stock runc (shared with B.2) | Claude | 6.3 | done: all namespaces, user namespaces included; cgroup v2 at /sys/fs/cgroup; stock runc 1.5.3 and dockerd run (`tools/m6/docker-test.sh` 8/8). Our own runs stay one VM per image, without extra namespaces |
-| 6.7 | Remove images and unused layers; registry logins | Claude | 6.1 | removal done (`linoxs rmi`); logins not started |
+| 6.7 | Remove images and unused layers; registry logins | Claude | 6.1 | done: `linoxs rmi`, `linoxs login` and `logout`. Tested against registries on this Mac that work as Docker Hub does (tokens) and that want the password itself (`tools/m6/login-test.sh`), not yet with a real account |
 
 ## P: performance comparison (owner, 19 Dec 2026; next after 6.6)
 

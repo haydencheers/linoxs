@@ -1,0 +1,65 @@
+# 0016: systemd in environments
+
+Status: **proposal, 20 Dec 2026** (plan S.1). To be agreed with the owner. Nothing
+is built; a trial by hand was made.
+
+## The question
+
+Our own init is process 1 in an environment and starts only what it is asked to.
+So `systemctl` does not work and packages' services do not start. systemd wants
+to be process 1 itself. Who gives way?
+
+**A. systemd is process 1**, and our session server (decision 0008) becomes one of
+its services. As on a real machine. But our init does what systemd knows nothing
+of: shared folders, volumes, published ports, the program's exit status, shutting
+down after the last program. That would have to be written again around it, and
+differently for each version of systemd. If systemd does not start, nobody can get
+in to repair it.
+
+**B. Our init stays process 1, and systemd runs in a process space of its own**
+(a PID namespace, as in a container). It sees itself as process 1. Programs that
+`run`, `shell`, `gui` and `ssh` start are put into that space.
+
+## Proposal: B
+
+- **An option, off by default:** `linoxs create dev --image fedora:43 --init
+  systemd`. Other environments, containers and one-off runs stay as they are, in
+  speed and memory too.
+- It starts with the environment, and programs wait until it is up. `linoxs start`
+  keeps it running, as today. Without `start` the environment still stops after the
+  last program, and its services with it.
+- `linoxs stop` asks systemd to shut down first, so that services end in order.
+- Our init masks what makes no sense here: loading modules, udev, consoles.
+- If the image has no systemd, `create` says so (Debian's and Ubuntu's images do
+  not have it: `apt-get install systemd-sysv dbus`).
+- If systemd fails to start, `linoxs shell` still works, outside of it, and says so.
+
+Later, in S.4: `shell` and `gui` become logins of the ordinary user (decision
+0008), so that all share one D-Bus and one `systemd --user`.
+
+## What the trial showed
+
+Debian 13 (systemd 257) and Fedora 43 (systemd 258), by hand in the way of B, with
+today's kernel and no change to linoxs:
+
+| | Debian 13 | Fedora 43 |
+|---|---|---|
+| `systemctl is-system-running` | `running` | `running` |
+| Start until then | 2.4 s, of which PostgreSQL's own start script 2.2 s; 0.17 s by systemd's count before it was installed | 0.25 s, with PostgreSQL |
+| Shutdown | 0.18 to 0.20 s | 0.08 to 0.09 s |
+| Memory more | 76 to 85 MiB, with PostgreSQL | 93 to 99 MiB, with PostgreSQL |
+
+Five runs each, alone on the M4 Pro with macOS 26.7.3, timed inside in steps of
+10 ms.
+
+Also working in both: PostgreSQL as a service, its data there after a shutdown and
+a new start of systemd; the journal; a timer; `logind` with a session for a user
+and `/run/user/501`. On Debian without masking one unit failed
+(`systemd-modules-load`).
+
+A login needs the class `user` (`XDG_SESSION_CLASS`), or systemd 258 takes it for
+a background job and starts no `systemd --user`. With it, that and the user's
+D-Bus ran in both.
+
+Not tried: Ubuntu, nginx and Docker as services, `gui` inside it, sleep and wake of
+the Mac, and an environment that is killed while services write.

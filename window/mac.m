@@ -889,10 +889,15 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 	if (!test_mode) {
 		if (pw)
 			[pw->window addChildWindow:window ordered:NSWindowAbove];
-		if (top)
+		if (top) {
+			static BOOL before;	/* the first one comes to the front, as any program's */
+			if (!before)
+				[NSApp activateIgnoringOtherApps:YES];
+			before = YES;
 			[window makeKeyAndOrderFront:nil];
-		else
+		} else {
 			[window orderFront:nil];
+		}
 	}
 	focus_check();
 	return self;
@@ -1243,6 +1248,7 @@ void mac_start(void)
  *   windows | shot N FILE | move N X Y | down [right] | up [right] |
  *   key MACKEY [shift] [cmd] [alt] | text: what the clipboard has |
  *   copy TEXT: put it there | scroll DY | size N W H | close N |
+ *   front: are we the active program, and has a window the keyboard? |
  *   number N: the Mac's, for screencapture |
  *   stats: pictures copied, MB, ms for that, windows drawn; since the last
  * Windows count from 0, the oldest. Each answers with a line. */
@@ -1310,6 +1316,8 @@ BOOL test_command(NSString *line)
 		if (focus)
 			send_selection(focus->client);
 		printf("ok\n");
+	} else if ([c isEqual:@"front"]) {
+		printf("%d %d\n", NSApp.isActive, focus != nil);
 	} else if ([c isEqual:@"number"] && win) {
 		printf("%ld\n", (long)win->window.windowNumber);
 	} else if ([c isEqual:@"stats"]) {

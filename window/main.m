@@ -148,8 +148,6 @@ int main(int argc, char **argv)
 		pthread_create(&t, NULL, reader, NULL);
 		if (test)
 			pthread_create(&t, NULL, tester, test);
-		if (!test_mode)
-			[NSApp activateIgnoringOtherApps:YES];
 		[NSApp run];
 	}
 	return 0;

@@ -71,6 +71,8 @@ Nautilus takes 7 s: it stops for that long to warn about it.
   cannot be wider or higher than 16384 pixels (Metal's limit).
 - linoxs-window can read all of its machine's memory. It is ours and runs as
   the owner, as the machine itself does.
-- Not yet seen on a real screen: the tests and measurements were made with
-  hidden windows, as the Mac was locked. Not tried, then: the Mac's own mouse
-  and keyboard events, moving and resizing by hand, full screen, the pointer.
+- Seen on the real screen: opening, coming to the front, menus, sizes, 60
+  frames a second (180 in 3 s, foot at 1200 x 800 at 2x, a 60 Hz display). Not
+  tried there yet: the Mac's own mouse and keyboard, moving and resizing by
+  hand, full screen, the pointer's shapes. The tests call the functions that
+  those events call.

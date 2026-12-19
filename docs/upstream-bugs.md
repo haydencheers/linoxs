@@ -413,6 +413,38 @@ thread takes 19.1 us instead of 24.4, a process 42.1 instead of 48.3.
 
 ---
 
+## 16. Mesa's Venus driver reads for ever when its connection ends
+
+**Project:** Mesa, the Vulkan driver for virtual machines ("Venus"), file
+`src/virtio/vulkan/vn_renderer_vtest.c`, function `vtest_read`. Version
+25.0.7 (Debian 13). **Found:** 20 Dec 2026, when a program asked for more GPU
+memory than there is. **Confirmed upstream:** in Debian's unchanged driver
+and by reading its code; newer versions were not looked at.
+
+**What goes wrong.** The driver can talk to the program that does the drawing
+over a socket. While it waits for an answer it reads from the socket until it
+has enough bytes. When the other end has gone, reading gives "0 bytes", which
+means that nothing will ever come. The driver does not know this case, and
+tries again at once, for ever.
+
+**Why it matters.** The Linux program hangs with one CPU core fully busy, in
+place of ending with "lost connection to rendering server", as the driver does
+for other errors.
+
+Two related gaps, which are how that way was meant and not bugs: there is no
+answer for "there is no memory", and the driver tells the program that it has
+memory before it knows.
+
+**What we do.** The relay (`guest/init/windows.c`) ends a program whose GPU
+connection was closed from the Mac's side, as Mesa would. And we do not close
+it for want of memory: the program gets an error when it maps the memory
+(`gpu/main.c`, `new_blob`).
+
+**How to see it.** `tools/gpu/gpu-test.sh`, with the `kill` in the relay's
+`W_GONE` taken out and `new_blob` returning -1: `draw ... full` never ends.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

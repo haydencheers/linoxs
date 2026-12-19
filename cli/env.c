@@ -52,6 +52,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../guest/init/windows.h"
 #include "env.h"
 
 #define DEFAULT_MEM "2G"
@@ -1187,6 +1188,17 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
  * (decision 0013). linoxs-window gets the session's stdin and stdout, over
  * which the program's Wayland connections come, and the machine's memory,
  * where its pictures are. */
+/* Is there what programs need to draw with the Mac's GPU? */
+static uint32_t gpu_flag(void)
+{
+	char *own = xasprintf("%s/linoxs-gpu", exe_dir());
+	const char *driver = getenv("LINOXS_GPU_DRIVER");
+	int have = !access(own, X_OK) && !access(driver ? driver : GPU_DRIVER, R_OK);
+
+	free(own);
+	return have ? SES_GPU : 0;
+}
+
 int env_gui(int argc, char **argv)
 {
 	struct opts given = { 0 }, o = { 0 };
@@ -1258,7 +1270,7 @@ int env_gui(int argc, char **argv)
 	close(to[0]);
 	close(from[1]);
 	signal(SIGPIPE, SIG_IGN);
-	int status = attend(s, &req, S_OPEN, SES_WINDOWS, 1), st;
+	int status = attend(s, &req, S_OPEN, SES_WINDOWS | gpu_flag(), 1), st;
 	close(0);
 	close(1);
 	if (pid)

@@ -25,6 +25,7 @@ t volume env LINOXS_HOME="$S" tools/env/volume-test.sh
 t backup env LINOXS_HOME="$S" tools/env/backup-test.sh
 t full env LINOXS_HOME="$S" tools/env/full-test.sh
 t window env LINOXS_HOME="$S" python3 tools/window/window-test.py
+t gpu env LINOXS_HOME="$S" tools/gpu/gpu-test.sh
 t watch env LINOXS_HOME="$S" python3 tools/watch/exit-test.py
 t watch-tools env LINOXS_HOME="$S" python3 tools/watch/tools-test.py
 wait

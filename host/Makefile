@@ -29,7 +29,7 @@ SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libs
 GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
 NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
 
-all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-window $(NET) $(TESTS)
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-window $(OUT)/linoxs-gpu $(NET) $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
@@ -39,7 +39,7 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 	@$(SIGN) $@ 2>/dev/null
 
 # The CLI: a separate program that links nothing from the host or kernel.
-$(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h
+$(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra $(filter %.c,$^) -lz -o $@
 
@@ -54,6 +54,32 @@ $(OUT)/linoxs-window: $(wildcard $(ROOT)/window/*) $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter -fobjc-arc $(filter %.m,$^) \
 		-framework Cocoa -framework Metal -framework QuartzCore -framework ImageIO -framework Carbon -o $@
+
+# The GPU for Linux programs (decision 0014): a separate program, of ours and
+# the parts of virglrenderer (MIT) that it needs. It loads the Mac's Vulkan
+# driver (brew install mesa) when it starts, so it builds without that.
+GPU     := $(ROOT)/gpu
+VIRGL   := $(GPU)/virglrenderer
+GPUGEN  := $(OUT)/gpu/gen/vkr_queue_gen.h
+GPUSRC  := $(wildcard $(VIRGL)/src/venus/*.c) $(VIRGL)/src/virgl_util.c $(wildcard $(VIRGL)/src/mesa/util/*.c)
+GPUOBJS := $(patsubst $(GPU)/%.c,$(OUT)/gpu/%.o,$(GPUSRC)) $(OUT)/gpu/main.o $(OUT)/gpu/vulkan.o
+GPUINC  := -include $(GPU)/config.h -I$(GPU) -I$(OUT)/gpu/gen $(addprefix -isystem $(VIRGL)/,src src/mesa \
+           src/mesa/pipe src/mesa/compat src/gallium/auxiliary src/venus include)
+
+$(GPUGEN): $(VIRGL)/src/venus/vkr_device_object.py $(VIRGL)/src/venus/vkr_device_object.json
+	@mkdir -p $(dir $@)
+	python3 -I $< -o $(dir $@) $(VIRGL)/src/venus/vkr_device_object.json
+
+$(OUT)/gpu/virglrenderer/%.o: $(VIRGL)/%.c $(GPUGEN)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -w -MMD -MP $(GPUINC) -c $< -o $@
+
+$(OUT)/gpu/%.o: $(GPU)/%.c $(GPUGEN)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -MMD -MP $(GPUINC) -c $< -o $@
+
+$(OUT)/linoxs-gpu: $(GPUOBJS)
+	$(CC) $(GPUOBJS) -o $@
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.
@@ -87,4 +113,4 @@ clean:
 	rm -rf $(OUT)
 
 .PHONY: all test gen clean
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(GPUOBJS:.o=.d)

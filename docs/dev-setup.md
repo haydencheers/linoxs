@@ -47,6 +47,10 @@ ARCH=um SUBARCH=arm64 LLVM=1 -j12`.
 - M2: `e2fsprogs` (`mkfs.ext4` for root images), an aarch64 cross toolchain or
   the Linux container for building kernel objects.
 
+- G.4 (done 20 Dec 2026): `brew install mesa`, for its Vulkan driver on Metal,
+  KosmicKrisp. Mesa 26.3.2 and 18 dependencies, about 1.8 GB, of which LLVM is
+  1.6. linoxs-gpu loads the driver when it runs; building needs nothing of it.
+
 ## The kernel source's disk
 
 The kernel source and the test roots are on a disk image of their own,

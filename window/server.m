@@ -23,6 +23,7 @@ static NSMutableDictionary<NSNumber *, void (^)(NSData *)> *pipes;
 }
 @end
 @implementation Buffer @end
+@implementation Params @end
 @implementation Positioner @end
 @implementation Source @end
 @implementation Region
@@ -464,9 +465,11 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "xdg_wm_base", WM_BASE, 5 }, { "zxdg_decoration_manager_v1", DECO_MANAGER, 1 },
 	{ "org_kde_kwin_server_decoration_manager", KDE_MANAGER, 1 }, { "wp_viewporter", VIEWPORTER, 1 },
 	{ "wp_cursor_shape_manager_v1", SHAPES, 1 }, { "xdg_activation_v1", ACTIVATION, 1 },
-	{ "gtk_shell1", GTK_SHELL, 1 },
+	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 3 },
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
+
+enum { AR24 = 0x34325241, XR24 = 0x34325258 };	/* DRM's names: BGRA, BGRX */
 
 static void send_output(Obj *o)
 {
@@ -605,6 +608,14 @@ static void bind_global(Client *c, struct args *a)
 	if (o->kind == SHM) {
 		event(o, 0, "u", 0);
 		event(o, 0, "u", 1);
+	} else if (o->kind == DMABUF) {
+		/* Rows one after another (modifier 0) is all that we can read */
+		event(o, 0, "u", AR24);
+		event(o, 0, "u", XR24);
+		if (version >= 3) {
+			event(o, 1, "uuu", AR24, 0, 0);
+			event(o, 1, "uuu", XR24, 0, 0);
+		}
 	} else if (o->kind == SEAT) {
 		event(o, 0, "u", 3);
 		if (version >= 2)
@@ -622,6 +633,34 @@ static NSRect rect(struct args *a)
 {
 	double x = I(a), y = I(a), w = I(a), h = I(a);	/* in this order */
 	return NSMakeRect(x, y, MAX(0, w), MAX(0, h));
+}
+
+/* A "dma-buf" here is the machine's memory like any other: linoxs-gpu has
+ * drawn into it, and its program has waited for that (decision 0014). */
+static void picture_of(Client *c, Params *p, Buffer *b, int w, int h, uint32_t format, uint32_t flags, BOOL now)
+{
+	BOOL ok = p->mem && !p->bad && !p->used && !flags && (format == AR24 || format == XR24) && w > 0 && h > 0 &&
+		  w <= 16384 && h <= 16384 && p->stride >= (uint32_t)w * 4 &&
+		  (size_t)p->offset + (size_t)p->stride * (size_t)h <= p->mem->size;
+
+	p->used = YES;
+	if (!ok) {
+		if (now)
+			refuse(c, p->oid, 7, @"a picture that cannot be shown");
+		else
+			event(p, 1, "");
+		return;
+	}
+	b->mem = p->mem;
+	b->offset = p->offset;
+	b->stride = (int)p->stride;
+	b->w = w;
+	b->h = h;
+	b->opaque = format == XR24;
+	if (!now) {
+		add(c, b, 0xff000000 + c->next_server_id++, BUFFER, 1);
+		event(p, 0, "o", b);
+	}
 }
 
 static void request(Client *c, Obj *o, int op, struct args *a)
@@ -705,6 +744,33 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 			c->waits = m;		/* nothing more from it until this is there */
 			channel_send(W_AGAIN, m->mid, 0, &z, 8);
 		}
+		return;
+	}
+
+	case ON(DMABUF, 1): NEW(Params, PARAMS); return;
+	case ON(PARAMS, 1): {
+		Params *p = (Params *)o;
+		Memory *m = take_fd(c);
+		uint32_t plane = U(a);
+		p->offset = U(a);
+		p->stride = U(a);
+		uint32_t hi = U(a), lo = U(a);
+		p->bad |= plane || p->mem || hi || lo || ![m isKindOfClass:Memory.class];
+		if (!p->bad)
+			p->mem = m;
+		return;
+	}
+	case ON(PARAMS, 2): {
+		int w = I(a), h = I(a);
+		uint32_t f = U(a), flags = U(a);
+		picture_of(c, (Params *)o, [Buffer new], w, h, f, flags, NO);
+		return;
+	}
+	case ON(PARAMS, 3): {
+		Buffer *b = NEW(Buffer, BUFFER);
+		int w = I(a), h = I(a);
+		uint32_t f = U(a), flags = U(a);
+		picture_of(c, (Params *)o, b, w, h, f, flags, YES);
 		return;
 	}
 
@@ -1073,7 +1139,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(TOUCH, 0): case ON(OUTPUT, 0): case ON(SHAPES, 0): case ON(SHAPE_DEVICE, 0): case ON(SOURCE, 1):
 	case ON(DEVICE, 2): case ON(OFFER, 2): case ON(WM_BASE, 0): case ON(POSITIONER, 0): case ON(XDG_SURFACE, 0):
 	case ON(TOPLEVEL, 0): case ON(POPUP, 0): case ON(DECO_MANAGER, 0): case ON(DECO, 0): case ON(KDE_DECO, 0):
-	case ON(ACTIVATION, 0):
+	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0):
 		break;
 	default:
 		a->bad = YES;

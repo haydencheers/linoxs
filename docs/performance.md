@@ -332,6 +332,25 @@ it in software; with the CPU's instructions for it (`lib/crc/um/crc32.h`)
 creating small files went from 56,000 to 146,000 per second, deleting them from
 74,000 to 382,000 (environment: 55,000 to 337,000).
 
+## Drawing on the Mac's GPU
+
+`tools/gpu/draw.c`: Vulkan without a window, 1920 x 1080, so the screen's rate
+does not limit it. Milliseconds for a frame (less is better), median of five
+runs of 300 frames (CPU: 30). M4 Pro, macOS 26.7.3, Mesa 26.3.2 on the Mac,
+Debian 13's 25.0.7 in an environment with 8 CPUs and 2 GB, 20 Dec 2026.
+
+| | Same program on the Mac itself | linoxs, GPU | linoxs, CPU (llvmpipe) |
+|---|---:|---:|---:|
+| A fractal (work for each pixel) | 0.460 | 0.473 | 15.95 |
+| A million triangles in one call | 1.306 | 1.412 | 63.0 |
+| 10,000 calls of 3 vertices | 4.638 | 6.00 | 36.3 (22.8 to 39.8) |
+| 64 x 64 that the CPU reads each time | 0.156 | 0.246 | 0.126 |
+
+The Mac's own column was measured earlier the same day than the others, also as a
+median of five. Commands cost something on their way to the Mac, so many small
+ones gain less (6 times the CPU's speed) than heavy ones (34 and 45 times). For
+a tiny picture that is read back at once the CPU is faster.
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

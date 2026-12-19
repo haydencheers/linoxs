@@ -34,7 +34,8 @@ enum {
 
 	/* From the Mac */
 	W_AGAIN,	/* memory `id` has grown to the size in the payload (uint64_t) */
-	W_CLOSE,	/* descriptor `id` is not needed any more */
+	W_CLOSE,	/* descriptor `id` is not needed any more; W_GPU_IDS: nor
+			 * any other that linoxs-gpu has asked for */
 	W_WRITE,	/* payload: for pipe `id`; none: close it */
 	/* A descriptor for client `arg`, with the next W_DATA for it: */
 	W_FILE,		/* a file with the payload as its contents */
@@ -57,6 +58,20 @@ enum {
 			 * None, from the machine: there is one */
 	W_ICON,		/* from the Mac: payload, an app_id. Back: its icon, a PNG
 			 * or SVG file; no payload: there is none */
+
+	/* For programs that draw with the GPU (gpu/main.c). Their connections
+	 * are clients too, of another socket; linoxs-window passes these on. */
+	W_GPU,		/* from the machine: id: a new client; arg: its process */
+	/* From the Mac. Descriptor `id` is from W_GPU_IDS: */
+	W_ALLOC,	/* make memory; payload: its size (uint64_t). Back: W_MEMORY */
+	W_GIVE,		/* `id` for client `arg`, with its next W_DATA; it stays */
+	W_EVENT,	/* a new eventfd for client `arg`, likewise */
+	W_SIGNAL,	/* make that readable, and forget it */
 };
+
+#define W_GPU_IDS 0xc0000000u
+
+/* Where Homebrew's mesa has its Vulkan driver on Metal. LINOXS_GPU_DRIVER: another */
+#define GPU_DRIVER "/opt/homebrew/opt/mesa/lib/libvulkan_kosmickrisp.dylib"
 
 #endif

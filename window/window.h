@@ -15,7 +15,8 @@
 enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEAT, OUTPUT, DATA_MANAGER,
 	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION, GTK_SHELL,
 	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
-	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE };
+	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE,
+	DMABUF, PARAMS };
 
 @interface Obj : NSObject { @public
 	uint32_t oid;
@@ -48,6 +49,14 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	size_t offset;
 	int w, h, stride;
 	BOOL opaque;
+}
+@end
+
+/* A picture that a GPU has drawn, as its program describes it */
+@interface Params : Obj { @public
+	Memory *mem;
+	uint32_t offset, stride;
+	BOOL bad, used;		/* not one that we can show */
 }
 @end
 
@@ -239,3 +248,6 @@ extern NSPasteboard *board;
 NSData *keymap(void);
 int linux_key(int mac);
 int is_text_key(int mac);	/* does Option make characters of it? */
+
+/* gpu.m: if this frame is for linoxs-gpu, pass it on and return YES */
+BOOL gpu_frame(const struct win_frame *f, const uint8_t *p);

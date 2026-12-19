@@ -68,6 +68,7 @@ enum {
 #define SES_QUIET	8	/* keeper: the client goes after S_STARTED */
 #define SES_HOLD_IN	16	/* keeper: stdin stays open whatever clients do */
 
+#define SES_GPU		64	/* with SES_WINDOWS: the Mac has linoxs-gpu */
 #define SES_WINDOWS	32	/* stdin and stdout are for windows.h, not the program */
 
 /* S_SIGNAL's arg: the signal, and: */

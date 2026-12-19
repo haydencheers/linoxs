@@ -60,6 +60,17 @@ with its own name and icon. "Keep in Dock" works: a click later starts the
 environment and the program. Its actions ("New Window" and others) are in the
 Dock's menu. `linoxs rm` removes the apps with the environment.
 
+Vulkan programs draw on the Mac's GPU (decision 0014) if the Mac has Homebrew's
+`mesa` and the environment has a Mesa with the Venus driver, as Debian 13's
+`mesa-vulkan-drivers`. Without them, and for OpenGL in windows so far, the CPU
+draws.
+
+```sh
+brew install mesa
+build/host/linoxs run dev apt-get install -y mesa-vulkan-drivers vulkan-tools
+build/host/linoxs gui -u me dev vkcube --wsi wayland
+```
+
 Programs' own menus are in the Mac's menu bar: those of Qt programs by
 themselves, those of most GTK 3 programs (Thunar) if the environment has the
 package `appmenu-gtk3-module`. Others, such as GNOME's, have none and get an

@@ -15,9 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -42,13 +44,14 @@ struct out {			/* bytes for a client, and descriptors with them */
 
 static struct client {
 	uint32_t id;
-	int fd;
+	int fd, gpu;		/* GPU: its bytes are for linoxs-gpu */
+	pid_t pid;
 	struct out *first, *last;
 	size_t waiting;
 	int held[MAX_FDS], nheld;	/* for its next W_DATA */
 } clients[MAX_CLIENTS];
 
-enum kind { MEMORY, PIPE_OUT, PIPE_IN };
+enum kind { MEMORY, PIPE_OUT, PIPE_IN, EVENT };
 static struct thing {		/* a descriptor with a number */
 	uint32_t id;
 	enum kind kind;
@@ -61,6 +64,7 @@ static struct thing {		/* a descriptor with a number */
 
 static uint32_t next_id = 1;
 static char dir[64];
+static int gpu_fd = -1;		/* the listening socket for Venus */
 
 static void put(const void *p, size_t n)
 {
@@ -905,6 +909,10 @@ static void handle(struct win_frame *f, char *p)
 		return;
 	}
 	case W_GONE:
+		/* Without its GPU a program cannot go on, and Mesa would end
+		 * it; but if it is reading, Mesa reads for ever. */
+		if (c && c->gpu && c->pid > 1)
+			kill(c->pid, SIGABRT);
 		if (c)
 			drop(c, 0);
 		return;
@@ -916,8 +924,43 @@ static void handle(struct win_frame *f, char *p)
 		}
 		return;
 	case W_CLOSE:
-		if (t)
+		if (f->id == W_GPU_IDS)
+			for (struct thing *n, *i = things; i; i = n) {
+				n = i->next;
+				if (i->id > W_GPU_IDS)
+					forget(i);
+			}
+		else if (t)
 			forget(t);
+		return;
+	case W_ALLOC: {
+		uint64_t size;
+		if (t || f->len != 8)
+			return;
+		memcpy(&size, p, 8);
+		int fd = memfd_create("linoxs-gpu", MFD_CLOEXEC);
+		if (fd >= 0 && ftruncate(fd, (off_t)size))
+			size = 0;
+		share(thing(f->id, MEMORY, fd), 0, size);
+		return;
+	}
+	case W_GIVE:
+		if (t && c)
+			hold(c, fcntl(t->fd, F_DUPFD_CLOEXEC, 3));
+		return;
+	case W_EVENT: {
+		int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+		if (t || fd < 0)
+			return;
+		thing(f->id, EVENT, fd);
+		hold(c, fcntl(fd, F_DUPFD_CLOEXEC, 3));
+		return;
+	}
+	case W_SIGNAL:
+		if (t && t->kind == EVENT) {
+			eventfd_write(t->fd, 1);
+			forget(t);
+		}
 		return;
 	case W_WRITE:
 		if (!t || t->kind != PIPE_OUT || t->last)
@@ -1026,6 +1069,12 @@ static void on_signal(int sig)
 static void serve(int listener, pid_t prog) __attribute__((noreturn));
 static void serve(int listener, pid_t prog)
 {
+	/* Each piece of the GPU's memory takes two descriptors */
+	struct rlimit many;
+	if (!getrlimit(RLIMIT_NOFILE, &many)) {
+		many.rlim_cur = many.rlim_max;
+		setrlimit(RLIMIT_NOFILE, &many);
+	}
 	static char in[sizeof(struct win_frame) + WIN_MAX];
 	size_t len = 0;
 	int status = -1, n_clients = 0, had = 0, waits = 0;
@@ -1038,7 +1087,7 @@ static void serve(int listener, pid_t prog)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	while (1) {
-		struct pollfd pf[3 + MAX_CLIENTS + 64];
+		struct pollfd pf[4 + MAX_CLIENTS + 64];
 		struct thing *at[64];
 		int n = 2, nt = 0, st;
 		pid_t p;
@@ -1063,8 +1112,9 @@ static void serve(int listener, pid_t prog)
 			}
 		int ib = n + nt;
 		pf[ib] = (struct pollfd){ .fd = bus_fd, .events = POLLIN };
+		pf[ib + 1] = (struct pollfd){ .fd = gpu_fd, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(ib + 1), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 2), status < 0 ? 1000 : 100) < 0)
 			continue;
 
 		if (pf[ib].revents) {
@@ -1103,20 +1153,23 @@ static void serve(int listener, pid_t prog)
 				n_clients--;
 			}
 		}
-		if (pf[1].revents) {
-			int s = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK), i;
+		for (int gpu = 0; gpu < 2; gpu++) {
+			if (!pf[gpu ? ib + 1 : 1].revents)
+				continue;
+			int s = accept4(gpu ? gpu_fd : listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK), i;
 			for (i = 0; i < MAX_CLIENTS && clients[i].fd >= 0; i++)
 				;
 			if (s >= 0 && i == MAX_CLIENTS) {
 				close(s);
 			} else if (s >= 0) {
-				clients[i] = (struct client){ .id = next_client++, .fd = s };
+				clients[i] = (struct client){ .id = next_client++, .fd = s, .gpu = gpu };
 				n_clients++;
 				had = 1;
 				struct ucred who = { 0 };
 				socklen_t wl = sizeof(who);
 				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
-				frame(W_CLIENT, clients[i].id, (uint32_t)who.pid, NULL, 0);
+				clients[i].pid = who.pid;
+				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, NULL, 0);
 			}
 		}
 		if (pf[0].revents) {
@@ -1158,7 +1211,7 @@ static int has_module(void)
 	return 0;
 }
 
-int serve_windows;	/* sessions.c: this program is for `linoxs gui` */
+int serve_windows, serve_gpu;	/* sessions.c: this program is for `linoxs gui` */
 
 /*
  * Make the socket and start serving it. Returns in a new process, which is to
@@ -1193,6 +1246,18 @@ char **start_windows(char **env, char **argv, int bus)
 	}
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		clients[i].fd = -1;
+	if (serve_gpu) {
+		/* Mesa's Vulkan driver for virtual machines, Venus, over the
+		 * socket that it has for tests (decision 0014) */
+		gpu_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+		snprintf(a.sun_path, sizeof(a.sun_path), "%s/gpu-0", dir);
+		if (gpu_fd < 0 || bind(gpu_fd, (struct sockaddr *)&a, sizeof(a)) || listen(gpu_fd, 16)) {
+			fprintf(stderr, "linoxs: %s: %s\n", a.sun_path, strerror(errno));
+			_exit(126);
+		}
+		env = with(env, "VN_DEBUG", "vtest", 0);
+		env = with(env, "VTEST_SOCKET_NAME", a.sun_path, 1);
+	}
 	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
 	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
 	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
@@ -1213,7 +1278,7 @@ char **start_windows(char **env, char **argv, int bus)
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd)
+			if (i != s && i != bus_fd && i != gpu_fd)
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

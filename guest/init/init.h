@@ -13,7 +13,7 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	__attribute__((noreturn));
 
 /* windows.c */
-extern int serve_windows;
+extern int serve_windows, serve_gpu;
 char **start_windows(char **env, char **argv, int bus);
 
 /* Power off; STATUS becomes linoxs-vm's exit status. */

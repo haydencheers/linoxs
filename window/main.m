@@ -55,7 +55,8 @@ static void *reader(void *unused)
 	struct win_frame f;
 
 	while (!take(&f, sizeof(f)) && f.len <= WIN_MAX && !take(b, f.len))
-		dispatch_sync(dispatch_get_main_queue(), ^{ @autoreleasepool { frame_in(&f, b); } });
+		if (!gpu_frame(&f, b))
+			dispatch_sync(dispatch_get_main_queue(), ^{ @autoreleasepool { frame_in(&f, b); } });
 	@autoreleasepool {
 		NSString *why = app_failed();
 		if (why && test_mode)

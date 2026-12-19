@@ -65,13 +65,39 @@ reachable. Published UDP ports are still the NAT's (libslirp hostfwd). When
 ports are published the guest starts with `net.ipv4.tcp_tw_reuse` = 1, as all
 these connections share one client address.
 
+## docker run's options (plan B.4)
+
+`docker run`'s command lines work with `linoxs run` unchanged where the
+table does not say otherwise; `tools/m6/docker-flags-test.sh` runs them. The
+first word is an environment if one has that name, else a program of this Mac
+if it is written as a path (`./x`, `/x`, or a path that exists), else an
+image, which is pulled if it is missing.
+
+| docker run | linoxs run |
+|---|---|
+| `--opt=value`, `-it`, `-eA=1`, `-p8080:80` | the same |
+| `-v HOST:GUEST[:ro]`, a directory or one file; `--mount type=bind`, `type=tmpfs`; `--tmpfs` | the same. `z`, `Z`, `cached`, `delegated`, `consistent` have no effect |
+| `-v NAME:GUEST`, `--mount type=volume` | refused: there are no named volumes. The reason: a directory of the Mac cannot keep Linux owners, which databases need. An environment keeps its data |
+| `-v GUEST` | accepted; the data goes where all changes go |
+| `-p [[ADDR:]HOST:]GUEST[/udp]`, ranges, `[::1]:` | the same, but without ADDR only this Mac can connect (127.0.0.1 and ::1); docker listens on all interfaces. UDP: IPv4 only, HOST needed. At most 64 TCP ports. A free port that was chosen is printed |
+| `-e`, `--env-file`, `-w`, `-u`, `--entrypoint`, `-h`, `--add-host`, `-m` | the same |
+| `--cpus 1.5` | whole CPUs, rounded up |
+| `--network none` | the same; other networks, `host` included, are refused |
+| `host.docker.internal` | the Mac, as in Docker Desktop |
+| `--rm` | accepted: a run of an image never keeps changes. Without it docker keeps the stopped container, and linoxs keeps nothing |
+| `-i`, `-t` | accepted. Input is always passed on, and the program has a terminal when linoxs has one |
+| `--init`, `--privileged`, `--cap-add`, `--shm-size`, `-q` | accepted: it is so already. The program is root in a machine of its own |
+| `--name`, `--label` | accepted, without effect: there is no list of containers |
+| `-d`, `--restart` | refused; `linoxs create` and `linoxs start` keep something running |
+| `--platform` | `linux/arm64` only |
+| `--pull` | `missing` only; `linoxs pull` fetches an image again |
+| anything else (`--cap-drop`, `--read-only`, `--ulimit`, ...) | refused, not ignored |
+
 ## Not done
 
 - The NAT links Homebrew's libslirp and glib dynamically, so
   `linoxs-net` runs only where they are installed. A distributable build
   would bundle or statically link them (licences: get advice first).
-- The NAT listens on 127.0.0.1 only for `-p`; there is no option to
-  publish on other interfaces yet.
 - UID/GID mapping on hostfs: the program runs as root and sees Mac files
   as owned by uid 501.
 - Several terminals at once: only the first gets window-size updates.

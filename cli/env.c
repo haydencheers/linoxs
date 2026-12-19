@@ -469,9 +469,10 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o)
 	 * takes its own lock on the file too. */
 	puts_(cmd, xasprintf(" ubd0d=%s LINOXS_ROOTDEV=/dev/ubda LINOXS_ROOTRW=1",
 			     file_of(name, "disk.ext4")));
-	add(&host, name);
+	add(&host, o->hostname ? o->hostname : name);
 	put_list(cmd, "LINOXS_NAME", &host);
 	put_list(cmd, "LINOXS_VOL", &vabs);
+	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
 }
 
 /* Start NAME's keeper, which owns LOCK_FD from now on. */
@@ -747,7 +748,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	saved_options(name, &o);
 	parse(&o, nopts, optv);		/* run's own come after, and win */
 	if (o.rm)
-		fail("--rm is for --image; an environment is removed with linoxs rm %s", name);
+		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
 
 	/* Only as docker start: with no PROGRAM, the image's own. With one,
 	 * it runs by itself, as docker exec does. */
@@ -892,6 +893,10 @@ int env_create(int argc, char **argv)
 		save(f, "-p", o.ports.v[i]);
 	for (int i = 0; i < envv.n; i++)
 		save(f, "-e", envv.v[i]);
+	for (int i = 0; i < o.hosts.n; i++)
+		save(f, "--add-host", o.hosts.v[i]);
+	if (o.hostname)
+		save(f, "--hostname", o.hostname);
 	if (o.user)
 		save(f, "-u", o.user);
 	if (o.workdir)

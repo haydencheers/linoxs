@@ -17,8 +17,8 @@ struct list {
 
 /* The options of run and create; a later one replaces or adds to an earlier. */
 struct opts {
-	struct list vols, env, env_files, ports;
-	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size;
+	struct list vols, env, env_files, ports, hosts;
+	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size, *hostname;
 	int no_cwd, debug, no_net, rm;
 };
 
@@ -40,6 +40,11 @@ char *image_dir(const char *image);
 int parse(struct opts *o, int argc, char **argv);
 /* Check -v options and make their host paths absolute. */
 void volumes(const struct list *vols, struct list *out);
+/* Listen for -p's TCP ports; UDP gets one specification for each UDP port. */
+#define MAX_TCP_PORTS 128	/* as os-linoxs/hostport.c */
+struct port { int fd, guest; };
+void publish(const struct list *specs, struct list *udp, struct port *tcp, int *ntcp);
+void usage(void);
 /* The start of every kernel command line: memory and initramfs. */
 void kernel_words(struct buf *cmd, const char *mem, const char *cpus);
 /* Start the network helper, then become linoxs-vm. KEEPER: our fds 0 and 1

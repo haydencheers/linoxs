@@ -62,8 +62,8 @@ try:
         s = socket.create_connection(("127.0.0.1", base), 10); s.settimeout(20)
         return s
     def sockets():
-        """Connections the VM holds on the Mac (not lsof's heading and the listening socket)."""
-        return -2 + len(subprocess.run(["lsof", "-nP", "-a", "-p", str(vm.pid), "-iTCP"], capture_output=True, text=True).stdout.splitlines())
+        """Connections the VM holds on the Mac (not lsof's heading and the listening sockets)."""
+        return sum("(LISTEN)" not in l for l in subprocess.run(["lsof", "-nP", "-a", "-p", str(vm.pid), "-iTCP"], capture_output=True, text=True).stdout.splitlines()[1:])
     s = connect(); s.sendall(b"R 3000000 5\n"); g.send(s, 3000000, 5); s.shutdown(socket.SHUT_WR)
     result(s.recv(10) == b"OK\n" and s.recv(10) == b"", "an answer arrives after the client has finished sending")
     s = connect(); s.sendall(b"R 3000000 5\n"); g.send(s, 100000, 5); s.shutdown(socket.SHUT_WR)

@@ -27,9 +27,9 @@ M6 (in progress): container images, with no daemon. Images are kept in
 
 ```
 tools/guest/build-unpack.sh
-build/host/linoxs run --image debian:13 bash
+build/host/linoxs run -it debian:13 bash
 build/host/linoxs images          # also: pull, load, rmi
-build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... --image postgres:17
+build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... postgres:17
 ```
 
 An environment is a Linux system that keeps its changes (decision 0008).

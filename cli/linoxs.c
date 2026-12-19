@@ -19,9 +19,7 @@
  */
 #include <errno.h>
 #include <limits.h>
-#include <arpa/inet.h>
 #include <mach-o/dyld.h>
-#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,8 +36,12 @@
 #define CMDLINE_MAX 4000	/* UML COMMAND_LINE_SIZE is 4096 */
 
 static const char *usage_text =
-	"usage: linoxs run [OPTIONS] [--] PROGRAM [ARGS...]\n"
-	"       linoxs run [OPTIONS] --image IMAGE [PROGRAM [ARGS...]]\n"
+	"usage: linoxs run [OPTIONS] IMAGE [PROGRAM [ARGS...]]\n"
+	"       linoxs run [OPTIONS] [--] ./PROGRAM [ARGS...]\n"
+	"\n"
+	"IMAGE is a container image, as in docker run; ./PROGRAM a Linux program\n"
+	"on this Mac. The options are docker run's where it has them, and take\n"
+	"its forms: --name=value, -it, -p8080:80.\n"
 	"\n"
 	"Environments: named Linux systems that keep their changes\n"
 	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
@@ -63,7 +65,10 @@ static const char *usage_text =
 	"create are kept for every run. PROGRAM is a path in the environment and\n"
 	"runs without the image's entrypoint (as docker exec).\n"
 	"\n"
-	"  -v, --volume HOST:GUEST[:ro]  make a host directory visible inside\n"
+	"  -v, --volume HOST:GUEST[:ro]  make a directory or file of the Mac visible\n"
+	"                                inside; also --mount type=bind,source=HOST,\n"
+	"                                target=GUEST[,readonly]\n"
+	"      --tmpfs GUEST[:OPTIONS]   an empty directory in memory\n"
 	"  -e, --env NAME[=VALUE]        set a variable for the program (NAME\n"
 	"                                alone: its value here, if set)\n"
 	"      --env-file FILE           variables from FILE, one NAME[=VALUE]\n"
@@ -76,9 +81,14 @@ static const char *usage_text =
 	"                                image's user, else root)\n"
 	"      --entrypoint PROGRAM      replace the image's entrypoint (\"\" for\n"
 	"                                none); drops the image's command\n"
-	"      --rm                      accepted with --image, which never keeps\n"
-	"                                changes, for docker's sake\n"
-	"      --image IMAGE             run a container image, e.g. alpine:3;\n"
+	"  -h, --hostname NAME           the host name inside\n"
+	"      --add-host NAME:ADDRESS   a line for /etc/hosts (host-gateway: the\n"
+	"                                Mac, which is also host.docker.internal)\n"
+	"      --rm, -i, -t, --init, --privileged, --name, --label, --cap-add,\n"
+	"      --shm-size                accepted for docker's sake: without effect,\n"
+	"                                as it is so already or has no meaning here\n"
+	"      --image IMAGE             the same as IMAGE as the first word, e.g.\n"
+	"                                alpine:3;\n"
 	"                                pulled if it is not in the store. The\n"
 	"                                current directory is not mounted, and\n"
 	"                                PROGRAM is a path in the image\n"
@@ -89,11 +99,13 @@ static const char *usage_text =
 	"                                tools/m5/image-config.sh) apply: its\n"
 	"                                variables, working directory, user,\n"
 	"                                entrypoint and command\n"
-	"  -p, --publish [ADDR:]HOST:GUEST[/tcp|/udp]\n"
-	"                                forward port HOST on ADDR (default\n"
-	"                                127.0.0.1; 0.0.0.0 = all interfaces)\n"
-	"                                to port GUEST inside, as docker -p\n"
-	"      --no-net                  no network (default: outbound access\n"
+	"  -p, --publish [[ADDR:]HOST:]GUEST[/tcp|/udp]\n"
+	"                                forward port HOST on ADDR (default: this\n"
+	"                                Mac only, not all interfaces as docker;\n"
+	"                                0.0.0.0 = all) to port GUEST inside; both\n"
+	"                                can be ranges, 8000-8010. Without HOST: a\n"
+	"                                free port\n"
+	"      --no-net, --network none  no network (default: outbound access\n"
 	"                                through a userspace NAT, linoxs-net)\n"
 	"  -m, --mem SIZE                guest memory (default 512M; 2G for an\n"
 	"                                environment)\n"
@@ -366,83 +378,7 @@ char *image_dir(const char *image)
 	return dir;
 }
 
-int parse(struct opts *o, int argc, char **argv)
-{
-	int i;
-
-	for (i = 0; i < argc; i++) {
-		const char *a = argv[i];
-#define VALUE() (i + 1 < argc ? argv[++i] : (fail("%s needs a value", a), ""))
-		if (!strcmp(a, "--")) {
-			i++;
-			break;
-		} else if (!strcmp(a, "-v") || !strcmp(a, "--volume")) {
-			add(&o->vols, VALUE());
-		} else if (!strcmp(a, "-e") || !strcmp(a, "--env")) {
-			add(&o->env, VALUE());
-		} else if (!strcmp(a, "--env-file")) {
-			add(&o->env_files, VALUE());
-		} else if (!strcmp(a, "-w") || !strcmp(a, "--workdir")) {
-			o->workdir = VALUE();
-		} else if (!strcmp(a, "-u") || !strcmp(a, "--user")) {
-			o->user = VALUE();
-		} else if (!strcmp(a, "--entrypoint")) {
-			o->entrypoint = VALUE();
-		} else if (!strcmp(a, "-p") || !strcmp(a, "--publish")) {
-			add(&o->ports, VALUE());
-		} else if (!strcmp(a, "--no-net")) {
-			o->no_net = 1;
-		} else if (!strcmp(a, "--no-cwd")) {
-			o->no_cwd = 1;
-		} else if (!strcmp(a, "--image")) {
-			o->image = VALUE();
-		} else if (!strcmp(a, "--disk")) {
-			o->disk = VALUE();	/* linoxs-image: a writable /dev/ubda */
-		} else if (!strcmp(a, "--root")) {
-			o->root = VALUE();
-		} else if (!strcmp(a, "-m") || !strcmp(a, "--mem")) {
-			o->mem = VALUE();
-		} else if (!strcmp(a, "--cpus")) {
-			o->cpus = VALUE();
-		} else if (!strcmp(a, "--size")) {
-			o->size = VALUE();
-		} else if (!strcmp(a, "--rm")) {
-			o->rm = 1;
-		} else if (!strcmp(a, "--debug")) {
-			o->debug = 1;
-		} else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
-			fputs(usage_text, stdout);
-			exit(0);
-		} else if (a[0] == '-') {
-			fail("unknown option %s (see linoxs run --help)", a);
-		} else {
-			break;
-		}
-#undef VALUE
-	}
-	return i;
-}
-
-void volumes(const struct list *vols, struct list *out)
-{
-	for (int v = 0; v < vols->n; v++) {
-		char *spec = strdup(vols->v[v]), *guest = strchr(spec, ':'), *opt;
-		if (!guest || !guest[1])
-			fail("--volume %s: want HOST:GUEST[:ro]", vols->v[v]);
-		*guest++ = 0;
-		opt = strchr(guest, ':');
-		if (opt && strcmp(opt, ":ro") && strcmp(opt, ":rw"))
-			fail("--volume %s: option must be ro or rw", vols->v[v]);
-		if (guest[0] != '/')
-			fail("--volume %s: guest path must be absolute", vols->v[v]);
-		char *h = absolute(spec);
-		if (strchr(h, ':'))
-			fail("--volume %s: host path contains ':'", vols->v[v]);
-		add(out, xasprintf("%s:%s", h, guest));
-	}
-}
-
-/* --cpus N. Docker takes fractions too ("1.5"); CPUs here are whole. */
+/* --cpus N. Docker takes shares of a CPU too ("1.5"): the next whole one. */
 static int cpu_count(const char *s)
 {
 	int n = 0, cores = 0;
@@ -450,10 +386,11 @@ static int cpu_count(const char *s)
 	char *end;
 
 	if (s) {
-		long v = strtol(s, &end, 10);
+		double d = strtod(s, &end);
+		long v = (long)d + (d > (long)d);
 
-		if (!*s || *end || v < 1 || v > 32)
-			fail("--cpus %s: want a whole number from 1 to 32", s);
+		if (!*s || *end || !(d > 0 && d <= 32))
+			fail("--cpus %s: want a number up to 32", s);
 		len = sizeof(cores);
 		if (!sysctlbyname("hw.logicalcpu", &cores, &len, NULL, 0) && v > cores)
 			fail("--cpus %s: this Mac has %d", s, cores);
@@ -489,60 +426,6 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
  * buffer is 32 KiB (os-linoxs/net.c).
  */
 #define NET_MTU 32752
-#define MAX_TCP_PORTS 64	/* as os-linoxs/hostport.c */
-
-/*
- * A published TCP port: listen on the Mac, for the guest kernel to accept
- * from (os-linoxs/hostport.c), so that the data does not pass through the
- * NAT. SPEC is [ADDR:]HOST:GUEST[/tcp]. Returns the socket, with *guest set,
- * or -1 for a UDP port, which is the NAT's.
- */
-static int listen_port(const char *spec, int *guest)
-{
-	struct sockaddr_in sa = { .sin_family = AF_INET };
-	char *s = strdup(spec), *proto = strchr(s, '/'), *last, *e1, *e2;
-	long hp, gp = 0;
-	int fd, one = 1;
-
-	if (proto) {
-		*proto++ = 0;
-		if (!strcmp(proto, "udp"))
-			return -1;
-		if (strcmp(proto, "tcp"))
-			goto bad;
-	}
-	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	/* ADDR: is present when there are two colons */
-	if ((last = strrchr(s, ':')) && last != strchr(s, ':')) {
-		*strchr(s, ':') = 0;
-		if (inet_pton(AF_INET, s, &sa.sin_addr) != 1)
-			goto bad;
-		s += strlen(s) + 1;
-	}
-	hp = strtol(s, &e1, 10);
-	if (e1 == s || *e1 != ':')
-		goto bad;
-	gp = strtol(e1 + 1, &e2, 10);
-	if (e2 == e1 + 1 || *e2 || hp < 1 || hp > 65535 || gp < 1 || gp > 65535)
-		goto bad;
-	sa.sin_port = htons(hp);
-	fd = socket(AF_INET, SOCK_STREAM, 0);
-	if (fd < 0)
-		fail("socket: %s", strerror(errno));
-	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) || listen(fd, SOMAXCONN)) {
-		char a[INET_ADDRSTRLEN];
-		fail("cannot listen on %s:%ld/tcp: %s",
-		     inet_ntop(AF_INET, &sa.sin_addr, a, sizeof(a)), hp,
-		     strerror(errno));
-	}
-	fcntl(fd, F_SETFD, FD_CLOEXEC);		/* not for the helper */
-	*guest = gp;
-	return fd;
-bad:
-	fail("bad -p %s (want [ADDR:]HOST:GUEST[/tcp|/udp], IPv4, no ranges)", spec);
-	return -1;
-}
 
 void boot(struct buf *cmd, const struct opts *o, int keeper)
 {
@@ -559,6 +442,8 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 	 * process that ends when we do (it watches our pid, which linoxs-vm
 	 * keeps: we exec it).
 	 */
+	if (o->no_net && o->ports.n)
+		fail("--publish needs the network, and --no-net or --network none turns it off");
 	if (!o->no_net) {
 		const char *e = getenv("LINOXS_NET_HELPER");
 		char *helper = e && *e ? strdup(e) : xasprintf("%s/linoxs-net", exe_dir());
@@ -573,13 +458,9 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 			fail("socketpair: %s", strerror(errno));
 		} else {
 			int big = 4 << 20, ntcp = 0;
-			int *tcp = calloc(o->ports.n + 1, sizeof(*tcp));
-			int *guest = calloc(o->ports.n + 1, sizeof(*guest));
-			for (int k = 0; k < o->ports.n; k++) {
-				tcp[k] = listen_port(o->ports.v[k], &guest[k]);
-				if (tcp[k] >= 0 && ++ntcp > MAX_TCP_PORTS)
-					fail("more than %d published TCP ports", MAX_TCP_PORTS);
-			}
+			static struct port tcp[MAX_TCP_PORTS];
+			struct list udp = { 0 };
+			publish(&o->ports, &udp, tcp, &ntcp);
 			for (int k = 0; k < 2; k++) {
 				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
 				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
@@ -605,11 +486,9 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 				add(&h, xasprintf("%d", NET_MTU));
 				add(&h, "--parent");
 				add(&h, xasprintf("%d", (int)parent));
-				for (int k = 0; k < o->ports.n; k++) {
-					if (tcp[k] >= 0)
-						continue;
+				for (int k = 0; k < udp.n; k++) {
 					add(&h, "-p");
-					add(&h, o->ports.v[k]);
+					add(&h, udp.v[k]);
 				}
 				add(&h, NULL);
 				setsid();	/* our ^C is for the program, not for it */
@@ -637,11 +516,9 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 				 sv[0], NET_MTU);
 			puts_(cmd, w);
 			const char *sep = " linoxs_ports=";
-			for (int k = 0; k < o->ports.n; k++) {
-				if (tcp[k] < 0)
-					continue;
-				fcntl(tcp[k], F_SETFD, 0);
-				snprintf(w, sizeof(w), "%s%d:%d", sep, tcp[k], guest[k]);
+			for (int k = 0; k < ntcp; k++) {
+				fcntl(tcp[k].fd, F_SETFD, 0);
+				snprintf(w, sizeof(w), "%s%d:%d", sep, tcp[k].fd, tcp[k].guest);
 				puts_(cmd, w);
 				sep = ",";
 			}
@@ -664,19 +541,41 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 	fail("%s: %s", vm, strerror(errno));
 }
 
-/* Does W name an environment, where a PROGRAM could stand? */
-static int names_env(const struct opts *o, const char *w)
+/* Does a volume bring a directory of the default PATH? */
+static int brings_programs(const struct list *vols)
 {
-	if (o->root || o->image || o->disk || strchr(w, '/'))
-		return 0;
-	if (env_exists(w))
-		return 1;
-	/* Without a root there is no PATH to find a bare name in, unless
-	 * volumes bring one. */
-	if (!o->vols.n)
-		fail("no environment called %s (see linoxs ls); a program of this Mac's "
-		     "is given with its path, e.g. ./%s", w, w);
+	static const char *const path[] = { "/usr/local/sbin", "/usr/local/bin", "/usr/sbin",
+		"/usr/bin", "/sbin", "/bin", "/usr", "/usr/local" };
+
+	for (int i = 0; i < vols->n; i++) {
+		const char *g = strchr(vols->v[i], ':');
+		for (size_t k = 0; g && k < sizeof(path) / sizeof(*path); k++) {
+			size_t n = strlen(path[k]);
+			if (!strncmp(g + 1, path[k], n) && (!g[1 + n] || g[1 + n] == ':'))
+				return 1;
+		}
+	}
 	return 0;
+}
+
+/*
+ * The first word, W, when no --image or root is given: a program of this
+ * Mac has a path that exists or looks like one (./x, /x); anything else is
+ * an image, as in docker run. (An environment comes before both.)
+ */
+static int names_image(const struct opts *o, const char *w)
+{
+	if (o->root || o->image || o->disk || w[0] == '/' || !strncmp(w, "./", 2) ||
+	    !strncmp(w, "../", 3))
+		return 0;
+	if (strchr(w, '/'))
+		return access(w, F_OK) != 0;
+	return !brings_programs(&o->vols);
+}
+
+void usage(void)
+{
+	fputs(usage_text, stdout);
 }
 
 static int run(int argc, char **argv)
@@ -684,16 +583,22 @@ static int run(int argc, char **argv)
 	struct opts o = { 0 };
 	struct list args = { 0 };
 	int i = parse(&o, argc, argv);
-	const char *root = o.root, *workdir = o.workdir, *user = o.user, *image = o.image, *disk = o.disk;
-	int no_cwd = o.no_cwd;
-
 	if (o.size)
 		fail("--size is for linoxs create");
 	/* After "--" it is a PROGRAM */
-	if (i < argc && !(i && !strcmp(argv[i - 1], "--")) && names_env(&o, argv[i]))
-		return env_run(argv[i], &o, i, argv, argc - i - 1, argv + i + 1);
+	if (i < argc && !(i && !strcmp(argv[i - 1], "--"))) {
+		const char *w = argv[i];
+		if (!o.root && !o.image && !o.disk && !strchr(w, '/') && env_exists(w))
+			return env_run(w, &o, i, argv, argc - i - 1, argv + i + 1);
+		if (names_image(&o, w)) {
+			o.image = w;
+			i++;
+		}
+	}
+	const char *root = o.root, *workdir = o.workdir, *user = o.user, *image = o.image, *disk = o.disk;
+	int no_cwd = o.no_cwd;
 	if (o.rm && !image)
-		fail("--rm is for --image");
+		fail("--rm is for images");
 
 	/*
 	 * --image: linoxs-image gives us the image's directory, with its
@@ -833,6 +738,12 @@ static int run(int argc, char **argv)
 	put_list(&cmd, "LINOXS_ARGV", &args);
 	put_list(&cmd, "LINOXS_ENV", &envv);
 	put_list(&cmd, "LINOXS_VOL", &vabs);
+	put_list(&cmd, "LINOXS_HOSTS", &o.hosts);
+	if (o.hostname) {
+		struct list h = { 0 };
+		add(&h, o.hostname);
+		put_list(&cmd, "LINOXS_NAME", &h);
+	}
 	if (root) {
 		struct list r = { 0 };
 		add(&r, absolute(root));

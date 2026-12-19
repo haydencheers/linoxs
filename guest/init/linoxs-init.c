@@ -8,7 +8,9 @@
  *
  *   LINOXS_ARGV  program and arguments           (required)
  *   LINOXS_ENV   environment for the program
- *   LINOXS_VOL   host directories: HOST:GUEST[:ro]
+ *   LINOXS_VOL   host directories: HOST:GUEST[:ro], one file:
+ *                HOST:GUEST:[ro,]file, memory: tmpfs:GUEST[:OPTIONS]
+ *   LINOXS_HOSTS lines for /etc/hosts: NAME:ADDRESS (or host-gateway)
  *   LINOXS_ROOT  host directory to use as / (overlaid on tmpfs, so writes
  *                stay in the guest); none: an empty tmpfs root
  *   LINOXS_ROOTDEV block device with an ext4 filesystem to use as / the
@@ -567,6 +569,133 @@ static void write_file(const char *path, const char *text, int replace)
 	close(fd);
 }
 
+/* Give /etc/hosts a line for NAME, unless it has one; another for ADDR2. */
+static void host_line(const char *addr, const char *addr2, const char *name)
+{
+	static const char path[] = "/newroot/etc/hosts";
+	char line[1024], last = '\n';
+	FILE *f = fopen(path, "re");
+
+	while (f && fgets(line, sizeof(line), f)) {
+		last = line[strlen(line) - 1];
+		line[strcspn(line, "#\n")] = 0;
+		strtok(line, " \t");
+		for (char *w; (w = strtok(NULL, " \t")); )
+			if (!strcmp(w, name)) {
+				fclose(f);
+				return;
+			}
+	}
+	if (f)
+		fclose(f);
+	f = fopen(path, "ae");
+	if (!f) {
+		say("%s: %s", path, strerror(errno));
+		return;
+	}
+	fprintf(f, "%s%s\t%s\n", last == '\n' ? "" : "\n", addr, name);
+	if (addr2)
+		fprintf(f, "%s\t%s\n", addr2, name);
+	fclose(f);
+}
+
+/* /etc/hosts: --add-host's lines, and what a program may expect. */
+static void hosts_file(void)
+{
+	const char *net = getenv("LINOXS_NET");
+
+	for (char **h = decode_list(getenv("LINOXS_HOSTS")); *h; h++) {
+		char *addr = strpbrk(*h, ":=");
+
+		*addr++ = 0;
+		host_line(strcmp(addr, "host-gateway") ? addr : "10.0.2.2", NULL, *h);
+	}
+	host_line("127.0.0.1", "::1", "localhost");
+	if (net && !strcmp(net, "1"))
+		host_line("10.0.2.2", NULL, "host.docker.internal");
+}
+
+/* tmpfs:GUEST[:OPTIONS], with mount(8)'s options as docker's --tmpfs has */
+static void add_tmpfs(char *guest)
+{
+	static const struct { const char *name; unsigned long flag; } words[] = {
+		{ "ro", MS_RDONLY }, { "nosuid", MS_NOSUID }, { "nodev", MS_NODEV },
+		{ "noexec", MS_NOEXEC }, { "noatime", MS_NOATIME },
+		{ "rw", 0 }, { "suid", 0 }, { "dev", 0 }, { "exec", 0 },
+	};
+	char *opt = strchr(guest, ':'), *w, dst[4096], data[1024] = "mode=1777";
+	unsigned long flags = 0;
+
+	if (opt)
+		*opt++ = 0;
+	while ((w = strsep(&opt, ","))) {
+		size_t i, n = strlen(data);
+
+		for (i = 0; i < sizeof(words) / sizeof(*words); i++)
+			if (!strcmp(w, words[i].name))
+				break;
+		if (i < sizeof(words) / sizeof(*words))
+			flags |= words[i].flag;
+		else if (*w)
+			snprintf(data + n, sizeof(data) - n, ",%s", w);
+	}
+	snprintf(dst, sizeof(dst), "/newroot%s", guest);
+	mkdirs(dst, 0755);
+	must_mount("tmpfs", dst, "tmpfs", flags, data);
+}
+
+/* HOST:GUEST[:ro], HOST:GUEST:[ro,]file, or tmpfs:GUEST[:OPTIONS] */
+static void add_volume(const char *all, int number)
+{
+	char *spec = strdup(all), *guest = strchr(spec, ':'), *opt, *w;
+	unsigned long flags = 0;
+	char dst[4096], dir[64], src[4096];
+	int file = 0, fd;
+
+	if (!guest)
+		die("bad volume %s (want HOST:GUEST[:ro])", all);
+	*guest++ = 0;
+	if (!strcmp(spec, "tmpfs")) {
+		add_tmpfs(guest);
+		return;
+	}
+	opt = strchr(guest, ':');
+	if (opt)
+		*opt++ = 0;
+	while ((w = strsep(&opt, ","))) {
+		if (!strcmp(w, "ro"))
+			flags |= MS_RDONLY;
+		else if (!strcmp(w, "file"))
+			file = 1;
+		else if (strcmp(w, "rw"))
+			die("bad volume option %s", w);
+	}
+	snprintf(dst, sizeof(dst), "/newroot%s", guest);
+	if (!file) {
+		mkdirs(dst, 0755);
+		must_mount("none", dst, "hostfs", flags, spec);
+		return;
+	}
+	/*
+	 * One file: hostfs shows directories, so mount the one it is in out
+	 * of the program's sight, and the file from there in its place.
+	 */
+	char *base = strrchr(spec, '/');
+	snprintf(src, sizeof(src), "/files/%d%s", number, base);
+	*base = 0;
+	snprintf(dir, sizeof(dir), "/files/%d", number);
+	mkdirs(dir, 0700);
+	must_mount("none", dir, "hostfs", flags, *spec ? spec : "/");
+	w = strrchr(dst, '/');
+	*w = 0;
+	mkdirs(dst, 0755);
+	*w = '/';
+	fd = open(dst, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+	if (fd >= 0)
+		close(fd);
+	must_mount(src, dst, NULL, MS_BIND, NULL);
+}
+
 static void forward(int sig)
 {
 	if (child > 0)
@@ -723,29 +852,11 @@ int main(void)
 		network_up();
 		write_file("/newroot/etc/resolv.conf", "nameserver 10.0.2.3\n", 1);
 	}
-	write_file("/newroot/etc/hosts", "127.0.0.1\tlocalhost\n::1\t\tlocalhost\n", 0);
 
-	for (char **v = vols; *v; v++) {
-		char *spec = strdup(*v), *guest, *opt;
-		unsigned long flags = 0;
-		char dst[4096];
+	hosts_file();
 
-		guest = strchr(spec, ':');
-		if (!guest)
-			die("bad volume %s (want HOST:GUEST[:ro])", *v);
-		*guest++ = 0;
-		opt = strchr(guest, ':');
-		if (opt) {
-			*opt++ = 0;
-			if (!strcmp(opt, "ro"))
-				flags |= MS_RDONLY;
-			else if (strcmp(opt, "rw"))
-				die("bad volume option %s", opt);
-		}
-		snprintf(dst, sizeof(dst), "/newroot%s", guest);
-		mkdirs(dst, 0755);
-		must_mount("none", dst, "hostfs", flags, spec);
-	}
+	for (char **v = vols; *v; v++)
+		add_volume(*v, (int)(v - vols));
 
 	/* Move the new root over the initramfs, as switch_root does, rather
 	 * than only chroot into it: a chrooted process may not create user

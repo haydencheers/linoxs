@@ -1,9 +1,14 @@
-linoxs: a click as a menu closes must not end every X11 program.
+linoxs: two fixes. This file is under MPL-2.0, as xwayland-satellite is.
 
-The compositor says that the pointer enters a surface while the satellite is
-destroying it. The satellite rightly leaves that out ("stale surface"), so the
-pointer has no current surface, and the button that follows hit an unwrap().
-See docs/upstream-bugs.md, 20. The file is under MPL-2.0, and so is this patch.
+1. A click as a menu closes must not end every X11 program (docs/upstream-bugs.md,
+20). The compositor says that the pointer enters a surface while the satellite
+is destroying it. The satellite rightly leaves that out ("stale surface"), so
+the pointer has no current surface, and the button that follows hit an unwrap().
+
+2. Windows that ask for WM_TAKE_FOCUS get it when the keyboard comes to them
+(21). The satellite looked for the window's data on the keyboard, and so never
+sent it. They get the input focus as before, too, as ICCCM 4.1.7 has it for
+windows that accept it.
 
 --- a/src/server/event.rs
 +++ b/src/server/event.rs
@@ -21,3 +26,64 @@ See docs/upstream-bugs.md, 20. The file is under MPL-2.0, and so is this patch.
  
                  // from linux/input-event-codes.h
                  mod button_codes {
+@@ -854,10 +859,10 @@
+                 let mut query = surface.data().copied().and_then(|key| {
+                     state
+                         .world
+-                        .query_one::<(&x::Window, &WlSurface, Option<&OnOutput>)>(key)
++                        .query_one::<(&x::Window, &WlSurface, Option<&OnOutput>, Option<&WindowData>)>(key)
+                         .ok()
+                 });
+-                let Some((window, surface, output)) = query.as_mut().and_then(|q| q.get()) else {
++                let Some((window, surface, output, window_data)) = query.as_mut().and_then(|q| q.get()) else {
+                     return;
+                 };
+                 state.last_kb_serial = Some((
+@@ -868,14 +873,15 @@
+                     serial,
+                 ));
+                 let output_name = get_output_name(output, &state.world);
+-                let window_data = data.get::<&WindowData>();
+-                let has_take_focus = window_data.as_ref().is_some_and(|d| d.attrs.has_take_focus);
+                 state.to_focus = Some(FocusData {
+                     window: *window,
+                     output_name,
+                     is_popup: false,
+-                    has_take_focus,
++                    has_take_focus: false,
+                 });
++                state.also_take_focus = window_data
++                    .is_some_and(|d| d.attrs.has_take_focus)
++                    .then_some(*window);
+                 keyboard.enter(serial, surface, keys);
+             }
+             client::wl_keyboard::Event::Leave { serial, surface } => {
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -473,6 +473,8 @@
+     client: Client,
+     to_focus: Option<FocusData>,
+     unfocus: bool,
++    /// Also send this window WM_TAKE_FOCUS, once it has the input focus
++    also_take_focus: Option<x::Window>,
+     last_focused_toplevel: Option<x::Window>,
+     last_hovered: Option<x::Window>,
+ 
+@@ -575,6 +577,7 @@
+             dh,
+             to_focus: None,
+             unfocus: false,
++            also_take_focus: None,
+             last_focused_toplevel: None,
+             last_hovered: None,
+             xdg_wm_base,
+@@ -758,6 +761,9 @@
+                     self.connection.send_take_focus(window);
+                 } else {
+                     self.connection.focus_window(window, output_name);
++                    if self.also_take_focus.take() == Some(window) {
++                        self.connection.send_take_focus(window);
++                    }
+                     if !is_popup {
+                         self.last_focused_toplevel = Some(window);
+                     }

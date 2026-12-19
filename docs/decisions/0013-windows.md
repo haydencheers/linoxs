@@ -157,8 +157,9 @@ the rest comes by itself.
   `window/server.m`. But Debian 13, Ubuntu 26.04 and Debian's unstable version
   do not have it (Fedora 43 and Alpine do). So `tools/guest/x11.sh` builds it
   from Fedora's source package, with the loader and libraries that it needs to
-  run anywhere, and with a patch for a bug that ended all X11 programs
-  (docs/upstream-bugs.md, 20). It is under MPL-2.0 and a separate program; the
+  run anywhere, and with a patch for two bugs: one ended all X11
+  programs, the other left Java dialogs without keyboard (docs/upstream-bugs.md,
+  20 and 21). It is under MPL-2.0 and a separate program; the
   `PACKAGES` file in the archive lists all parts with their licences.
 - **Sizes:** the satellite shows X11 windows in real pixels, so they are sharp,
   and says what the scale is (`Xft.dpi`). GTK 2 follows for text. Java is told

@@ -335,6 +335,7 @@ def x11():
     g.do('move 0 21 32', 'move 0 22 33', 'down', 'up')
     a = g.until('Message', 8)
     check('its menu works, and opens a dialog', 'window' in a and 'Message' in a, a)
+    time.sleep(0.3)		# a person's; that it has the keyboard at all: docs/upstream-bugs.md, 21
     g.do('key 36')
     a = g.until(r'^[^;]*$', 5)
     check('Return closes the dialog', 'Message' not in a, a)

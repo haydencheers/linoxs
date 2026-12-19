@@ -510,6 +510,29 @@ came in 2 of some 35 tries made for it.
 **How to see it.** `window-test.py` clicks this way. With `LINOXS_X11_LOG=1` the
 patched version says "could not click on surface: stale surface".
 
+## 21. A Java dialog sometimes gets no keyboard
+
+**Project:** xwayland-satellite, 0.8.3, `src/server/event.rs`. **Found:** 20 Dec
+2026, with a small Swing program. **Confirmed upstream:** the log of Fedora's
+code, with only our patch for 20, shows that the message below is never sent.
+
+**What goes wrong.** Some X11 programs ask to be told, with a message, when a
+window gets the keyboard. xwayland-satellite looks up whether a window has asked,
+but looks in the record of the keyboard instead of the window's. So the answer is
+always no. The window does have the keyboard then, but Java does not always
+notice, and ignores all keys until one clicks.
+
+**Why it matters.** It looks as if the program hangs. It is a matter of timing: 2
+of 48 dialogs in our test.
+
+**Our fix.** The second part of `tools/guest/xwayland-satellite.patch` looks in
+the right place, and sends the message after giving the keyboard as before. Then
+none of 156 dialogs was without keyboard.
+
+**How to see it.** `window-test.py` closes such a dialog with Return. With
+`-e LINOXS_X11_LOG=1 -e RUST_LOG=xwayland_satellite=debug`, the old version says
+"focusing (take_focus=false)" for a Java window.
+
 ---
 
 ## Ours, not upstream

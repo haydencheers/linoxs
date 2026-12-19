@@ -273,6 +273,36 @@ it then takes these first was not tested, as it needs the Mac to run short of
 memory. Note that `footprint` can count the guest's memory more than once,
 because the process maps it more than once.
 
+## File changes on the Mac
+
+A program in the guest that watches a shared folder (inotify) hears of changes
+made on the Mac. `tools/watch/exit-test.py`, M4 Pro, macOS 26.7.3:
+
+| | |
+|---|---:|
+| From the write on the Mac to the event in the guest, 40 writes | median 13 ms, longest 18 ms |
+| Start watching a tree of 10,000 files in 100 directories | 0.01 s |
+| 2,000 files changed and 100 made at once, until the last event | 0.1 to 0.2 s |
+
+From the save to the tool having reloaded (`tools/watch/tools-test.py`, 10
+saves each): `node --watch` 0.24 s, `deno run --watch` 0.23 s, traefik 0.49 s.
+Most of that is the tool's own: they wait for more changes, then start again.
+
+Apple's `container` 1.8.0 passed on no change at all in the one run tried.
+
+What differs from changes made by a program in the guest:
+
+- Changes of one file that follow closely can arrive as one event.
+- A move is two events, "moved from" and "moved to", that are not linked
+  (their cookies differ), as macOS does not say what belongs together.
+- If macOS itself loses changes, which it says it can under heavy load, the
+  kernel log says so and the programs are not told.
+- A program is told of changes once it watches something in the folder with
+  inotify. fanotify does not start this.
+
+`node --watch` stops noticing a file after it was replaced by a rename. It
+does the same in a plain Linux folder, so this is Node's, not linoxs'.
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 10  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd
+VERSION = 11  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd; 11: os_watch_*
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -158,6 +158,12 @@ EXTRA = [
      "before pages given away are used again"),
     ("os_memory_pressure_fd", "int os_memory_pressure_fd(void);",
      "read end (non-blocking) of a pipe that gets a byte when macOS is short of memory, or at SIGUSR1; -errno if none"),
+    # Changes to shared files (kernel fs/hostfs/hostfs_watch.c)
+    ("os_watch_fd", "int os_watch_fd(void);",
+     "a datagram socket (non-blocking) that gets a struct linoxs_file_event and the path, relative to the folder and with its NUL, for each change; or -errno"),
+    ("os_watch_start", "int os_watch_start(const char *path, unsigned int id);",
+     "report under id what others than this process change in the folder path; 0 or -errno"),
+    ("os_watch_stop", "void os_watch_stop(unsigned int id);", "no more of that"),
 ]
 
 
@@ -295,6 +301,19 @@ struct linoxs_cpu {{
 	unsigned int irqs_pending;	/* came while off; replayed by unblock_signals */
 	int pad;
 	unsigned long pcpu_offset;	/* the kernel's: __my_cpu_offset */
+}};
+
+/* What a change on the Mac did (os_watch_fd). Several can be merged. */
+#define LINOXS_FILE_CREATED	1
+#define LINOXS_FILE_REMOVED	2
+#define LINOXS_FILE_MOVED	4	/* here or away: look */
+#define LINOXS_FILE_MODIFIED	8
+#define LINOXS_FILE_ATTRIB	16
+#define LINOXS_FILE_IS_DIR	32
+#define LINOXS_FILE_MISSED	64	/* changes below path were lost */
+struct linoxs_file_event {{
+	unsigned int id;
+	unsigned int what;
 }};
 
 /* Both systems' struct iovec. */

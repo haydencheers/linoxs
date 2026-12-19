@@ -203,5 +203,8 @@ void os_stream_abort(int fd);
 int os_memory_give(void *addr, unsigned long len);
 void os_memory_take(void *addr, unsigned long len);
 int os_memory_pressure_fd(void);
+int os_watch_fd(void);
+int os_watch_start(const char *path, unsigned int id);
+void os_watch_stop(unsigned int id);
 
 #endif

@@ -29,9 +29,13 @@ M4 Pro, macOS 26.7.3, a file of 512 MB:
 | `read()` into a buffer on the Mac, and the same sum | 14 | 7.1 to 15 |
 
 Asking macOS for the pages beforehand (`MADV_WILLNEED`, or touching each) did
-not make the first time faster. The Mac had 5% of its memory free. The very slow
-runs are probably macOS taking pages back, but that was not checked. Files
-written a moment before are slow too (0.4 to 1 GB/s at first).
+not make the first time faster. Files written a moment before are slow too
+(0.4 to 1 GB/s at first).
+
+**These speeds are to be measured again after a restart of the Mac.** It had 5%
+of its memory free, because 22 GB were wired for a reason not found
+(`docs/performance.md`). The very slow runs are probably macOS taking pages
+back; that was not checked.
 
 So pages can be shared and can be taken back by macOS. The first use of each
 page costs about 1.8 us; reading once and never again is slower than `read()`.

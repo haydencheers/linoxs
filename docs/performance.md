@@ -345,3 +345,25 @@ slowest.
 
 Its time for reading the image's files is left out of the tables: `tar`
 crashed there, and the first version of that test did not notice.
+
+## Memory that macOS keeps (open)
+
+On 19 Dec 2026, at 15:47, 22 GB of the Mac's 24 GB were wired: macOS could not
+use them for anything else, and no process owned them. 18 GB had been available
+at 04:00, and 4.9 at 13:30, so it happened on a day of many linoxs tests. The
+cause is not known. Later in the day it was 20.9 GB and steady.
+
+Not the cause, each measured with `vm_stat` before and after (noise up to
+about 70 MB):
+- VMs that end, are stopped or are killed: their memory is not wired, and all
+  of it is back within a second;
+- sharing, giving back and taking back memory, each alone;
+- a file's mapping given to a VM (decision 0011);
+- the host, m2, m3, watch and net sets. After m4 and the docker options it was
+  89 and 136 MB more; not repeated.
+
+In a run of 1,447 tests of the Linux test suite 1.1 GB were wired during
+`writev03`. That test alone does not do it, and the memory came back.
+
+To settle it: restart the Mac, then run `tools/memory/wired.py` with the
+regression sets, and with the Linux test suite.

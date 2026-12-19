@@ -17,6 +17,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -439,7 +440,7 @@ static void send_icon(const char *app)
 #define MAX_ACTIONS 16
 
 static struct entry {
-	char id[256], icon[512];
+	char id[256], icon[512], categories[512];
 	struct action {
 		char key[64], name[256];
 		char *argv[MAX_WORDS + 1];
@@ -562,6 +563,8 @@ static int read_entry(const char *dir, const char *file, struct entry *e)
 			;
 		else if (!strcmp(line, "Icon"))
 			snprintf(e->icon, sizeof(e->icon), "%s", v);
+		else if (!strcmp(line, "Categories"))
+			snprintf(e->categories, sizeof(e->categories), "%s", v);
 		else if (!strcmp(line, "Actions"))
 			snprintf(order, sizeof(order), ";%s;", v);
 		else if ((!strcmp(line, "Type") && strcmp(v, "Application")) ||
@@ -630,6 +633,7 @@ static void send_entry(void)
 #define ADD(s) (n += (size_t)snprintf(b + n, sizeof(b) - n, "%s", s) + 1)
 		ADD(e->id);
 		ADD(e->a[0].name);
+		ADD(e->categories);
 		ADD(count);
 		for (int i = 0; i < words; i++)
 			ADD(e->a[0].argv[i]);
@@ -671,6 +675,9 @@ static void run_action(uint32_t i)
 
 /* A D-Bus of this session's own, at an address that its actions can have too
  * (dbus-run-session keeps it to the one program). */
+static void join_bus(const char *path);
+static pid_t bus_pid;
+
 static char **start_bus(char **env)
 {
 	static const char prog[] = "/usr/bin/dbus-daemon";
@@ -683,7 +690,7 @@ static char **start_bus(char **env)
 	if (access(prog, X_OK) || pipe(p))
 		return env;
 	snprintf(at, sizeof(at), "unix:path=%s/bus", dir);
-	pid_t pid = fork();
+	pid_t pid = bus_pid = fork();
 	if (!pid) {
 		char a[160];
 		int null = open("/dev/null", O_RDWR);
@@ -702,7 +709,172 @@ static char **start_bus(char **env)
 	while (pid > 0 && read(p[0], &c, 1) == 1 && !ok)	/* it listens now */
 		ok = c == '\n';
 	close(p[0]);
-	return ok ? with(env, "DBUS_SESSION_BUS_ADDRESS", at, 1) : env;
+	if (!ok)
+		return env;
+	join_bus(at + strlen("unix:path="));
+	return with(env, "DBUS_SESSION_BUS_ADDRESS", at, 1);
+}
+
+/* ---- our own connection to it, for the menus (window/menus.m) ---- */
+
+static int bus_fd = -1;
+
+struct msg { unsigned char b[512]; size_t n; };
+
+static void m_pad(struct msg *m, size_t to)
+{
+	while (m->n % to)
+		m->b[m->n++] = 0;
+}
+
+static void m_u32(struct msg *m, uint32_t v)
+{
+	m_pad(m, 4);
+	memcpy(m->b + m->n, &v, 4);
+	m->n += 4;
+}
+
+static void m_str(struct msg *m, const char *s)
+{
+	size_t n = strlen(s);
+
+	m_u32(m, (uint32_t)n);
+	memcpy(m->b + m->n, s, n + 1);
+	m->n += n + 1;
+}
+
+static void m_field(struct msg *m, char code, char type, const char *s)
+{
+	m_pad(m, 8);
+	m->b[m->n++] = (unsigned char)code;
+	m->b[m->n++] = 1;
+	m->b[m->n++] = (unsigned char)type;
+	m->b[m->n++] = 0;
+	if (type == 'g') {
+		size_t n = strlen(s);
+		m->b[m->n++] = (unsigned char)n;
+		memcpy(m->b + m->n, s, n + 1);
+		m->n += n + 1;
+	} else {
+		m_str(m, s);
+	}
+}
+
+/* Call MEMBER of the bus itself; NAME: RequestName's, or NULL */
+static int bus_ask(const char *member, const char *name, uint32_t serial)
+{
+	struct msg body = { .n = 0 }, m = { .b = { 'l', 1, 0, 1 }, .n = 4 };
+
+	if (name) {
+		m_str(&body, name);
+		m_u32(&body, 4);		/* do not queue for it */
+	}
+	m_u32(&m, (uint32_t)body.n);
+	m_u32(&m, serial);
+	m_u32(&m, 0);
+	m_field(&m, 1, 'o', "/org/freedesktop/DBus");
+	m_field(&m, 2, 's', "org.freedesktop.DBus");
+	m_field(&m, 3, 's', member);
+	m_field(&m, 6, 's', "org.freedesktop.DBus");
+	if (name)
+		m_field(&m, 8, 'g', "su");
+	uint32_t fields = (uint32_t)m.n - 16;
+	memcpy(m.b + 12, &fields, 4);
+	m_pad(&m, 8);
+	memcpy(m.b + m.n, body.b, body.n);
+	m.n += body.n;
+	return write(bus_fd, m.b, m.n) == (ssize_t)m.n ? 0 : -1;
+}
+
+static int bus_take(void *p, size_t n)
+{
+	return recv(bus_fd, p, n, MSG_WAITALL) == (ssize_t)n ? 0 : -1;
+}
+
+/*
+ * Before the program starts: Qt looks then whether somebody shows menu bars.
+ * Whole messages up to the answer for the name are read here; what comes after
+ * them is for the Mac.
+ */
+static void join_bus(const char *path)
+{
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	struct timeval soon = { 2, 0 }, never = { 0, 0 };
+	char s[64], hex[32] = "";
+	unsigned char h[16];
+	uint32_t len, fields;
+
+	snprintf(a.sun_path, sizeof(a.sun_path), "%.107s", path);
+	snprintf(s, sizeof(s), "%u", getuid());
+	for (char *c = s; *c; c++)
+		sprintf(hex + strlen(hex), "%02x", *c);
+	bus_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (bus_fd < 0)
+		return;
+	setsockopt(bus_fd, SOL_SOCKET, SO_RCVTIMEO, &soon, sizeof(soon));
+	int n = snprintf(s + 1, sizeof(s) - 1, "AUTH EXTERNAL %s\r\n", hex) + 1;
+	s[0] = 0;
+	if (connect(bus_fd, (struct sockaddr *)&a, sizeof(a)) || write(bus_fd, s, (size_t)n) != n)
+		goto no;
+	for (n = 0; n < (int)sizeof(s) - 1; n++) {
+		if (bus_take(s + n, 1))
+			goto no;
+		if (s[n] == '\n')
+			break;
+	}
+	if (strncmp(s, "OK ", 3) || write(bus_fd, "BEGIN\r\n", 7) != 7 || bus_ask("Hello", NULL, 1) ||
+	    bus_ask("RequestName", "com.canonical.AppMenu.Registrar", 2))
+		goto no;
+	for (int replies = 0; replies < 2; ) {
+		char skip[512];
+		if (bus_take(h, sizeof(h)))
+			goto no;
+		memcpy(&len, h + 4, 4);
+		memcpy(&fields, h + 12, 4);
+		size_t rest = ((size_t)fields + 7) / 8 * 8 + len;
+		while (rest) {
+			size_t k = rest < sizeof(skip) ? rest : sizeof(skip);
+			if (bus_take(skip, k))
+				goto no;
+			rest -= k;
+		}
+		if (h[1] == 3)
+			goto no;
+		replies += h[1] == 2;
+	}
+	setsockopt(bus_fd, SOL_SOCKET, SO_RCVTIMEO, &never, sizeof(never));
+	return;
+no:
+	close(bus_fd);
+	bus_fd = -1;
+}
+
+/* Is a process left that the program started, when it has ended itself? Some
+ * put themselves in the background before they have a window (kate). */
+static int others(void)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int found = 0;
+
+	while (d && !found && (e = readdir(d))) {
+		char path[300], b[512], *p;
+		int pid = atoi(e->d_name), up;
+		if (pid <= 0 || pid == bus_pid)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+		FILE *f = fopen(path, "re");
+		if (!f)
+			continue;
+		size_t n = fread(b, 1, sizeof(b) - 1, f);
+		fclose(f);
+		b[n] = 0;
+		p = strrchr(b, ')');
+		found = p && p[2] != 'Z' && sscanf(p + 3, "%d", &up) == 1 && up == getpid();
+	}
+	if (d)
+		closedir(d);
+	return found;
 }
 
 static void handle(struct win_frame *f, char *p)
@@ -797,6 +969,16 @@ static void handle(struct win_frame *f, char *p)
 		send_icon(app);
 		return;
 	}
+	case W_BUS:
+		for (size_t at = 0; bus_fd >= 0 && at < f->len; ) {
+			ssize_t r = write(bus_fd, p + at, f->len - at);
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				break;
+			at += (size_t)r;
+		}
+		return;
 	case W_RUN:
 		run_action(f->id);
 		return;
@@ -846,7 +1028,7 @@ static void serve(int listener, pid_t prog)
 {
 	static char in[sizeof(struct win_frame) + WIN_MAX];
 	size_t len = 0;
-	int status = -1, n_clients = 0;
+	int status = -1, n_clients = 0, had = 0, waits = 0;
 	uint32_t next_client = 1;
 	struct sigaction sa = { .sa_handler = on_signal };
 
@@ -856,7 +1038,7 @@ static void serve(int listener, pid_t prog)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	while (1) {
-		struct pollfd pf[2 + MAX_CLIENTS + 64];
+		struct pollfd pf[3 + MAX_CLIENTS + 64];
 		struct thing *at[64];
 		int n = 2, nt = 0, st;
 		pid_t p;
@@ -867,7 +1049,7 @@ static void serve(int listener, pid_t prog)
 			if (p == prog)
 				status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 		/* Some programs start another and end: their windows stay */
-		if (status >= 0 && !n_clients)
+		if (status >= 0 && !n_clients && (had || status || waits++ > 100 || !others()))
 			leave(status);
 
 		pf[0] = (struct pollfd){ .fd = 0, .events = POLLIN };
@@ -879,10 +1061,22 @@ static void serve(int listener, pid_t prog)
 				pf[n + nt] = (struct pollfd){ .fd = t->fd, .events = t->kind == PIPE_IN ? POLLIN : POLLOUT };
 				at[nt++] = t;
 			}
+		int ib = n + nt;
+		pf[ib] = (struct pollfd){ .fd = bus_fd, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(n + nt), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 1), status < 0 ? 1000 : 100) < 0)
 			continue;
 
+		if (pf[ib].revents) {
+			static char b[65536];
+			ssize_t r = read(bus_fd, b, sizeof(b));
+			if (r > 0) {
+				frame(W_BUS, 0, 0, b, (size_t)r);
+			} else if (!r || errno != EINTR) {
+				close(bus_fd);
+				bus_fd = -1;
+			}
+		}
 		for (int i = 0; i < nt; i++) {
 			struct thing *t = at[i];
 			if (!pf[n + i].revents)
@@ -918,7 +1112,11 @@ static void serve(int listener, pid_t prog)
 			} else if (s >= 0) {
 				clients[i] = (struct client){ .id = next_client++, .fd = s };
 				n_clients++;
-				frame(W_CLIENT, clients[i].id, 0, NULL, 0);
+				had = 1;
+				struct ucred who = { 0 };
+				socklen_t wl = sizeof(who);
+				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
+				frame(W_CLIENT, clients[i].id, (uint32_t)who.pid, NULL, 0);
 			}
 		}
 		if (pf[0].revents) {
@@ -947,6 +1145,19 @@ static void serve(int listener, pid_t prog)
 	}
 }
 
+static int has_module(void)
+{
+	static const char *const at[] = { "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib" };
+	char path[128];
+
+	for (size_t i = 0; i < sizeof(at) / sizeof(*at); i++) {
+		snprintf(path, sizeof(path), "%s/gtk-3.0/modules/libappmenu-gtk-module.so", at[i]);
+		if (!access(path, R_OK))
+			return 1;
+	}
+	return 0;
+}
+
 int serve_windows;	/* sessions.c: this program is for `linoxs gui` */
 
 /*
@@ -962,6 +1173,9 @@ char **start_windows(char **env, char **argv, int bus)
 		{ "SDL_VIDEODRIVER", "wayland" }, { "MOZ_ENABLE_WAYLAND", "1" },
 		{ "ELECTRON_OZONE_PLATFORM_HINT", "wayland" },
 		{ "GSK_RENDERER", "cairo" }, { "LIBGL_ALWAYS_SOFTWARE", "1" },
+		/* Not there by itself: the package appmenu-gtk3-module. With it
+		 * most GTK 3 programs have their menus in the Mac's menu bar. */
+		{ "GTK_MODULES", "appmenu-gtk-module" },
 		/* there is no accessibility bus to wait for */
 		{ "NO_AT_BRIDGE", "1" }, { "GTK_A11Y", "none" },
 	};
@@ -983,7 +1197,8 @@ char **start_windows(char **env, char **argv, int bus)
 	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
 	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
-		env = with(env, defaults[i][0], defaults[i][1], 0);
+		if (strcmp(defaults[i][0], "GTK_MODULES") || has_module())
+			env = with(env, defaults[i][0], defaults[i][1], 0);
 	for (char **v = env; *v; v++)
 		if (!strncmp(*v, "HOME=", 5))
 			snprintf(mine, sizeof(mine), "%s/.local/share", *v + 5);
@@ -998,9 +1213,12 @@ char **start_windows(char **env, char **argv, int bus)
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s)
+			if (i != s && i != bus_fd)
 				close(i);
+		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();
+		if (bus_fd >= 0)
+			frame(W_BUS, 0, 0, NULL, 0);
 		serve(s, pid);
 	}
 	as_program();

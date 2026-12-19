@@ -63,7 +63,9 @@ check "through a pipe" "$(L run $P-d sh -c "$sums" </dev/null)" "$want"
 python3 -I - "$tmp" <<'PY'
 import io, sys, tarfile
 t = sys.argv[1]; b = open(t + "/a.tar.gz", "rb").read(); n = len(b)
-for i, at in enumerate((12, n // 5, n // 2, n - n // 9, n - 30, n - 6)):
+# The last two: the length and the checksum at the end. Just before them are
+# bits that may change nothing in the contents, and are rightly accepted.
+for i, at in enumerate((12, n // 5, n // 2, n - n // 9, n - 3, n - 6)):
     c = bytearray(b); c[at] ^= 4; open(f"{t}/bad-flip{i}", "wb").write(c)
 at = b.find(b[:10], n // 2)
 for k, v in {"cut1": b[:n // 2], "cut2": b[:n - 5], "cutmember": b[:at], "empty": b"", "text": b"hello" * 9999, "more": b + b"x"}.items():

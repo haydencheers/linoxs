@@ -9,6 +9,7 @@
  *   LinoxsOptions   of linoxs gui, before NAME, which is in the app's path
  *   LinoxsProgram   Exec of the program's .desktop file, whose name is LinoxsEntry
  *   LinoxsActions   the names of its actions, for the Dock's menu
+ *   LinoxsCategories  is it a terminal?
  *   LinoxsWindow    which linoxs-window it has a copy of; LinoxsIcon: which icon
  */
 #import "window.h"
@@ -153,8 +154,8 @@ void app_become(const char *p, size_t len, NSData *icon, char **argv)
 		[s addObject:x];
 		at += n + 1;
 	}
-	NSUInteger words = s.count > 3 ? (NSUInteger)MAX(0, s[2].intValue) : 0;
-	if (!words || s.count < 3 + words || !argv[5] || !argv[6] || _NSGetExecutablePath(self, &size))
+	NSUInteger words = s.count > 4 ? (NSUInteger)MAX(0, s[3].intValue) : 0;
+	if (!words || s.count < 4 + words || !argv[5] || !argv[6] || _NSGetExecutablePath(self, &size))
 		return;
 	for (char **a = argv + 7; *a; a++)
 		[options addObject:@(*a) ?: @""];
@@ -185,9 +186,10 @@ void app_become(const char *p, size_t len, NSData *icon, char **argv)
 		@"NSPrincipalClass": @"NSApplication",
 		@"LinoxsCommand": @(argv[6]),
 		@"LinoxsOptions": options,
-		@"LinoxsProgram": [s subarrayWithRange:NSMakeRange(3, words)],
-		@"LinoxsActions": [s subarrayWithRange:NSMakeRange(3 + words, s.count - 3 - words)],
+		@"LinoxsProgram": [s subarrayWithRange:NSMakeRange(4, words)],
+		@"LinoxsActions": [s subarrayWithRange:NSMakeRange(4 + words, s.count - 4 - words)],
 		@"LinoxsEntry": s[0],
+		@"LinoxsCategories": s[2],
 		@"LinoxsWindow": stamp(window) ?: @"",
 		@"LinoxsIcon": [NSString stringWithFormat:@"%lu %016llx", (unsigned long)icon.length, hash],
 	} mutableCopy];

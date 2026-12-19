@@ -23,7 +23,7 @@ enum {
 	W_GONE,		/* the connection has ended, or should */
 
 	/* From the machine */
-	W_CLIENT,	/* id: a new client */
+	W_CLIENT,	/* id: a new client; arg: its process */
 	W_MEMORY,	/* arg: client, which has sent descriptor `id`, a piece of
 			 * shared memory. Payload: uint64_t size, then the number
 			 * of each page (uint32_t), in the memory file. Before the
@@ -45,13 +45,16 @@ enum {
 	/* The first frame, and W_ICON the second, so that the Mac's program can
 	 * take on their name and icon before it shows anything. Payload: that
 	 * of the program's .desktop file, if it has one. Strings, each with its
-	 * 0: the file's name without .desktop, Name, the number of words in
+	 * 0: the file's name without .desktop, Name, Categories, the number of words in
 	 * Exec, these words, then the name of each action */
 	W_APP,
 	/* From the Mac: start action `id` of W_APP, from 1; 0: Exec itself */
 	W_RUN,
 
 	/* Both ways */
+	W_BUS,		/* bytes of a connection to the session's D-Bus, after its
+			 * Hello and with the name com.canonical.AppMenu.Registrar.
+			 * None, from the machine: there is one */
 	W_ICON,		/* from the Mac: payload, an app_id. Back: its icon, a PNG
 			 * or SVG file; no payload: there is none */
 };

@@ -212,6 +212,64 @@ def apps():
     check('and the next linoxs gui puts it right', plistlib.load(open(plist, 'rb'))['LinoxsProgram'] == ['thunar'])
 
 
+def menus():
+    """Programs' own menus in the Mac's menu bar: shared by Qt, by GTK itself, and by GTK's module"""
+    for prog, name, bar, way in (
+            ('pcmanfm-qt', 'PCManFM-Qt File Manager', 'File; Edit; View; Go; Bookmarks; Tools; Window; Help', 'Qt'),
+            ('mousepad', 'Mousepad', 'File; Edit; Search; View; Document; Window; Help', 'GTK'),
+            ('thunar', 'Thunar File Manager', 'File; Edit; View; Go; Bookmarks; Window; Help', "GTK's module")):
+        g = Gui(prog)
+        g.until('window')
+        a = g.until('Help', 8, 'menu')
+        check("%s: its menus are in the Mac's menu bar (%s)" % (prog, way), a == name + '; ' + bar, a)
+        a = g.until('New Window', 5, 'menu File/')
+        check('%s: what is in File' % prog, 'New Window' in a and 'Close Window' in a, a)
+        a = g.do('menu File/New Window')
+        a += ' ' + g.until('window.*; *window', 8)
+        check('%s: "New Window" opens one' % prog, a.count('window') == 2, a)
+        a = g.until('Help', 5, 'menu')
+        check('%s: the new one has its menus too' % prog, a == name + '; ' + bar, a)
+        g.do('close 1', 'close 0')
+        check('%s ends' % prog, g.end() == 0, g.p.returncode)
+
+    g = Gui('pcmanfm-qt', '/home/user/demo')
+    g.until('demo')
+    g.until('Help', 8, 'menu')
+    a = g.until('Blank File', 5, 'menu File/Create New/')
+    check('a menu that is filled when it opens', 'Blank File' in a, a)
+    a = [g.until('Show Hidden', 5, 'menu View/'), g.do('menu View/Show Hidden'), g.until(r'\*Show Hidden', 5, 'menu View/')]
+    check('a tick follows what is chosen', '*Show Hidden' not in a[0] and a[1] == 'ok' and '*Show Hidden' in a[2], a)
+    g.do('close 0')
+    g.end()
+
+    g = Gui('kate')
+    g.until('window')
+    a = g.until('Help', 8, 'menu')
+    check('kate, which goes into the background, opens with its menus', a.startswith('Kate; File; Edit;'), a)
+    g.do('close 0')
+    g.end()
+
+    g = Gui('nautilus', '/home/user/demo')
+    g.until('demo')
+    a = g.do('menu'), g.do('menu Edit/')
+    check('a program without menus has Edit', a == ('Files; Edit; Window', 'Undo z; Redo z; -; Cut x; Copy c; Paste v; Select All a'), a)
+    g.do('close 0')
+    g.end()
+
+    g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')
+    g.until('window')
+    time.sleep(0.3)
+    g.do('copy from the menu', 'menu Edit/Paste')
+    time.sleep(0.3)
+    g.do('copy , and by key', 'key 9 cmd')
+    time.sleep(0.3)
+    g.keys('\n')
+    g.do('key 2 cmd')
+    g.end()
+    got = sh('cat /home/user/typed')
+    check('Paste from the Edit menu and with Cmd-V, in a terminal', got == 'from the menu, and by key', repr(got))
+
+
 def icon(g):
     path = tmp + '/icon.png'
     g.do('icon ' + path)
@@ -242,11 +300,14 @@ def setup():
         r = linoxs('create', NAME, '--image', 'debian:13', '--size', '20G')
         r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
                                    'install -y -qq --no-install-recommends thunar nautilus pcmanfm-qt qt6-wayland foot '
-                                   'wl-clipboard dbus adwaita-icon-theme librsvg2-common shared-mime-info gvfs '
+                                   'mousepad kate appmenu-gtk3-module wl-clipboard dbus adwaita-icon-theme librsvg2-common shared-mime-info gvfs '
                                    'fonts-dejavu-core wayland-utils && useradd -m -s /bin/bash user').returncode
         if r:
             sys.exit('cannot make the environment')
     linoxs('start', NAME)
+    if sh('command -v kate mousepad; ls /usr/lib/*/gtk-3.0/modules/libappmenu-gtk-module.so').count('/') < 8:	# made before the menus
+        sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
+           'mousepad kate appmenu-gtk3-module')
     sh('pkill -u user; rm -rf /home/user/demo /home/user/.config /home/user/.local /tmp/linoxs-gui.*; '
        'mkdir -p /home/user/demo/Documents /home/user/demo/Music; cd /home/user/demo; '
        'cp /usr/share/common-licenses/GPL-2 licence.txt; echo hi >notes.txt; chown -R user:user /home/user')
@@ -317,6 +378,7 @@ def main():
     g.end()
 
     apps()
+    menus()
 
     g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')
     g.until('window')

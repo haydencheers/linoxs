@@ -147,6 +147,8 @@ static void role_gone(Xdg *x)
 {
 	if (!x)
 		return;
+	if (x->surface)
+		menus_gone(x->surface);
 	[x->win gone];
 	x->win = nil;
 	x->role = nil;
@@ -172,6 +174,7 @@ static void gone(Obj *o)
 	switch (o->kind) {
 	case SURFACE: {
 		Surface *s = (Surface *)o;
+		menus_gone(s);
 		role_gone(s->xdg);
 		leave_parent(s);
 		for (Surface *k in s->stack)
@@ -461,6 +464,7 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "xdg_wm_base", WM_BASE, 5 }, { "zxdg_decoration_manager_v1", DECO_MANAGER, 1 },
 	{ "org_kde_kwin_server_decoration_manager", KDE_MANAGER, 1 }, { "wp_viewporter", VIEWPORTER, 1 },
 	{ "wp_cursor_shape_manager_v1", SHAPES, 1 }, { "xdg_activation_v1", ACTIVATION, 1 },
+	{ "gtk_shell1", GTK_SHELL, 1 },
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
 
@@ -607,6 +611,8 @@ static void bind_global(Client *c, struct args *a)
 			event(o, 1, "s", @"mac");
 	} else if (o->kind == OUTPUT) {
 		send_output(o);
+	} else if (o->kind == GTK_SHELL) {
+		event(o, 0, "u", bus_there ? 2 : 0);	/* we show menu bars: it need not */
 	} else if (o->kind == KDE_MANAGER) {
 		event(o, 0, "u", 2);
 	}
@@ -1026,6 +1032,29 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		return;
 	}
 
+	case ON(GTK_SHELL, 0): {
+		Obj *g = NEW(Obj, GTK_SURFACE);
+		g->link = get(c, a, SURFACE);
+		return;
+	}
+	case ON(GTK_SHELL, 1): S(a); return;		/* a startup id */
+	case ON(GTK_SHELL, 2): U(a); NSBeep(); return;
+	case ON(GTK_SURFACE, 1): case ON(GTK_SURFACE, 2): return;	/* modal, or not */
+	case ON(GTK_SURFACE, 3): {
+		Surface *s = o->link;
+		U(a);
+		if (s && s->xdg)
+			toplevel_do(s->xdg, "activate");
+		return;
+	}
+	case ON(GTK_SURFACE, 0): {
+		NSString *s[6];
+		for (int i = 0; i < 6; i++)
+			s[i] = S(a);
+		if (o->link)
+			menus_gtk(o->link, s[4], s[2], s[3], s[5]);
+		return;
+	}
 	case ON(ACTIVATION, 1): NEW(Obj, TOKEN); return;
 	case ON(ACTIVATION, 2): {
 		S(a);
@@ -1153,6 +1182,7 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_CLIENT: {
 		c = [Client new];
 		c->cid = f->id;
+		c->pid = f->arg;
 		c->objs = [NSMutableDictionary new];
 		c->in = [NSMutableData new];
 		c->out = [NSMutableData new];
@@ -1175,6 +1205,9 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_MEMORY:
 		if (f->len >= 8)
 			memory(f->id, f->arg, p, f->len);
+		break;
+	case W_BUS:
+		bus_in(p, f->len);
 		break;
 	case W_ICON:
 		if (!app_info())	/* it has its own */

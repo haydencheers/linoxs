@@ -60,6 +60,11 @@ with its own name and icon. "Keep in Dock" works: a click later starts the
 environment and the program. Its actions ("New Window" and others) are in the
 Dock's menu. `linoxs rm` removes the apps with the environment.
 
+Programs' own menus are in the Mac's menu bar: those of Qt programs by
+themselves, those of most GTK 3 programs (Thunar) if the environment has the
+package `appmenu-gtk3-module`. Others, such as GNOME's, have none and get an
+Edit menu.
+
 - [Example](examples/compose/README.md): an application, PostgreSQL and Redis with Docker Compose
 - [Docker's commands and options](docs/docker-cli.md), and which of them linoxs has
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log

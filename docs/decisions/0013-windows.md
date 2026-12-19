@@ -82,6 +82,38 @@ apps there. So linoxs makes one for each program (`window/app.m`):
 Two `linoxs gui` of one program are two processes, and two icons in the Dock
 (plan S.4: one session for all).
 
+## The menu bar
+
+Linux programs share their menus over D-Bus, in two ways, and hide their own
+menu bar if somebody shows it:
+
+- **Qt** (`com.canonical.dbusmenu`) looks when it starts whether the name
+  `com.canonical.AppMenu.Registrar` has an owner.
+- **GTK** (`org.gtk.Menus`, `org.gtk.Actions`) is told by the Wayland
+  extension `gtk_shell1`, which also names the window's menus. Few programs use
+  it: Mousepad does. For others, such as Thunar and Geany, Debian's
+  `appmenu-gtk3-module` reads the menus out of the window; the relay sets
+  `GTK_MODULES` if it is installed.
+
+The relay joins the session's D-Bus and takes the registrar's name before the
+program starts, then only passes bytes (`W_BUS`). `window/bus.m` speaks D-Bus
+and `window/menus.m` builds the menus, so that nothing more is needed in the
+environment. GNOME's programs (Nautilus) share no menu bar, as they have none.
+
+- Qt on Wayland and the GTK module do not say which window a menu bar is for.
+  Menu bars of a process go to its windows in the order in which both were
+  made, without dialogs. A program with a window without menus before one with
+  menus would get them wrong; none seen so far.
+- Shortcuts in these menus are only shown. The keys go to the program, which
+  knows what they mean where the keyboard is.
+- Without menus of the program's own there is Edit, whose items are keys
+  (Control-Z, -X, -C, -V, -A). In a terminal (`Categories` has
+  `TerminalEmulator`) Cmd-C and Cmd-V are Control-Shift-C and -V, so that Copy
+  does not interrupt; Control-C does, as ever.
+- A program that puts itself in the background before it has a window (Kate)
+  is waited for, up to 100 turns of the relay's loop, as long as a process of
+  its is there.
+
 ## Not chosen
 
 - **X11 over the network, XQuartz, VNC**: a first version with VNC was written

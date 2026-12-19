@@ -125,3 +125,23 @@ NSData *keymap(void)
 	[d increaseLengthBy:1];
 	return d;
 }
+
+int key_for(unichar want)
+{
+	TISInputSourceRef in = TISCopyCurrentKeyboardLayoutInputSource();
+	CFDataRef d = in ? TISGetInputSourceProperty(in, kTISPropertyUnicodeKeyLayoutData) : NULL;
+	int found = -1;
+
+	for (int i = 0; d && i < 50 && found < 0; i++) {
+		UInt32 state = 0;
+		UniChar c[8];
+		UniCharCount n = 0;
+		/* with Cmd, as layouts for other scripts have Latin letters then */
+		if (!UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(d), (UInt16)i, kUCKeyActionDown, cmdKey >> 8,
+				    LMGetKbdType(), 0, &state, 8, &n, c) && n && c[0] == want)
+			found = i;
+	}
+	if (in)
+		CFRelease(in);
+	return found;
+}

@@ -214,7 +214,7 @@ int main(int argc, char **argv)
 		[m addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
 		[m addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"]
 			.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
-		NSApp.mainMenu = bar;
+		menus_start(bar);
 		NSApp.windowsMenu = m;
 		mac_start();
 		pthread_create(&t, NULL, reader, NULL);

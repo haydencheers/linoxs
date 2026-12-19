@@ -221,6 +221,11 @@ void focus_check(void)
 			front = w;
 	}
 	focus_to(front->xdg->surface);
+	Xdg *t = front->xdg;
+	while (t && t->role->kind == POPUP)
+		t = t->parent;
+	if (t)
+		menus_focus(t->surface);
 }
 
 void send_keyboard(Obj *k)
@@ -294,13 +299,31 @@ static void modifiers(NSEventModifierFlags f, BOOL text)
 		 f & NSEventModifierFlagCapsLock ? 2 : 0);
 }
 
+static BOOL terminal;
+
 static void key(int mac, BOOL down, NSEventModifierFlags f)
 {
-	if (down)
+	/* Control-C means something else in a terminal, which has Copy and
+	 * Paste on Control-Shift-C and -V */
+	if (down && terminal && (f & NSEventModifierFlagCommand) && !(f & (NSEventModifierFlagControl | NSEventModifierFlagShift)) &&
+	    (mac == key_for('c') || mac == key_for('v')))
+		modifiers(f | NSEventModifierFlagShift, NO);
+	else if (down)
 		modifiers(f, is_text_key(mac));
 	key_event(linux_key(mac), down);
 	if (!down || is_text_key(mac))
 		modifiers(f, NO);
+}
+
+/* As if typed */
+void press(int mac, NSEventModifierFlags f)
+{
+	if (mac < 0)
+		return;
+	key(mac, YES, f);
+	key(mac, NO, f);
+	modifiers(NSEvent.modifierFlags, NO);
+	flush();
 }
 
 static void drag_motion(Win *w, NSPoint p);
@@ -778,7 +801,7 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 {
 	if (!(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)))
 		return NO;		/* comes as keyDown */
-	if (![NSApp.mainMenu performKeyEquivalent:e])
+	if (!menus_key(e))
 		[self keyDown:e];
 	return YES;
 }
@@ -886,6 +909,8 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 	}
 	[self place];
 	had_window = 1;
+	if (top)
+		menus_window(xdg->surface);
 	[self draw];			/* before it is seen */
 	if (!test_mode) {
 		if (pw)
@@ -1215,6 +1240,7 @@ void mac_start(void)
 {
 	NSError *err;
 
+	terminal = [app_info()[@"LinoxsCategories"] containsString:@"TerminalEmulator"];
 	wins = [NSMutableArray new];
 	gpu = MTLCreateSystemDefaultDevice();
 	queue = [gpu newCommandQueue];
@@ -1268,7 +1294,7 @@ void mac_start(void)
  *   windows | shot N FILE | move N X Y | down [right] | up [right] |
  *   key MACKEY [shift] [cmd] [alt] | text: what the clipboard has |
  *   copy TEXT: put it there | scroll DY | size N W H | close N |
- *   icon FILE: the Dock's | app: the Mac app, its name | dock [N]: its menu; take item N | front: are we the active program, and has a window the keyboard? |
+ *   icon FILE: the Dock's | app: the Mac app, its name | dock [N]: its menu; take item N | menu [PATH]: the menu bar | front: are we the active program, and has a window the keyboard? |
  *   number N: the Mac's, for screencapture |
  *   stats: pictures copied, MB, ms for that, windows drawn; since the last
  * Windows count from 0, the oldest. Each answers with a line. */
@@ -1347,6 +1373,8 @@ BOOL test_command(NSString *line)
 		if (w.count > 1)
 			[m performActionForItemAtIndex:w[1].intValue];
 		printf("%s\n", [[m.itemArray valueForKey:@"title"] componentsJoinedByString:@"; "].UTF8String);
+	} else if ([c isEqual:@"menu"]) {
+		printf("%s\n", menus_test([line substringFromIndex:MIN(line.length, 5)]).UTF8String);
 	} else if ([c isEqual:@"front"]) {
 		printf("%d %d\n", NSApp.isActive, focus != nil);
 	} else if ([c isEqual:@"number"] && win) {

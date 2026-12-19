@@ -10,12 +10,12 @@
 #import <QuartzCore/QuartzCore.h>
 #include "../guest/init/windows.h"
 
-@class Client, Surface, Xdg, Win, Source;
+@class Client, Surface, Xdg, Win, Source, Bar, LMenu;
 
 enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEAT, OUTPUT, DATA_MANAGER,
-	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION,
+	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION, GTK_SHELL,
 	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
-	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN };
+	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE };
 
 @interface Obj : NSObject { @public
 	uint32_t oid;
@@ -27,7 +27,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 
 /* A program's connection */
 @interface Client : NSObject { @public
-	uint32_t cid, next_server_id;
+	uint32_t cid, next_server_id, pid;
 	NSMutableDictionary<NSNumber *, Obj *> *objs;
 	NSMutableData *in, *out;
 	NSMutableArray *fds;	/* Memory, or NSNumber: a pipe */
@@ -86,6 +86,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	NSPoint sub, next_sub;
 	BOOL sync;
 	__weak Xdg *xdg;
+	Bar *bar;			/* its menus */
 	BOOL is_cursor, is_icon;
 	NSPoint hot;
 }
@@ -180,6 +181,36 @@ void need_tick(void);
 void read_source(Source *src, NSString *mime, void (^then)(NSData *));
 void toplevel_do(Xdg *x, const char *what);
 void popup_grab(Xdg *x);
+/* bus.m, menus.m */
+@interface Var : NSObject { @public
+	NSString *sig;
+	id val;
+}
++ (Var *)of:(id)val as:(NSString *)sig;
+@end
+@interface Bar : NSObject { @public	/* a program's menu bar */
+	NSString *bus, *path;
+	uint32_t number, pid;
+	__weak Surface *surface;
+	NSArray<NSMenuItem *> *tops;
+	NSMutableDictionary<id, LMenu *> *menus;
+}
+@end
+extern BOOL bus_there;
+void bus_in(const uint8_t *p, size_t n);
+void bus_call(NSString *to, NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args, void (^then)(NSArray *));
+void menus_start(NSMenu *bar);
+void menus_bus(void);
+BOOL menus_message(BOOL signal, NSString *from, NSString *path, NSString *iface, NSString *member, NSArray *a);
+void menus_gtk(Surface *s, NSString *app, NSString *menubar, NSString *win, NSString *bus);
+void menus_window(Surface *s);
+void menus_gone(Surface *s);
+void menus_focus(Surface *s);
+BOOL menus_key(NSEvent *e);
+NSString *menus_test(NSString *path);
+int key_for(unichar c);			/* the Mac's code, or -1 */
+void press(int mac, NSEventModifierFlags f);
+
 extern int had_window;		/* one has been shown */
 /* app.m: each program's Mac app. app_info: of the one that we are, or nil */
 NSDictionary *app_info(void);

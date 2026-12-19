@@ -177,6 +177,32 @@ CLI now passes, eight take 309 ms. No other figure moved beyond its noise.
 One of those 15 runs took 727 ms; not explained. The table in `report.md` is
 from before this change (441 ms with four CPUs).
 
+## After the network fix
+
+Traffic between the Mac and the guest crosses a private socket to the
+userspace NAT, so packets need not be the 1,500 bytes of an Ethernet. They
+are now up to 32,752. Five rounds, the Mac otherwise idle, the same build on
+all linoxs columns (`results/perf/2026-12-19-net/`); "before" is from the
+table with several CPUs above:
+
+| | Before, 4 CPUs | linoxs, 1 CPU | linoxs, 4 CPUs | Apple, 4 CPUs |
+|---|---:|---:|---:|---:|
+| Out of the guest | 2.0 Gbit/s | 8.7 | 8.5 | 24.7 |
+| Into the guest | 5.7 Gbit/s | 10.8 | 17.3 | 46.1 |
+| Round trip, 1 byte | 36 us | 52 us | 36 us | 76 us |
+| nginx, 1 KB page | 79,860/s | 36,930/s | 78,329/s | 52,152/s |
+| the same, new connection each time | 8,801/s | 7,836/s | 8,517/s | 14,634/s |
+
+Sizes from 1,500 to 65,520 were measured. Above 32 KiB it gets no faster, and
+at 65,520 traffic into the guest all but stops: slirp's TCP window is 64 KiB
+and no longer holds two packets. That window is the limit now: the NAT is
+busy less than half of the time and otherwise waits. Letting it watch for work
+instead of sleeping gained 2 to 10% for a busy CPU, and was not kept.
+
+Also fixed: with 64 connections at once the socket overflowed and dropped
+packets, which made transfers stall (0.6 Gbit/s) or fail. Both ends now wait
+for each other: 12.7 Gbit/s, none lost.
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

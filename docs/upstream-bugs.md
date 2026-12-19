@@ -278,6 +278,31 @@ the fix: 39 of 40 runs failed; with it, none of 40.
 
 ---
 
+## 11. A connection can lose the start of its data when packets are dropped
+
+**Project:** not settled. Either libslirp 4.9.8, the library that connects
+the guest's network to the Mac's, or the Linux kernel. It is not shown which.
+**Found:** 19 Dec 2026, by our own test (`tools/net/exit-test.py`).
+
+**What goes wrong.** Networks may lose packets, and TCP has to notice and send
+them again, so that a program gets everything in order or an error. In our
+overload test (64 uploads and 64 downloads at once through a published port)
+one connection began in the middle: its first 131,400 bytes, exactly 90
+packets, were missing, with no error. Losing packets at random (up to 3%)
+did not cause it in 832 transfers; overflowing the channel did.
+
+**Why it matters.** Silent damage to data. It needed heavy load: 1 of 192
+transfers in the run that shows it, with 3 more that never started.
+
+**What we do.** No packet is dropped between the guest and the Mac any more:
+when the channel is full, the sender waits (`net/linoxs-net.c`,
+`os-linoxs/net.c`). That removes the cause; the bug itself is still there.
+
+**To see it:** run 64 uploads and 64 downloads of 6 MB at once on linoxs
+commit `86953be` or earlier.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

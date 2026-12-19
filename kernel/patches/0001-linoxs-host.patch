@@ -2064,18 +2064,25 @@ index b344a36b4..2c5cbc17a 100644
  		printk(KERN_ERR "clocksource_register_hz returned %d\n", err);
  		return;
 diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
-index 1f175716b..35d04732d 100644
+index 1f175716b..35488e05b 100644
 --- a/arch/um/kernel/tlb.c
 +++ b/arch/um/kernel/tlb.c
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,14 @@
   * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
   */
  
++#include <linux/init.h>
++#include <linux/notifier.h>
++#include <linux/oom.h>
++#include <linux/ratelimit.h>
++#include <linux/rcupdate.h>
++#include <linux/sizes.h>
++#include <linux/swap.h>
 +#include <linux/cacheflush.h>
  #include <linux/mm.h>
  #include <linux/module.h>
  #include <linux/sched/signal.h>
-@@ -14,9 +15,13 @@
+@@ -14,9 +22,13 @@
  #include <os.h>
  #include <skas.h>
  #include <kern_util.h>
@@ -2089,7 +2096,7 @@ index 1f175716b..35d04732d 100644
  
  	int (*mmap)(struct mm_id *mm_idp,
  		    unsigned long virt, unsigned long len, int prot,
-@@ -47,44 +52,73 @@ void report_enomem(void)
+@@ -47,44 +59,73 @@ void report_enomem(void)
  			"vm.max_map_count has been reached.\n");
  }
  
@@ -2175,7 +2182,7 @@ index 1f175716b..35d04732d 100644
  	return ret;
  }
  
-@@ -99,11 +133,12 @@ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
+@@ -99,11 +140,12 @@ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
  	pmd = pmd_offset(pud, addr);
  	do {
  		next = pmd_addr_end(addr, end);
@@ -2191,7 +2198,7 @@ index 1f175716b..35d04732d 100644
  			}
  		}
  		else ret = update_pte_range(pmd, addr, next, ops);
-@@ -122,11 +157,12 @@ static inline int update_pud_range(p4d_t *p4d, unsigned long addr,
+@@ -122,11 +164,12 @@ static inline int update_pud_range(p4d_t *p4d, unsigned long addr,
  	pud = pud_offset(p4d, addr);
  	do {
  		next = pud_addr_end(addr, end);
@@ -2207,7 +2214,7 @@ index 1f175716b..35d04732d 100644
  			}
  		}
  		else ret = update_pmd_range(pud, addr, next, ops);
-@@ -145,11 +181,12 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+@@ -145,11 +188,12 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
  	p4d = p4d_offset(pgd, addr);
  	do {
  		next = p4d_addr_end(addr, end);
@@ -2223,7 +2230,7 @@ index 1f175716b..35d04732d 100644
  			}
  		} else
  			ret = update_pud_range(p4d, addr, next, ops);
-@@ -157,6 +194,62 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+@@ -157,6 +201,62 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
  	return ret;
  }
  
@@ -2286,7 +2293,7 @@ index 1f175716b..35d04732d 100644
  int um_tlb_sync(struct mm_struct *mm)
  {
  	pgd_t *pgd;
-@@ -164,13 +257,21 @@ int um_tlb_sync(struct mm_struct *mm)
+@@ -164,13 +264,21 @@ int um_tlb_sync(struct mm_struct *mm)
  	unsigned long addr, next;
  	int ret = 0;
  
@@ -2309,7 +2316,7 @@ index 1f175716b..35d04732d 100644
  	if (mm == &init_mm) {
  		ops.mmap = kern_map;
  		ops.unmap = kern_unmap;
-@@ -183,11 +284,12 @@ int um_tlb_sync(struct mm_struct *mm)
+@@ -183,11 +291,12 @@ int um_tlb_sync(struct mm_struct *mm)
  	pgd = pgd_offset(mm, addr);
  	do {
  		next = pgd_addr_end(addr, mm->context.sync_tlb_range_to);
@@ -2325,7 +2332,7 @@ index 1f175716b..35d04732d 100644
  			}
  		} else
  			ret = update_p4d_range(pgd, addr, next, &ops);
-@@ -197,8 +299,15 @@ int um_tlb_sync(struct mm_struct *mm)
+@@ -197,8 +306,15 @@ int um_tlb_sync(struct mm_struct *mm)
  	if (ret == -ENOMEM)
  		report_enomem();
  
@@ -2342,7 +2349,7 @@ index 1f175716b..35d04732d 100644
  
  	return ret;
  }
-@@ -209,7 +318,7 @@ void flush_tlb_all(void)
+@@ -209,7 +325,7 @@ void flush_tlb_all(void)
  	 * Don't bother flushing if this address space is about to be
  	 * destroyed.
  	 */
@@ -2351,12 +2358,52 @@ index 1f175716b..35d04732d 100644
  		return;
  
  	flush_tlb_mm(current->mm);
-@@ -222,4 +331,5 @@ void flush_tlb_mm(struct mm_struct *mm)
+@@ -222,4 +338,45 @@ void flush_tlb_mm(struct mm_struct *mm)
  
  	for_each_vma(vmi, vma)
  		um_tlb_mark_sync(mm, vma->vm_start, vma->vm_end);
 +	um_tlb_shootdown(mm);
++}
++
++#ifdef CONFIG_UML_HOST_LINOXS
++/*
++ * Freed page tables wait for an RCU grace period, and a page table is 16 KiB
++ * here. A grace period needs every CPU, and a CPU is a thread that macOS may
++ * have put aside for a while, so a program that maps and unmaps quickly can
++ * have much of a small machine's memory waiting. Collect that before the
++ * kernel decides that it is out of memory and kills something.
++ */
++static int um_oom_collect(struct notifier_block *nb, unsigned long unused,
++			  void *freed)
++{
++	static struct ratelimit_state again =
++		RATELIMIT_STATE_INIT_FLAGS(again, 5 * HZ, 50,
++					   RATELIMIT_MSG_ON_RELEASE);
++	unsigned long before = nr_free_pages(), after;
++
++	rcu_barrier();
++	after = nr_free_pages();
++	/* Less than this is others' coming and going: no reason to go on. */
++	if (after > before + SZ_1M / PAGE_SIZE)
++		*(unsigned long *)freed += after - before;
++	/*
++	 * Or it came back just before we looked. Not without end: a request
++	 * for several pages in a row can fail with plenty free.
++	 */
++	else if (after > totalreserve_pages + SZ_2M / PAGE_SIZE &&
++		 __ratelimit(&again))
++		*(unsigned long *)freed += 1;
++	return NOTIFY_OK;
++}
++
++static struct notifier_block um_oom_nb = { .notifier_call = um_oom_collect };
++
++static int __init um_oom_init(void)
++{
++	return register_oom_notifier(&um_oom_nb);
  }
++device_initcall(um_oom_init);
++#endif
 diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
 index bb764525e..3637cdb11 100644
 --- a/arch/um/kernel/trap.c

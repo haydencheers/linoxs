@@ -2,7 +2,7 @@
 /*
  * linoxs-net: the userspace NAT behind a linoxs guest's eth0.
  *
- *   linoxs-net --fd N --parent PID [-p [ADDR:]HOST:GUEST[/tcp|/udp]]...
+ *   linoxs-net --fd N --parent PID [--mtu BYTES] [-p [ADDR:]HOST:GUEST[/tcp|/udp]]...
  *
  * fd N is one end of a unix datagram socketpair; each datagram is one
  * Ethernet frame, the other end is the kernel's eth0 (os-linoxs/net.c).
@@ -43,10 +43,20 @@ static int debug;
 static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque)
 {
 	(void)opaque;
-	/* A full socket drops the frame; TCP in the guest retransmits. */
-	ssize_t n = send(frame_fd, buf, len, MSG_DONTWAIT);
-	if (n < 0 && errno != EAGAIN && errno != ENOBUFS)
-		return -errno;
+	/*
+	 * A full socket means that the guest is busy: wait for it. Never drop
+	 * a frame: it costs TCP a timeout, and under overload connections
+	 * were seen to lose the start of their data (docs/upstream-bugs.md,
+	 * 11). The guest never waits for us while it receives, so this ends;
+	 * if the VM goes away, the error is another one. (macOS reports a
+	 * full peer as ENOBUFS, and neither a blocking send nor poll waits
+	 * for it.)
+	 */
+	while (send(frame_fd, buf, len, MSG_DONTWAIT) < 0) {
+		if (errno != EAGAIN && errno != ENOBUFS && errno != EINTR)
+			return -errno;
+		usleep(50);
+	}
 	return (slirp_ssize_t)len;
 }
 
@@ -181,7 +191,7 @@ static const SlirpCb callbacks = {
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: linoxs-net --fd N --parent PID [-p [ADDR:]HOST:GUEST[/tcp|/udp]]... [--debug]\n");
+	fprintf(stderr, "usage: linoxs-net --fd N --parent PID [--mtu BYTES] [-p [ADDR:]HOST:GUEST[/tcp|/udp]]... [--debug]\n");
 	exit(2);
 }
 
@@ -196,7 +206,7 @@ static int parse_port(const char *s, char **end)
 int main(int argc, char **argv)
 {
 	pid_t parent = 0;
-	int ready = -1;
+	int ready = -1, mtu = 1500;
 	const char *fwd[64];
 	int nfwd = 0;
 
@@ -210,12 +220,14 @@ int main(int argc, char **argv)
 			fwd[nfwd++] = argv[++i];
 		else if (!strcmp(a, "--ready") && i + 1 < argc)
 			ready = atoi(argv[++i]);
+		else if (!strcmp(a, "--mtu") && i + 1 < argc)
+			mtu = atoi(argv[++i]);
 		else if (!strcmp(a, "--debug"))
 			debug = 1;
 		else
 			usage();
 	}
-	if (frame_fd < 0 || parent <= 0)
+	if (frame_fd < 0 || parent <= 0 || mtu < 576 || mtu > 65520)
 		usage();
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);	/* ^C is the guest program's */
@@ -236,8 +248,8 @@ int main(int argc, char **argv)
 		.version = 6,
 		.in_enabled = true,
 		.disable_host_loopback = false,
-		.if_mtu = 1500,
-		.if_mru = 1500,
+		.if_mtu = (size_t)mtu,
+		.if_mru = (size_t)mtu,
 		.vhostname = "linoxs",
 	};
 	inet_pton(AF_INET, "10.0.2.0", &cfg.vnetwork);

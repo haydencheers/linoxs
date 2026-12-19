@@ -479,6 +479,15 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
 	puts_(cmd, initrd);
 }
 
+/*
+ * Largest packet between the guest and linoxs-net. It only travels through a
+ * socket, so large ones save system calls and TCP processing: measured, 5
+ * times the speed of 1500 out of the guest and 2 times into it. Not larger:
+ * slirp's TCP window is 64 KiB and must hold two. The driver's receive
+ * buffer is 32 KiB (os-linoxs/net.c).
+ */
+#define NET_MTU 32752
+
 void boot(struct buf *cmd, const struct opts *o, int keeper)
 {
 	char *vm = find_file("LINOXS_VM", "linoxs-vm");
@@ -507,7 +516,7 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) || pipe(rp)) {
 			fail("socketpair: %s", strerror(errno));
 		} else {
-			int big = 1 << 20;
+			int big = 4 << 20;
 			for (int k = 0; k < 2; k++) {
 				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
 				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
@@ -529,6 +538,8 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 				add(&h, xasprintf("%d", rp[1]));
 				add(&h, "--fd");
 				add(&h, xasprintf("%d", sv[1]));
+				add(&h, "--mtu");
+				add(&h, xasprintf("%d", NET_MTU));
 				add(&h, "--parent");
 				add(&h, xasprintf("%d", (int)parent));
 				for (int k = 0; k < o->ports.n; k++) {
@@ -556,8 +567,9 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 				fail("network setup failed");
 			}
 			fcntl(sv[0], F_SETFD, 0);	/* linoxs-vm keeps it */
-			char w[48];
-			snprintf(w, sizeof(w), " linoxs_net=%d LINOXS_NET=1", sv[0]);
+			char w[80];
+			snprintf(w, sizeof(w), " linoxs_net=%d linoxs_net_mtu=%d LINOXS_NET=1",
+				 sv[0], NET_MTU);
 			puts_(cmd, w);
 		}
 	}

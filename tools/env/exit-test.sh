@@ -38,6 +38,8 @@ wait_for() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1
 
 L create $E --image debian:13 -p 127.0.0.1:$port:8000 -e SAVED=yes -v "$tmp:/mac" </dev/null 2>"$tmp/err"
 check "create" "$? $(tail -1 "$tmp/err")" "0 linoxs: created $E from debian:13"
+id=$(cut -c8- "$LINOXS_HOME/refs/docker.io%2Flibrary%2Fdebian:13")
+check "a prepared disk is kept with the image, for the next" "$(stat -f %Lp "$LINOXS_HOME/images/$id/writable-1.ext4")" 444
 L create $E --image debian:13 </dev/null 2>"$tmp/err"
 check "a name is used once" "$? $(cat "$tmp/err")" "125 linoxs: $E already exists"
 

@@ -30,7 +30,7 @@ trap end EXIT
 ref=refs/docker.io%2Flibrary%2Fdebian:13; id=$(cut -c8- "$S/$ref")
 export LINOXS_HOME=$V/h; mkdir -p "$V/h/refs" "$V/h/images/$id" "$V/h/blobs/sha256"
 cp "$S/$ref" "$V/h/refs"; cp "$S/blobs/sha256/$id" "$V/h/blobs/sha256"
-for f in "$S/images/$id"/*; do [ "${f##*/}" = rootfs.ext4 ] || cp "$f" "$V/h/images/$id"; done
+for f in "$S/images/$id"/*; do case $f in *.ext4) ;; *) cp "$f" "$V/h/images/$id";; esac; done
 python3 -I - "$S/images/$id/rootfs.ext4" "$V/h/images/$id/rootfs.ext4" <<'PY'
 import os, sys		# cp would write the holes too
 a = os.open(sys.argv[1], os.O_RDONLY); b = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT, 0o644)

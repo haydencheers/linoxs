@@ -84,6 +84,22 @@ environment gets its new name there in place of the old one.
 takes almost no room, but after it neither of the two can change a shared block
 without: in a test the first one did not start until there was room again.
 
+**A prepared disk is kept with each image** (20 Dec 2026, `cli/ready.c`). A new disk
+needs a journal and room to grow, which a small VM gives it. That took most of the
+time of `create` and half of that of `run -d`, and the result is the same for every
+copy of an image. So the first one is kept as `images/ID/writable-1.ext4`, and the
+next are clones of it. It goes with the image, and cannot become stale, as images
+never change. `--size` still takes the VM.
+
+Each clone then writes the blocks that preparing had changed over itself, about 20
+MB, so that they are its own. On a full Mac a shared block cannot be changed, and
+where that hits the journal, Linux makes the disk read-only or cannot mount it. With
+only the journal made its own, 6 of 8 runs of `full-test.sh` could not mount the disk
+again until there was room; with all of these blocks none of 8, as before the change.
+
+`create` and `run -d` now refuse, as `copy` does, when the Mac has less than 256 MB
+left.
+
 ## Limits
 
 - `fsync` reaches macOS, not necessarily the SSD's cells: a killed

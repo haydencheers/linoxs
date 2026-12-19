@@ -71,6 +71,10 @@ int env_gui(int argc, char **argv);
 int env_apps(int argc, char **argv);	/* apps.c */
 int env_ssh(int argc, char **argv);	/* ssh.c */
 int env_up(int argc, char **argv);	/* project.c */
+/* ready.c: IMG is the image's directory */
+int ready_clone(const char *img, const char *disk);
+void ready_keep(const char *img, const char *disk);
+void ready_own(const char *img, const char *disk);
 int is_container(const char *name);
 int env_ls(int argc, char **argv);
 int env_copy(int argc, char **argv);	/* backup.c */

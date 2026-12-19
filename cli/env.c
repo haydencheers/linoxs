@@ -1673,17 +1673,27 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 	 * The disk: a clone of the image's, which shares its blocks with it on
 	 * the Mac until either changes. A guest then gives it what an image
 	 * does not need: a journal, so that a killed VM leaves it consistent,
-	 * and room (linoxs-unpack --writable).
+	 * and room (linoxs-unpack --writable). That takes a VM, so the first
+	 * disk of an image is kept for those that follow (ready.c).
 	 */
+	char *left;
+	if (nearly_full(&left))		/* as env_copy */
+		fail("%s: %s (%s left)", home(), strerror(ENOSPC), left);
 	char *disk = xasprintf("%s/disk.ext4", tmp);
 	struct stat st;
-	if (clonefile(xasprintf("%s/rootfs.ext4", img), disk, 0) || chmod(disk, 0600) || stat(disk, &st))
+	int is_ready = !o->size && ready_clone(img, disk);
+	if ((!is_ready && clonefile(xasprintf("%s/rootfs.ext4", img), disk, 0)) || chmod(disk, 0600) || stat(disk, &st))
 		fail("%s: %s", disk, strerror(errno));
 	if (o->size) {
 		if (truncate(disk, (off_t)size_option(o->size, (long long)st.st_size)))
 			fail("%s: %s", disk, strerror(errno));
 	}
-	prepare_disk("--writable", disk);
+	if (!is_ready)
+		prepare_disk("--writable", disk);
+	if (!is_ready && !o->size)
+		ready_keep(img, disk);
+	if (!o->size)
+		ready_own(img, disk);
 	if (container)
 		hold_signals(1);
 	env_named(tmp, name);

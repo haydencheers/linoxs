@@ -332,6 +332,23 @@ it in software; with the CPU's instructions for it (`lib/crc/um/crc32.h`)
 creating small files went from 56,000 to 146,000 per second, deleting them from
 74,000 to 382,000 (environment: 55,000 to 337,000).
 
+### Making an environment or a named container
+
+With a prepared disk kept for each image (decision 0008), in ms:
+
+| | before | after |
+|---|---|---|
+| `create`, Debian 13 | 250 (239 to 290) | 12 (12 to 13) |
+| `create`, PostgreSQL 17 | 279 (237 to 339) | 12 (12 to 14) |
+| `run -d`, Debian 13 | 557 (483 to 667) | 333 (260 to 353) |
+| `run -d`, PostgreSQL 17 | 610 (527 to 656) | 261 (250 to 351) |
+| `run --rm --name`, Debian 13 | 536 (491 to 628) | 351 (280 to 374) |
+| `run --rm`, Debian 13, for comparison | 273 (230 to 352) | 321 (230 to 340) |
+
+Median of nine (least to most) on the M4 Pro with macOS 26.7.3, 20 Dec 2026, nothing
+else running, one run before the first not counted. `run --rm` has not been changed:
+its difference shows how much such figures vary from one minute to the next.
+
 ## Drawing on the Mac's GPU
 
 `tools/gpu/draw.c`: Vulkan without a window, 1920 x 1080, so the screen's rate

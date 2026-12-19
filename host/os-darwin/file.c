@@ -337,7 +337,10 @@ static int set_fl(int fd, int set, int clear)
  * irq.c, so "async" here only means non-blocking. */
 int os_set_fd_async(int fd)
 {
-	return set_fl(fd, O_NONBLOCK, 0);
+	int err = set_fl(fd, O_NONBLOCK, 0);
+
+	/* A kqueue (os_evset_new) has no such flag, and never blocks. */
+	return err == -linoxs_errno(ENOTTY) ? 0 : err;
 }
 
 int os_clear_fd_async(int fd)

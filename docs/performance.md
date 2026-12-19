@@ -199,9 +199,38 @@ and no longer holds two packets. That window is the limit now: the NAT is
 busy less than half of the time and otherwise waits. Letting it watch for work
 instead of sleeping gained 2 to 10% for a busy CPU, and was not kept.
 
+(This limit no longer applies to published TCP ports: next section.)
+
 Also fixed: with 64 connections at once the socket overflowed and dropped
 packets, which made transfers stall (0.6 Gbit/s) or fail. Both ends now wait
 for each other: 12.7 Gbit/s, none lost.
+
+## Published ports without the NAT
+
+A published TCP port is now a listening socket that the VM process itself
+holds. For each connection the guest kernel connects to the program and
+passes the data between the two sockets (`os-linoxs/hostport.c`). The NAT, a
+second process with a second TCP stack, is no longer in between. Five rounds,
+the Mac otherwise idle (`results/perf/2026-12-19-ports/`); "NAT" is the
+section above, measured earlier the same day:
+
+| | NAT, 1 CPU | Now, 1 CPU | Apple, 1 CPU | NAT, 4 CPUs | Now, 4 CPUs | Apple, 4 CPUs |
+|---|---:|---:|---:|---:|---:|---:|
+| Out of the guest, Gbit/s | 8.7 | 62.6 | 23.1 | 8.5 | 62.6 | 25.0 |
+| Into the guest, Gbit/s | 10.8 | 65.2 | 51.7 | 17.3 | 78.7 | 46.7 |
+| Round trip, 1 byte, us | 51.6 | 39.9 | 72.4 | 36.0 | 38.8 | 74.7 |
+| New connection, us | 146 | 129 | 238 | 147 | 114 | 248 |
+| nginx, 1 KB page, /s | 36,930 | 28,742 | 41,906 | 78,329 | 78,218 | 50,348 |
+| the same, new connection each time, /s | 7,836 | 12,405 | 15,041 | 8,517 | 21,123 | 14,621 |
+
+**What got worse:** many small requests to a guest with one CPU, by 22%. In a
+profile of that case a third of the time is in macOS's `read` of the
+connection's socket, which by itself takes 1 us. The likely reason, not
+proven: `read` waits while macOS, holding the same socket, is still waking us
+for it. The NAT process also did part of the work on a CPU of its own.
+
+Only published TCP ports take this way. Published UDP ports and connections
+that the guest makes still pass through the NAT.
 
 ## Carrick
 

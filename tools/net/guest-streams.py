@@ -35,10 +35,16 @@ def one(c):
         c.sendall(check(c, int(n), int(seed)))
     c.close()
 
+def one_quiet(c):
+    try:
+        one(c)
+    except (ConnectionError, ValueError):	# clients that leave half way are part of the test
+        c.close()
+
 def serve(addr, port):
     l = socket.create_server((addr, port), backlog=256)
     while True:
-        threading.Thread(target=one, args=(l.accept()[0],), daemon=True).start()
+        threading.Thread(target=one_quiet, args=(l.accept()[0],), daemon=True).start()
 
 def udp(addr, port):
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

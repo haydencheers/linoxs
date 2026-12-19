@@ -177,4 +177,11 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_cpu_tsd_offset = os_cpu_tsd_offset,
 	.os_cpu_park = os_cpu_park,
 	.os_icache_sync = os_icache_sync,
+	.os_evset_new = os_evset_new,
+	.os_evset_add = os_evset_add,
+	.os_evset_del = os_evset_del,
+	.os_evset_next = os_evset_next,
+	.os_stream_accept = os_stream_accept,
+	.os_stream_writev = os_stream_writev,
+	.os_stream_abort = os_stream_abort,
 };

@@ -19,7 +19,9 @@
  */
 #include <errno.h>
 #include <limits.h>
+#include <arpa/inet.h>
 #include <mach-o/dyld.h>
+#include <netinet/in.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -487,6 +489,60 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
  * buffer is 32 KiB (os-linoxs/net.c).
  */
 #define NET_MTU 32752
+#define MAX_TCP_PORTS 64	/* as os-linoxs/hostport.c */
+
+/*
+ * A published TCP port: listen on the Mac, for the guest kernel to accept
+ * from (os-linoxs/hostport.c), so that the data does not pass through the
+ * NAT. SPEC is [ADDR:]HOST:GUEST[/tcp]. Returns the socket, with *guest set,
+ * or -1 for a UDP port, which is the NAT's.
+ */
+static int listen_port(const char *spec, int *guest)
+{
+	struct sockaddr_in sa = { .sin_family = AF_INET };
+	char *s = strdup(spec), *proto = strchr(s, '/'), *last, *e1, *e2;
+	long hp, gp = 0;
+	int fd, one = 1;
+
+	if (proto) {
+		*proto++ = 0;
+		if (!strcmp(proto, "udp"))
+			return -1;
+		if (strcmp(proto, "tcp"))
+			goto bad;
+	}
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	/* ADDR: is present when there are two colons */
+	if ((last = strrchr(s, ':')) && last != strchr(s, ':')) {
+		*strchr(s, ':') = 0;
+		if (inet_pton(AF_INET, s, &sa.sin_addr) != 1)
+			goto bad;
+		s += strlen(s) + 1;
+	}
+	hp = strtol(s, &e1, 10);
+	if (e1 == s || *e1 != ':')
+		goto bad;
+	gp = strtol(e1 + 1, &e2, 10);
+	if (e2 == e1 + 1 || *e2 || hp < 1 || hp > 65535 || gp < 1 || gp > 65535)
+		goto bad;
+	sa.sin_port = htons(hp);
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0)
+		fail("socket: %s", strerror(errno));
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) || listen(fd, SOMAXCONN)) {
+		char a[INET_ADDRSTRLEN];
+		fail("cannot listen on %s:%ld/tcp: %s",
+		     inet_ntop(AF_INET, &sa.sin_addr, a, sizeof(a)), hp,
+		     strerror(errno));
+	}
+	fcntl(fd, F_SETFD, FD_CLOEXEC);		/* not for the helper */
+	*guest = gp;
+	return fd;
+bad:
+	fail("bad -p %s (want [ADDR:]HOST:GUEST[/tcp|/udp], IPv4, no ranges)", spec);
+	return -1;
+}
 
 void boot(struct buf *cmd, const struct opts *o, int keeper)
 {
@@ -516,7 +572,14 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 		} else if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) || pipe(rp)) {
 			fail("socketpair: %s", strerror(errno));
 		} else {
-			int big = 4 << 20;
+			int big = 4 << 20, ntcp = 0;
+			int *tcp = calloc(o->ports.n + 1, sizeof(*tcp));
+			int *guest = calloc(o->ports.n + 1, sizeof(*guest));
+			for (int k = 0; k < o->ports.n; k++) {
+				tcp[k] = listen_port(o->ports.v[k], &guest[k]);
+				if (tcp[k] >= 0 && ++ntcp > MAX_TCP_PORTS)
+					fail("more than %d published TCP ports", MAX_TCP_PORTS);
+			}
 			for (int k = 0; k < 2; k++) {
 				setsockopt(sv[k], SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
 				setsockopt(sv[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
@@ -543,6 +606,8 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 				add(&h, "--parent");
 				add(&h, xasprintf("%d", (int)parent));
 				for (int k = 0; k < o->ports.n; k++) {
+					if (tcp[k] >= 0)
+						continue;
 					add(&h, "-p");
 					add(&h, o->ports.v[k]);
 				}
@@ -571,6 +636,15 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 			snprintf(w, sizeof(w), " linoxs_net=%d linoxs_net_mtu=%d LINOXS_NET=1",
 				 sv[0], NET_MTU);
 			puts_(cmd, w);
+			const char *sep = " linoxs_ports=";
+			for (int k = 0; k < o->ports.n; k++) {
+				if (tcp[k] < 0)
+					continue;
+				fcntl(tcp[k], F_SETFD, 0);
+				snprintf(w, sizeof(w), "%s%d:%d", sep, tcp[k], guest[k]);
+				puts_(cmd, w);
+				sep = ",";
+			}
 		}
 	}
 	if (cmd->len > CMDLINE_MAX)

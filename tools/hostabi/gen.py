@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 7  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs
+VERSION = 8  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports)
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -135,6 +135,22 @@ EXTRA = [
      "stop this CPU's thread for good (machine stop)"),
     ("os_icache_sync", "void os_icache_sync(void *addr, unsigned long len);",
      "make code written at addr visible to instruction fetch on every CPU"),
+    # Published TCP ports (kernel os-linoxs/hostport.c): many host sockets
+    # behind one interrupt, which the kernel's own IRQ table has no room for
+    ("os_evset_new", "int os_evset_new(void);",
+     "a set of fds to watch, itself an fd that is readable while events wait; or -errno"),
+    ("os_evset_add", "int os_evset_add(int set, int fd, void *data, int for_write);",
+     "for_write 0: report under data (a multiple of 4) each time fd gets more to read or its end; 1: report once, when it is writable; 0 or -errno"),
+    ("os_evset_del", "void os_evset_del(int set, int fd);",
+     "stop watching fd"),
+    ("os_evset_next", "int os_evset_next(int set, unsigned long *data, int n);",
+     "take up to n waiting events without waiting: the address given to os_evset_add, plus 1 if it is writable, plus 2 if the end of its data has come; the number taken or -errno"),
+    ("os_stream_accept", "int os_stream_accept(int fd);",
+     "accept a connection on a listening socket: a non-blocking fd, no SIGPIPE, no Nagle delay; or -errno"),
+    ("os_stream_writev", "long os_stream_writev(int fd, const struct linoxs_iov *iov, int n);",
+     "writev; bytes written (maybe fewer) or -errno"),
+    ("os_stream_abort", "void os_stream_abort(int fd);",
+     "close a connection with a reset, so that the peer sees an error and not an end"),
 ]
 
 
@@ -274,6 +290,12 @@ struct linoxs_cpu {{
 	unsigned long pcpu_offset;	/* the kernel's: __my_cpu_offset */
 }};
 
+/* Both systems' struct iovec. */
+struct linoxs_iov {{
+	const void *base;
+	unsigned long len;
+}};
+
 struct linoxs_downcalls {{
 	long version;
 {chr(10).join(down)}
@@ -321,7 +343,8 @@ typedef int (*linoxs_kernel_entry_fn)(const struct linoxs_downcalls *down,
                 "#ifndef LINOXS_OS_HOST_H\n#define LINOXS_OS_HOST_H\n\n"
                 "#include <linoxs/um_types.h>\n\n"
                 "struct os_helper_thread;\n"
-                "struct linoxs_upcalls;\n\n"
+                "struct linoxs_upcalls;\n"
+                "struct linoxs_iov;\n\n"
                 "/* Darwin errno -> Linux errno. Every downcall that returns -errno\n"
                 " * returns -linoxs_errno(errno): the kernel compares against Linux\n"
                 " * values (host/os-darwin/gen/errno_map.c, tools/hostabi/gen_errno.py). */\n"

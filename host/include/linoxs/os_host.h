@@ -9,6 +9,7 @@
 
 struct os_helper_thread;
 struct linoxs_upcalls;
+struct linoxs_iov;
 
 /* Darwin errno -> Linux errno. Every downcall that returns -errno
  * returns -linoxs_errno(errno): the kernel compares against Linux
@@ -192,5 +193,12 @@ unsigned long long os_counter_hz(void);
 unsigned long os_cpu_tsd_offset(void);
 void os_cpu_park(void) __attribute__((noreturn));
 void os_icache_sync(void *addr, unsigned long len);
+int os_evset_new(void);
+int os_evset_add(int set, int fd, void *data, int for_write);
+void os_evset_del(int set, int fd);
+int os_evset_next(int set, unsigned long *data, int n);
+int os_stream_accept(int fd);
+long os_stream_writev(int fd, const struct linoxs_iov *iov, int n);
+void os_stream_abort(int fd);
 
 #endif

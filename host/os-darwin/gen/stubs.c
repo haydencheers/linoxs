@@ -880,3 +880,38 @@ __attribute__((weak)) void os_icache_sync(void *addr, unsigned long len)
 	missing("os_icache_sync");
 }
 
+__attribute__((weak)) int os_evset_new(void)
+{
+	missing("os_evset_new");
+}
+
+__attribute__((weak)) int os_evset_add(int set, int fd, void *data, int for_write)
+{
+	missing("os_evset_add");
+}
+
+__attribute__((weak)) void os_evset_del(int set, int fd)
+{
+	missing("os_evset_del");
+}
+
+__attribute__((weak)) int os_evset_next(int set, unsigned long *data, int n)
+{
+	missing("os_evset_next");
+}
+
+__attribute__((weak)) int os_stream_accept(int fd)
+{
+	missing("os_stream_accept");
+}
+
+__attribute__((weak)) long os_stream_writev(int fd, const struct linoxs_iov *iov, int n)
+{
+	missing("os_stream_writev");
+}
+
+__attribute__((weak)) void os_stream_abort(int fd)
+{
+	missing("os_stream_abort");
+}
+

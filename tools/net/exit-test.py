@@ -57,6 +57,39 @@ try:
             [x.start() for x in T]; [x.join() for x in T]
             d = time.time() - t
             result(all(out), f"{name}, {k} at once: {sum(map(bool, out))} of {k} unharmed, {k*each*8/d/1e9:.1f} Gbit/s with checking")
+    # Connections that end in other ways than after a complete transfer.
+    def connect():
+        s = socket.create_connection(("127.0.0.1", base), 10); s.settimeout(20)
+        return s
+    def sockets():
+        """Connections the VM holds on the Mac (not lsof's heading and the listening socket)."""
+        return -2 + len(subprocess.run(["lsof", "-nP", "-a", "-p", str(vm.pid), "-iTCP"], capture_output=True, text=True).stdout.splitlines())
+    s = connect(); s.sendall(b"R 3000000 5\n"); g.send(s, 3000000, 5); s.shutdown(socket.SHUT_WR)
+    result(s.recv(10) == b"OK\n" and s.recv(10) == b"", "an answer arrives after the client has finished sending")
+    s = connect(); s.sendall(b"R 3000000 5\n"); g.send(s, 100000, 5); s.shutdown(socket.SHUT_WR)
+    try:
+        ended = s.recv(10) != b"OK\n"
+    except ConnectionError:
+        ended = True
+    except OSError:
+        ended = False
+    result(ended, "a client that stops half way is noticed")
+    for i in range(200):	# leave in the middle of data in both directions
+        s = connect(); s.sendall(b"S 50000000 1\n" if i % 2 else b"R 50000000 1\n" + bytes(200000)); s.recv(1000) if i % 2 else None; s.close()
+    t = time.time(); n = 0
+    for i in range(3000):
+        s = connect(); s.sendall(b"S 20 %d\n" % i); n += s.recv(100) == b"".join(g.pattern(20, i)); s.close()
+    result(n == 3000, f"{n} of 3000 short connections one after another, {3000/(time.time()-t):.0f} a second")
+    held = [connect() for _ in range(300)]
+    ok = 0
+    for i, s in enumerate(held):
+        s.sendall(b"S 20 %d\n" % i); ok += s.recv(100) == b"".join(g.pattern(20, i)); s.close()
+    result(ok == 300, f"{ok} of 300 connections open at the same time answer")
+    for _ in range(100):
+        if sockets() == 0:
+            break
+        time.sleep(.1)
+    result(sockets() == 0, f"nothing is left open on the Mac: {sockets()} connections")
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(2); u.connect(("127.0.0.1", base + 1))
     u.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 18)
     for n in (1, 1472, 1473, 8192, 9000):

@@ -52,8 +52,18 @@ N, 127/126 for exec failures as in shells, reaches the host through
 
 **Network.** eth0 (`os-linoxs/net.c`) is Ethernet frames over a unix
 datagram socketpair to the NAT, with slirp's addressing (guest
-10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3). Port publishing (`-p`)
-is the NAT's (libslirp hostfwd).
+10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3). Packets are up to 32,752
+bytes, and each end waits when the socket is full, so none is dropped.
+
+*Changed 19 Dec 2026:* a published TCP port does not use the NAT. The CLI
+listens on the Mac and the VM process inherits the socket; the guest kernel
+accepts from it, connects to the program and passes the data
+(`os-linoxs/hostport.c`). The program sees such connections come from the
+guest's own address, 10.0.2.15; through the NAT it was the gateway, 10.0.2.2.
+As before, a program that listens only on the guest's 127.0.0.1 is not
+reachable. Published UDP ports are still the NAT's (libslirp hostfwd). When
+ports are published the guest starts with `net.ipv4.tcp_tw_reuse` = 1, as all
+these connections share one client address.
 
 ## Not done
 

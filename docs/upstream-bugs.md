@@ -297,6 +297,7 @@ transfers in the run that shows it, with 3 more that never started.
 **What we do.** No packet is dropped between the guest and the Mac any more:
 when the channel is full, the sender waits (`net/linoxs-net.c`,
 `os-linoxs/net.c`). That removes the cause; the bug itself is still there.
+Published TCP ports also no longer pass through libslirp at all.
 
 **To see it:** run 64 uploads and 64 downloads of 6 MB at once on linoxs
 commit `86953be` or earlier.

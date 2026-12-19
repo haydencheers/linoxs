@@ -445,6 +445,52 @@ it for want of memory: the program gets an error when it maps the memory
 
 ---
 
+## 17. UML tells a program the wrong place of a forbidden system call
+
+**Project:** Linux kernel, UML, `KSTK_EIP` in `arch/um` (the arm64 port's
+`asm/processor.h`; the x86 file has the same line). **Found:** 20 Dec 2026, when
+Chromium's sandbox ended every page. **Confirmed upstream:** by reading only.
+
+**What goes wrong.** A program can ask Linux to forbid system calls (seccomp)
+and to get a signal when one is tried. The signal says where in the program the
+call was. UML gives an address inside the kernel in its place. Filters that
+look at that address get the wrong one too.
+
+**Why it matters.** Chromium checks the signal's details, finds that they make
+no sense, and ends its own process. Other sandboxes may do the same.
+
+**Our fix.** The address comes from the program's saved registers (kernel fork,
+`arch/arm64/um/asm/processor.h`). Beside it, debuggers can now read a thread's
+TLS register (`NT_ARM_TLS`), which the arm64 port did not offer.
+
+**How to see it.** `tools/gpu/trap.c`, which `gpu-test.sh` runs.
+
+## 18. Venus passes on an extension that is its own
+
+**Project:** Mesa's Venus (see 16), 25.0.7. **Found:** 20 Dec 2026, with
+Chromium. **Confirmed upstream:** seen with Debian's unchanged driver.
+
+**What goes wrong.** `VK_KHR_incremental_present` is about windows, which Venus
+does itself. When a program asks for it, Venus asks the Mac's side for it too.
+Where the driver there has no windows, as ours, starting the GPU fails.
+
+**Our fix.** linoxs-gpu leaves it out (`vkCreateDevice` in `gpu/vulkan.c`).
+
+## 19. KosmicKrisp ends the program for some linear pictures
+
+**Project:** Mesa's KosmicKrisp, 26.3.2. **Found:** 20 Dec 2026, with Zink.
+**Confirmed upstream:** no; seen only through linoxs-gpu.
+
+**What goes wrong.** For a picture with rows one after another (linear) that may
+also be read as "input attachment", it asks Metal for a kind of texture that
+Metal does not have in that form. Metal then ends the whole process.
+
+**Our fix.** linoxs-gpu drops that use for linear pictures (`change_image`).
+Programs that read in a shader what is already in their window would see wrong
+colours; none was met.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

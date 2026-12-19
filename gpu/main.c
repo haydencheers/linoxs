@@ -11,7 +11,9 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
+#include <sandbox.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -665,6 +667,49 @@ static void logged(enum virgl_log_level_flags level, const char *message, void *
 		fprintf(stderr, "linoxs-gpu: %s", message);
 }
 
+/*
+ * Programs in the machine can tell a driver on the Mac a lot. So from here on
+ * this process can reach the GPU, the system's own files and Metal's cache of
+ * compiled shaders, and nothing else: no file of the user's, no network, no
+ * other program. (The C function is old and marked as such, but it is what
+ * macOS has for a program that is no app.)
+ */
+bool _set_user_dir_suffix(const char *);	/* libSystem; in no header */
+
+static const char *box(void)
+{
+	static const char rules[] =
+		"(version 1)(deny default)"
+		"(allow file-read-metadata)"
+		"(allow file-read* file-map-executable (subpath \"/System\") (subpath \"/usr/lib\") (subpath \"/usr/share\"))"
+		"(define cache (subpath \"%s\"))"
+		"(allow file-read* file-write* cache)"
+		/* for the system's compiler, which puts shaders there */
+		"(allow file-issue-extension (require-all cache (extension-class \"com.apple.app-sandbox.read-write\")))"
+		"(allow sysctl-read)"
+		"(allow process-info* (target self))"
+		"(allow iokit-get-properties)"
+		"(allow iokit-open (iokit-user-client-class %s))"
+		"(allow mach-lookup %s)";
+	char cache[PATH_MAX], real[PATH_MAX], *all, *err = NULL;
+
+	if (!confstr(_CS_DARWIN_USER_CACHE_DIR, cache, sizeof(cache)) || !realpath(cache, real))
+		return "no cache directory";
+	if (strpbrk(real, "\"\\") || !strstr(real, "/linoxs-gpu"))
+		return "no cache directory";
+	if (asprintf(&all, rules, real,
+		     "\"AGXDeviceUserClient\" \"AGXSharedUserClient\" \"IOSurfaceRootUserClient\"",
+		     "(xpc-service-name \"com.apple.MTLCompilerService\") (global-name \"com.apple.logd\")") < 0)
+		return "no memory";
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	if (sandbox_init(all, 0, &err))
+		return err ? err : "it does not start";
+#pragma clang diagnostic pop
+	free(all);
+	return NULL;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct vkr_renderer_callbacks cbs = { logged, retire };
@@ -676,11 +721,17 @@ int main(int argc, char **argv)
 		fprintf(stderr, "linoxs-gpu is started by linoxs gui\n");
 		return 2;
 	}
+	/* A cache of our own: what others load is not for us to write */
+	_set_user_dir_suffix("linoxs-gpu");
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	memory_fd = atoi(argv[1]);
 	if ((why = vulkan_load(argv[2])) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &cbs)) {
 		fprintf(stderr, "linoxs-gpu: %s: %s\n", argv[2], why ? why : "the renderer does not start");
+		return 1;
+	}
+	if ((why = box())) {
+		fprintf(stderr, "linoxs-gpu: sandbox: %s\n", why);
 		return 1;
 	}
 	pthread_create(&t, NULL, worker, NULL);

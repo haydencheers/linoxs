@@ -18,6 +18,9 @@ rough)
 	for i in 1 2 3 4 5 6; do ./draw Apple tris 50 p$i.ppm >/dev/null & done; wait
 	n=0; for i in 2 3 4 5 6; do cmp -s p1.ppm p$i.ppm && n=$((n + 1)); done; echo "same: $n"
 	./draw Apple full 1 x; ./draw Apple read 1 k.ppm >/dev/null; echo "after full: $?";;
+own) ./draw Apple own 1 x; ./draw Apple read 1 k.ppm >/dev/null; echo "after own: $?";;
+gl) eglinfo -B -p wayland 2>/dev/null | grep 'OpenGL ES profile renderer'; timeout 4 stdbuf -oL es2gears_wayland 2>&1 | grep -E 'rror|bort'; echo "ended $?";;
+trap) gcc -O1 -w trap.c -o trap && ./trap;;
 crash)
 	./draw Apple shade 1000000 k.ppm >/dev/null 2>&1 & p=$!
 	sleep 1; echo READY; wait $p 2>/dev/null; echo "ended: $(($? > 0))"

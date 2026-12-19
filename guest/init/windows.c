@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <ftw.h>
 #include <poll.h>
 #include <signal.h>
@@ -1211,6 +1212,46 @@ static int has_module(void)
 	return 0;
 }
 
+/* The environment's GTK 4.x, or -1. From 4.14 on it draws well with Vulkan. */
+static int gtk4_minor(void)
+{
+	static const char *const at[] = { "/usr/lib/*/libgtk-4.so.1.*", "/usr/lib/libgtk-4.so.1.*", "/usr/lib64/libgtk-4.so.1.*" };
+	int minor = -1;
+
+	for (int i = 0; i < 3 && minor < 0; i++) {
+		glob_t g = { 0 };
+		if (!glob(at[i], 0, NULL, &g))	/* 4.18.6 is libgtk-4.so.1.1800.6 */
+			minor = atoi(strstr(g.gl_pathv[0], ".so.1.") + 6) / 100;
+		globfree(&g);
+	}
+	return minor;
+}
+
+/* Wanted with LINOXS_OPENGL=gpu, and not by itself: on the Mac's GPU there is
+ * OpenGL 2.1 and ES 2.0 only, as its driver has no transform feedback, while
+ * the CPU has all versions (decision 0014). */
+static int gl_on_gpu(char **env)
+{
+	for (; *env; env++)
+		if (!strcmp(*env, "LINOXS_OPENGL=gpu"))
+			return 1;
+	return 0;
+}
+
+/* Does the environment have Mesa's driver Venus? */
+static int has_venus(void)
+{
+	static const char *const at[] = { "/usr/share/vulkan/icd.d/virtio_icd*.json", "/etc/vulkan/icd.d/virtio_icd*.json" };
+	int have = 0;
+
+	for (int i = 0; i < 2 && !have; i++) {
+		glob_t g = { 0 };
+		have = !glob(at[i], 0, NULL, &g);
+		globfree(&g);
+	}
+	return have;
+}
+
 int serve_windows, serve_gpu;	/* sessions.c: this program is for `linoxs gui` */
 
 /*
@@ -1257,6 +1298,20 @@ char **start_windows(char **env, char **argv, int bus)
 		}
 		env = with(env, "VN_DEBUG", "vtest", 0);
 		env = with(env, "VTEST_SOCKET_NAME", a.sun_path, 1);
+		/* A third of the CPU time that GTK 4 takes with cairo */
+		if (has_venus() && gtk4_minor() >= 14)
+			env = with(env, "GSK_RENDERER", "vulkan", 0);
+		if (gl_on_gpu(env) && has_venus()) {
+			/* OpenGL through Vulkan. With LIBGL_ALWAYS_SOFTWARE,
+			 * as otherwise Mesa wants a /dev/dri: linoxs-gpu tells
+			 * Zink that it is a CPU (gpu/vulkan.c), and the real
+			 * one, llvmpipe, must not be found before it. */
+			env = with(env, "LIBGL_ALWAYS_SOFTWARE", "1", 1);
+			env = with(env, "MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
+			env = with(env, "VK_LOADER_DRIVERS_DISABLE", "*lvp*", 0);
+			env = with(env, "ZINK_INLINE_UNIFORMS", "0", 0);
+		}
+
 	}
 	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
 	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);

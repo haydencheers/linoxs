@@ -6,7 +6,8 @@
  * tris (a million triangles with depth in one call), calls (10,000 calls of
  * 3 vertices, each with other constants: the work is per command), read (a
  * small picture that the CPU reads each time: the way there and back).
- * Or `full`: takes memory that the CPU can see until there is no more.
+ * Or `full`: takes memory that the CPU can see until there is no more; `own`:
+ * memory that only the GPU sees, to 64 GB.
  * 1920 x 1080; `read` 64 x 64. Built in an environment by gpu-test.sh.
  */
 #include <stdio.h>
@@ -88,6 +89,21 @@ int main(int argc, char **argv)
 		.pQueueCreateInfos = &(VkDeviceQueueCreateInfo){ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &one } }, NULL, &d));
 	VkQueue q;
 	vkGetDeviceQueue(d, 0, 0, &q);
+
+	if (!strcmp(scene, "own")) {
+		uint32_t t = 0, k = 0;
+		VkDeviceMemory m;
+		VkResult e = 0;
+		while (mp.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+			t++;
+		printf("heap %llu MB\n", (unsigned long long)(mp.memoryHeaps[mp.memoryTypes[t].heapIndex].size >> 20));
+		fflush(stdout);
+		for (; k < 256 && !e; k++)
+			e = vkAllocateMemory(d, &(VkMemoryAllocateInfo){ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, 256 << 20, t }, NULL, &m);
+		vkDeviceWaitIdle(d);
+		printf("own: %u MB, error %d\n", k * 256, e);
+		return 0;
+	}
 
 	if (!strcmp(scene, "full")) {
 		static VkDeviceMemory got[4096];

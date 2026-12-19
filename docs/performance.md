@@ -351,6 +351,24 @@ median of five. Commands cost something on their way to the Mac, so many small
 ones gain less (6 times the CPU's speed) than heavy ones (34 and 45 times). For
 a tiny picture that is read back at once the CPU is faster.
 
+OpenGL, with `glmark2-es2-wayland` 2023.01, off screen at 1920 x 1080, frames a
+second, median of three runs of 2 s for each scene, same machine and day:
+
+| Scene | GPU (`LINOXS_OPENGL=gpu`) | CPU (llvmpipe) |
+|---|---:|---:|
+| build | 3,294 | 848 |
+| shading (phong) | 3,230 | 388 |
+| terrain | 487 (336 to 497) | 9 |
+| desktop (blur) | 3,273 | 92 |
+
+GTK 4.18's `gtk4-widget-factory` (a 3332 x 1762 window, 60 frames a second),
+run for 6 s, three times: 0.39 to 0.51 s of CPU time in Linux with Vulkan, 1.10
+to 1.17 s with cairo. linoxs-gpu's own CPU time on the Mac is not in that. Its
+window opens in 457 ms with Vulkan and 303 ms with cairo (median of five).
+
+Showing such a window's picture cost 0.81 ms of copying a frame, and now none.
+The sandbox of linoxs-gpu made no measurable difference (15 runs each, in turn).
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

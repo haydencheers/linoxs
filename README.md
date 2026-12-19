@@ -62,8 +62,10 @@ Dock's menu. `linoxs rm` removes the apps with the environment.
 
 Vulkan programs draw on the Mac's GPU (decision 0014) if the Mac has Homebrew's
 `mesa` and the environment has a Mesa with the Venus driver, as Debian 13's
-`mesa-vulkan-drivers`. Without them, and for OpenGL in windows so far, the CPU
-draws.
+`mesa-vulkan-drivers`. GTK 4 programs do so by themselves. Without these, the
+CPU draws. OpenGL is the CPU's too, as the GPU has only OpenGL 2.1 and ES 2.0
+here; for a program that needs no more, `linoxs gui -e LINOXS_OPENGL=gpu` is
+much faster.
 
 ```sh
 brew install mesa

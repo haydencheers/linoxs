@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "venus-protocol/vulkan.h"
@@ -86,6 +87,8 @@ static void find_device(VkDevice d)
 #undef FIND
 }
 
+static void make_token(void);
+
 const char *vulkan_load(const char *path)
 {
 	void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -93,6 +96,7 @@ const char *vulkan_load(const char *path)
 	if (!h)
 		return dlerror();
 	driver = (PFN_vkGetInstanceProcAddr)dlsym(h, "vk_icdGetInstanceProcAddr");
+	make_token();	/* not possible later, in the sandbox */
 	return driver ? NULL : "not a Vulkan driver";
 }
 
@@ -118,12 +122,43 @@ static void *cut(const void *head, VkStructureType t)
 
 /* ---- instance ---- */
 
+/*
+ * Zink, Mesa's OpenGL on Vulkan, wants a /dev/dri for a window, unless it is
+ * told to draw with the CPU (LIBGL_ALWAYS_SOFTWARE, which the relay sets). Then
+ * it takes the first device that says that it is a CPU. So ours says that, to
+ * Zink only.
+ */
+enum { ZINKS = 256 };
+static pthread_mutex_t zink_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *zinks[ZINKS];	/* instances and physical devices */
+
+static int zink(void *h, int set)	/* SET: 1, 0, or -1 to ask */
+{
+	int at = -1, room = -1;
+
+	pthread_mutex_lock(&zink_lock);
+	for (int i = 0; i < ZINKS; i++)
+		if (zinks[i] == h)
+			at = i;
+		else if (!zinks[i] && room < 0)
+			room = i;
+	if (set == 1 && at < 0 && room >= 0)
+		zinks[room] = h;
+	if (set == 0 && at >= 0)
+		zinks[at] = NULL;
+	pthread_mutex_unlock(&zink_lock);
+	return at >= 0;
+}
+
 VkResult vkCreateInstance(const VkInstanceCreateInfo *c, const VkAllocationCallbacks *a, VkInstance *i)
 {
 	VkResult r = ((PFN_vkCreateInstance)driver(NULL, "vkCreateInstance"))(c, a, i);
 
-	if (!r)
+	if (!r) {
+		const VkApplicationInfo *app = c->pApplicationInfo;
 		find_phys(*i);
+		zink(*i, app && app->pEngineName && !strcmp(app->pEngineName, "mesa zink"));
+	}
 	return r;
 }
 
@@ -134,12 +169,31 @@ VkResult vkEnumerateInstanceVersion(uint32_t *v)
 
 void vkDestroyInstance(VkInstance i, const VkAllocationCallbacks *a)
 {
+	zink(i, 0);
 	PHYS(vkDestroyInstance)(i, a);
+}
+
+void vkGetPhysicalDeviceProperties(VkPhysicalDevice p, VkPhysicalDeviceProperties *o)
+{
+	PHYS(vkGetPhysicalDeviceProperties)(p, o);
+	if (zink(p, -1))
+		o->deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
+}
+
+void vkGetPhysicalDeviceProperties2(VkPhysicalDevice p, VkPhysicalDeviceProperties2 *o)
+{
+	PHYS(vkGetPhysicalDeviceProperties2)(p, o);
+	if (zink(p, -1))
+		o->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
 }
 
 VkResult vkEnumeratePhysicalDevices(VkInstance i, uint32_t *n, VkPhysicalDevice *p)
 {
-	return PHYS(vkEnumeratePhysicalDevices)(i, n, p);
+	VkResult r = PHYS(vkEnumeratePhysicalDevices)(i, n, p);
+
+	for (uint32_t k = 0; p && r >= 0 && k < *n; k++)
+		zink(p[k], zink(i, -1));
+	return r;
 }
 
 VkResult vkEnumeratePhysicalDeviceGroups(VkInstance i, uint32_t *n, VkPhysicalDeviceGroupProperties *p)
@@ -150,8 +204,6 @@ VkResult vkEnumeratePhysicalDeviceGroups(VkInstance i, uint32_t *n, VkPhysicalDe
 #define PASS(name, params, args) void name params { PHYS(name) args; }
 PASS(vkGetPhysicalDeviceFeatures, (VkPhysicalDevice p, VkPhysicalDeviceFeatures *o), (p, o))
 PASS(vkGetPhysicalDeviceFeatures2, (VkPhysicalDevice p, VkPhysicalDeviceFeatures2 *o), (p, o))
-PASS(vkGetPhysicalDeviceProperties, (VkPhysicalDevice p, VkPhysicalDeviceProperties *o), (p, o))
-PASS(vkGetPhysicalDeviceProperties2, (VkPhysicalDevice p, VkPhysicalDeviceProperties2 *o), (p, o))
 PASS(vkGetPhysicalDeviceFormatProperties, (VkPhysicalDevice p, VkFormat f, VkFormatProperties *o), (p, f, o))
 PASS(vkGetPhysicalDeviceQueueFamilyProperties, (VkPhysicalDevice p, uint32_t *n, VkQueueFamilyProperties *o), (p, n, o))
 PASS(vkGetPhysicalDeviceQueueFamilyProperties2, (VkPhysicalDevice p, uint32_t *n, VkQueueFamilyProperties2 *o), (p, n, o))
@@ -224,7 +276,9 @@ VkResult vkCreateDevice(VkPhysicalDevice p, const VkDeviceCreateInfo *c, const V
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
 	for (uint32_t i = 0; i < c->enabledExtensionCount; i++) {
 		const char *e = c->ppEnabledExtensionNames[i];
-		if (!is_ours(e) && strcmp(e, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME))
+		/* Venus does windows itself, but passes the second on */
+		if (!is_ours(e) && strcmp(e, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) &&
+		    strcmp(e, "VK_KHR_incremental_present"))
 			names[n++] = e;
 	}
 	names[n++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
@@ -244,6 +298,20 @@ void vkDestroyDevice(VkDevice d, const VkAllocationCallbacks *a)
 
 /* ---- memory ---- */
 
+static uint64_t own;			/* bytes of the driver's own */
+
+/* Memory of the Mac's, beyond the machine's: a quarter of what the Mac has */
+static uint64_t own_limit(void)
+{
+	static _Atomic uint64_t limit;
+	uint64_t all = 0;
+	size_t n = sizeof(all);
+
+	if (!limit && !sysctlbyname("hw.memsize", &all, &n, NULL, 0))
+		limit = all / 4;
+	return limit;
+}
+
 void vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMemoryProperties *o)
 {
 	VkPhysicalDeviceMemoryProperties real;
@@ -252,6 +320,8 @@ void vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMem
 	memset(o, 0, sizeof(*o));
 	o->memoryTypeCount = o->memoryHeapCount = 2;
 	o->memoryHeaps[TYPE_OWN] = real.memoryHeaps[0];
+	if (o->memoryHeaps[TYPE_OWN].size > own_limit())
+		o->memoryHeaps[TYPE_OWN].size = own_limit();
 	o->memoryHeaps[TYPE_SHARED] = (VkMemoryHeap){ gpu_machine_size() / 2, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
 	/* The one with fewer properties has to be first */
 	o->memoryTypes[TYPE_OWN] = (VkMemoryType){ VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, TYPE_OWN };
@@ -266,6 +336,8 @@ void vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice p, VkPhysicalDeviceMe
 	vkGetPhysicalDeviceMemoryProperties(p, &o->memoryProperties);
 	b = find(o->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
 	if (b) {
+		b->heapBudget[TYPE_OWN] = o->memoryProperties.memoryHeaps[TYPE_OWN].size;
+		b->heapUsage[TYPE_OWN] = own;
 		b->heapBudget[TYPE_SHARED] = o->memoryProperties.memoryHeaps[TYPE_SHARED].size;
 		b->heapUsage[TYPE_SHARED] = gpu_memory_used();
 	}
@@ -278,10 +350,44 @@ static uint32_t types(uint32_t bits)
 
 static struct known {			/* memory of the driver's on ours */
 	VkDeviceMemory vk;
-	struct gpu_memory *m;
+	struct gpu_memory *m;		/* or NULL: the driver's own */
+	uint64_t size;
 	struct known *next;
 } *known;
 static pthread_mutex_t known_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static VkResult allocate_own(VkDevice d, const VkMemoryAllocateInfo *i, const VkAllocationCallbacks *a, VkDeviceMemory *o)
+{
+	struct known *k = calloc(1, sizeof(*k));
+	uint64_t size = i->allocationSize;
+	static _Atomic int said;
+	int room;
+	VkResult r;
+
+	pthread_mutex_lock(&known_lock);
+	room = k && size <= own_limit() && own <= own_limit() - size;
+	if (room)
+		own += size;
+	pthread_mutex_unlock(&known_lock);
+	if (!room) {
+		free(k);
+		if (!said++)
+			fprintf(stderr, "linoxs: no more memory for the GPU: it can have a quarter of the Mac's, %llu MB\n",
+				(unsigned long long)(own_limit() >> 20));
+		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+	}
+	r = DEVICE(vkAllocateMemory)(d, i, a, o);
+	pthread_mutex_lock(&known_lock);
+	if (r) {
+		own -= size;
+		free(k);
+	} else {
+		*k = (struct known){ *o, NULL, size, known };
+		known = k;
+	}
+	pthread_mutex_unlock(&known_lock);
+	return r;
+}
 
 static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *c, const VkAllocationCallbacks *a, VkDeviceMemory *o)
 {
@@ -297,7 +403,7 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *c, const VkAllo
 	}
 	i->memoryTypeIndex = 0;
 	if (!shared)
-		return DEVICE(vkAllocateMemory)(d, i, a, o);
+		return allocate_own(d, i, a, o);
 
 	struct gpu_memory *m = gpu_memory_new(i->allocationSize, 0);
 	struct known *k = calloc(1, sizeof(*k));
@@ -307,7 +413,7 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *c, const VkAllo
 		 * until the program finds that it cannot map it. */
 		free(k);
 		gpu_memory_free(m);
-		return DEVICE(vkAllocateMemory)(d, i, a, o);
+		return allocate_own(d, i, a, o);
 	}
 	cut(i, VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO);
 	VkImportMemoryHostPointerInfoEXT host = {
@@ -323,7 +429,7 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *c, const VkAllo
 		return r;
 	}
 	pthread_mutex_lock(&known_lock);
-	*k = (struct known){ *o, m, known };
+	*k = (struct known){ *o, m, 0, known };
 	known = k;
 	pthread_mutex_unlock(&known_lock);
 	return VK_SUCCESS;
@@ -339,6 +445,7 @@ static struct gpu_memory *memory_of(VkDeviceMemory vk, int forget)
 			m = k->m;
 			if (forget) {
 				*p = k->next;
+				own -= k->size;
 				free(k);
 			}
 			break;
@@ -370,11 +477,7 @@ static void make_token(void)
 
 static VkResult get_fd(VkDevice d, const VkMemoryGetFdInfoKHR *i, int *fd)
 {
-	static pthread_once_t once = PTHREAD_ONCE_INIT;
-
 	(void)d;
-	pthread_once(&once, make_token);
-
 	gpu_exported = memory_of(i->memory, 0);
 	if (!gpu_exported)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -430,6 +533,11 @@ static void change_image(VkImageCreateInfo *i)
 	cut(i, VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
 	if (i->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
 		i->tiling = VK_IMAGE_TILING_LINEAR;
+	/* For input attachments the driver makes an array texture, and Metal
+	 * ends us for one that is linear. Zink asks for it, but needs it only
+	 * for programs that read in a shader what is in the window already. */
+	if (i->tiling == VK_IMAGE_TILING_LINEAR)
+		i->usage &= ~(VkImageUsageFlags)VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
 }
 
 static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *o)

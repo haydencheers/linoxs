@@ -17,6 +17,8 @@ static NSMutableDictionary<NSNumber *, void (^)(NSData *)> *pipes;
 @implementation Memory
 - (void)dealloc
 {
+	if (metal)
+		return;		/* mac.m: when the GPU has done with it */
 	if (at)
 		munmap(at, size);
 	channel_send(W_CLOSE, mid, 0, NULL, 0);
@@ -166,6 +168,17 @@ static void leave_parent(Surface *s)
 	s->parent = nil;
 }
 
+static void release_buffer(Buffer *b) { event(b, 0, ""); }
+
+/* The program may draw into B again, once the screen has done with it */
+static void unshow(Surface *s, Buffer *b)
+{
+	if (!b)
+		return;
+	[s->used waitUntilCompleted];	/* well under a frame */
+	release_buffer(b);
+}
+
 static void gone(Obj *o)
 {
 	Client *c = o->client;
@@ -183,6 +196,8 @@ static void gone(Obj *o)
 				k->parent = nil;
 		[s->stack removeAllObjects];
 		surface_gone(s);
+		unshow(s, s->shown);
+		s->shown = nil;
 		break;
 	}
 	case SUBSURFACE: {
@@ -264,8 +279,6 @@ void fire_frames(Surface *s)
 	[s->frames removeAllObjects];
 }
 
-static void release_buffer(Buffer *b) { event(b, 0, ""); }
-
 static NSRect join(NSRect a, NSRect b) { return NSIsEmptyRect(a) ? b : NSIsEmptyRect(b) ? a : NSUnionRect(a, b); }
 
 static void merge(State *to, State *from)
@@ -287,6 +300,8 @@ static void merge(State *to, State *from)
 
 static void apply(Surface *s, State *t)
 {
+	Buffer *old = s->shown;
+
 	if (t->has_scale && t->scale != s->scale) {
 		s->scale = t->scale;
 		t->all = YES;
@@ -299,14 +314,18 @@ static void apply(Surface *s, State *t)
 		s->dest = t->dest;
 	if (t->attached && !t->buffer) {
 		s->tex = nil;
+		s->shown = nil;
 		s->bw = s->bh = 0;
+		unshow(s, old);
 	} else if (t->attached) {
 		NSRect d = t->damage, whole = NSMakeRect(0, 0, t->buffer->w, t->buffer->h);
 		d = NSMakeRect(d.origin.x * s->scale, d.origin.y * s->scale, d.size.width * s->scale, d.size.height * s->scale);
 		if (s->dest.width > 0 || s->source.size.width > 0)
 			t->all = t->all || !NSIsEmptyRect(t->damage);
-		upload(s, t->buffer, t->all ? whole : NSIntersectionRect(join(d, t->bdamage), whole));
-		release_buffer(t->buffer);	/* it has been copied */
+		if (upload(s, t->buffer, t->all ? whole : NSIntersectionRect(join(d, t->bdamage), whole)))
+			release_buffer(t->buffer);	/* it has been copied */
+		if (old != s->shown)
+			unshow(s, old);
 	}
 	[s->frames addObjectsFromArray:t->frames];
 	for (Surface *k in s->stack.copy) {
@@ -657,6 +676,7 @@ static void picture_of(Client *c, Params *p, Buffer *b, int w, int h, uint32_t f
 	b->w = w;
 	b->h = h;
 	b->opaque = format == XR24;
+	b->drawn = YES;
 	if (!now) {
 		add(c, b, 0xff000000 + c->next_server_id++, BUFFER, 1);
 		event(p, 0, "o", b);

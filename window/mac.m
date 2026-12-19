@@ -6,6 +6,7 @@
 #import "window.h"
 #import <Carbon/Carbon.h>
 #include <objc/runtime.h>
+#include <sys/mman.h>
 
 NSMutableArray<Win *> *wins;
 int test_mode, had_window, out_scale = 1;
@@ -19,9 +20,49 @@ static struct { long uploads, draws; double bytes, seconds; } stats;
 
 /* ---- pictures ---- */
 
-void upload(Surface *s, Buffer *b, NSRect d)
+/* A texture on the program's own memory, or nil if the GPU cannot read that */
+static id<MTLTexture> texture_on(Buffer *b)
 {
-	if (!s->tex || s->bw != b->w || s->bh != b->h) {
+	Memory *m = b->mem;
+	NSUInteger align = [gpu minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm];
+
+	if (b->tex || b->offset % align || (NSUInteger)b->stride % align)
+		return b->tex;
+	if (!m->metal) {
+		uint32_t mid = m->mid;
+		/* Metal takes only memory that can be written */
+		if (mprotect(m->at, m->size, PROT_READ | PROT_WRITE))
+			return nil;
+		m->metal = [gpu newBufferWithBytesNoCopy:m->at length:m->size options:MTLResourceStorageModeShared
+			deallocator:^(void *p, NSUInteger n) {
+				munmap(p, n);
+				dispatch_async(dispatch_get_main_queue(), ^{ channel_send(W_CLOSE, mid, 0, NULL, 0); });
+			}];
+		if (!m->metal)
+			return nil;
+	}
+	MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+		width:(NSUInteger)b->w height:(NSUInteger)b->h mipmapped:NO];
+	t.storageMode = MTLStorageModeShared;
+	t.usage = MTLTextureUsageShaderRead;
+	b->tex = [m->metal newTextureWithDescriptor:t offset:b->offset bytesPerRow:(NSUInteger)b->stride];
+	return b->tex;
+}
+
+BOOL upload(Surface *s, Buffer *b, NSRect d)
+{
+	id<MTLTexture> direct = b->drawn ? texture_on(b) : nil;
+
+	if (direct) {
+		s->tex = direct;
+		s->shown = b;
+		s->bw = b->w;
+		s->bh = b->h;
+		s->opaque = b->opaque;
+		stats.uploads++;
+		return NO;
+	}
+	if (!s->tex || s->shown || s->bw != b->w || s->bh != b->h) {
 		MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
 			width:(NSUInteger)b->w height:(NSUInteger)b->h mipmapped:NO];
 		t.storageMode = MTLStorageModeShared;
@@ -30,12 +71,14 @@ void upload(Surface *s, Buffer *b, NSRect d)
 		s->bw = b->w;
 		s->bh = b->h;
 		d = NSMakeRect(0, 0, b->w, b->h);
-		s->used = nil;
+		if (!s->shown)
+			s->used = nil;	/* else unshow() waits for it */
+		s->shown = nil;
 	}
 	s->opaque = b->opaque;
 	d = NSIntersectionRect(NSIntegralRect(d), NSMakeRect(0, 0, b->w, b->h));
 	if (NSIsEmptyRect(d))
-		return;
+		return YES;
 	[s->used waitUntilCompleted];	/* well under a frame */
 	s->used = nil;
 	double t = now();
@@ -45,6 +88,7 @@ void upload(Surface *s, Buffer *b, NSRect d)
 	stats.seconds += now() - t;
 	stats.bytes += d.size.width * d.size.height * 4;
 	stats.uploads++;
+	return YES;
 }
 
 static NSString *const shader = @"#include <metal_stdlib>\n"

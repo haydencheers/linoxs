@@ -41,6 +41,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	uint32_t mid;
 	uint8_t *at;
 	size_t size;
+	id<MTLBuffer> metal;	/* the same memory, for the GPU; then it has AT */
 }
 @end
 
@@ -49,6 +50,8 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	size_t offset;
 	int w, h, stride;
 	BOOL opaque;
+	BOOL drawn;		/* by the GPU: shown as it is, without a copy */
+	id<MTLTexture> tex;
 }
 @end
 
@@ -83,6 +86,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 @interface Surface : Obj { @public
 	State *pending, *cached;
 	id<MTLTexture> tex;
+	Buffer *shown;			/* whose picture tex is, if it is no copy */
 	id<MTLCommandBuffer> used;	/* the last drawing with tex */
 	int bw, bh, scale;
 	BOOL opaque;
@@ -185,7 +189,7 @@ extern int memory_fd;
 extern NSMutableArray<Win *> *wins;
 extern int test_mode, out_scale;
 void mac_start(void);
-void upload(Surface *s, Buffer *b, NSRect damage);
+BOOL upload(Surface *s, Buffer *b, NSRect damage);	/* NO: shown without a copy */
 void need_tick(void);
 void read_source(Source *src, NSString *mime, void (^then)(NSData *));
 void toplevel_do(Xdg *x, const char *what);

@@ -24,6 +24,8 @@
  *                  to guest RAM and restores it; framed-fp also saves FP/SIMD.
  *   --skip-tlbi    never invalidate the TLB (negative test for tests/guest/tlb)
  */
+#include <mach/mach.h>
+#include <sys/mman.h>
 #include <Hypervisor/Hypervisor.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -599,9 +601,9 @@ static long sys_write(uint64_t fd, uint64_t buf, uint64_t len)
 
 static long sys_mmap(uint64_t addr, uint64_t len, uint64_t prot, uint64_t flags, int64_t fd)
 {
-	const uint64_t MAP_FIXED = 0x10, MAP_ANONYMOUS = 0x20;
+	const uint64_t L_MAP_FIXED = 0x10, L_MAP_ANONYMOUS = 0x20;
 	(void)addr;
-	if (!(flags & MAP_ANONYMOUS) || fd != -1 || (flags & MAP_FIXED))
+	if (!(flags & L_MAP_ANONYMOUS) || fd != -1 || (flags & L_MAP_FIXED))
 		return -L_ENOSYS;	/* stub: anonymous, kernel-chosen address only */
 	len = (len + PAGE - 1) & ~(PAGE - 1);
 	if (!len)
@@ -623,8 +625,8 @@ static long sys_munmap(uint64_t addr, uint64_t len)
 
 static long sys_madvise(uint64_t addr, uint64_t len, uint64_t advice)
 {
-	const uint64_t MADV_DONTNEED = 4;
-	if (advice != MADV_DONTNEED)
+	const uint64_t L_MADV_DONTNEED = 4;
+	if (advice != L_MADV_DONTNEED)
 		return 0;
 	if (addr & (PAGE - 1))
 		return -L_EINVAL;
@@ -1028,10 +1030,137 @@ static void queue_bench(uint64_t n, bool in_vm, int background)
 	       n, ticks_ns((double)t / n), exits);
 }
 
+/*
+ * A file of the Mac used by the VM from macOS's file cache (plan B.1b): the
+ * file is mapped here, and that mapping given to the VM. x0: address, x1:
+ * bytes; returns the sum of all 64-bit words in x0.
+ */
+extern const uint32_t sum_loop[], sum_loop_end[];
+__asm__(".text\n.p2align 2\n_sum_loop:\n"
+	"	mov	x2, #0\n"
+	"1:	ldp	x3, x4, [x0], #16\n"
+	"	ldp	x5, x6, [x0], #16\n"
+	"	add	x3, x3, x4\n"
+	"	add	x5, x5, x6\n"
+	"	add	x2, x2, x3\n"
+	"	add	x2, x2, x5\n"
+	"	subs	x1, x1, #32\n"
+	"	b.ne	1b\n"
+	"	mov	x0, x2\n"
+	"	ret\n"
+	"	svc	#0\n"
+	"_sum_loop_end:\n");
+
+static double footprint_mb(void)
+{
+	task_vm_info_data_t i;
+	mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+
+	task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&i, &n);
+	return i.phys_footprint / 1048576.;
+}
+
+static uint64_t sum_in_vm(uint64_t code_va, size_t len, uint64_t va, uint64_t size, bool *ok)
+{
+	set_sysreg(HV_SYS_REG_ELR_EL1, code_va);
+	set_sysreg(HV_SYS_REG_SPSR_EL1, 0);
+	set_reg(HV_REG_CPSR, 0x3c5);
+	set_reg(HV_REG_PC, SHIM_VA + shim_off_eret);
+	set_reg(HV_REG_X0, va);
+	set_reg(HV_REG_X1, size);
+	set_reg(HV_REG_LR, code_va + len - 4);
+	do
+		HV(hv_vcpu_run(vcpu));
+	while (vexit->reason != HV_EXIT_REASON_EXCEPTION);
+	*ok = vexit->exception.syndrome >> 26 == 0x16 && sysreg(HV_SYS_REG_ESR_EL1) >> 26 == 0x15;
+	if (!*ok)
+		printf("  the VM stopped: ESR_EL2 0x%llx, address 0x%llx, ESR_EL1 0x%llx\n",
+		       vexit->exception.syndrome, vexit->exception.physical_address,
+		       sysreg(HV_SYS_REG_ESR_EL1));
+	return reg(HV_REG_X0);
+}
+
+static void file_test(const char *path, int touch, bool keep)
+{
+	const uint64_t code_va = 0x10000, va = 0x10000000, ipa = 0x80000000;
+	size_t len = (size_t)((const char *)sum_loop_end - (const char *)sum_loop);
+	uint64_t code = 0, t, want, got, w;
+	int fd = open(path, O_RDWR);
+	struct stat st;
+	bool ok;
+
+	if (fd < 0 || fstat(fd, &st) || !st.st_size || st.st_size % 16384)
+		die("%s: want a file of whole 16 KiB pages", path);
+	uint64_t size = (uint64_t)st.st_size;
+	const double gb = size / 1e9;
+	void *f = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+	if (f == MAP_FAILED)
+		die("mmap: %s", strerror(errno));
+	hv_return_t r = hv_vm_map(f, ipa, size, HV_MEMORY_READ);
+	printf("hv_vm_map of a file's mapping: %s (0x%x)\n", r ? "refused" : "accepted", (unsigned)r);
+	if (r)
+		return;
+	if (s1pt_init(&proc.pt, &ram_ops, 48) || !(code = page_alloc()) ||
+	    s1pt_map(&proc.pt, code_va, code, PAGE, S1_USER_RX) ||
+	    s1pt_map(&proc.pt, va, ipa, size, S1_USER_RO))
+		die("file: set-up");
+	memcpy(gpa_ptr(code), sum_loop, len);
+	sys_icache_invalidate(gpa_ptr(code), len);
+	set_sysreg(HV_SYS_REG_TTBR0_EL1, proc.pt.root | ASID << 48);
+
+	char *buf = malloc(1 << 20);
+	uint64_t (*sum)(const void *, uint64_t) = (uint64_t (*)(const void *, uint64_t))sum_loop;
+	printf("footprint before: %.0f MB\n", footprint_mb());
+	t = mach_absolute_time();
+	if (touch == 1)
+		madvise(f, size, MADV_WILLNEED);
+	for (uint64_t at = 0; touch == 2 && at < size; at += 16384)
+		(void)*(volatile char *)((char *)f + at);
+	if (touch)
+		printf("%s: %.1f ms\n", touch == 1 ? "MADV_WILLNEED" : "each page touched here first",
+		       ticks_ns((double)(mach_absolute_time() - t)) / 1e6);
+	for (int k = 0; k < 3; k++) {
+		t = mach_absolute_time();
+		got = sum_in_vm(code_va, len, va, size, &ok);
+		printf("the VM reads it, time %d: %.1f GB/s\n", k + 1, gb * 1e9 / ticks_ns((double)(mach_absolute_time() - t)));
+	}
+	printf("footprint after: %.0f MB\n", footprint_mb());
+	for (int k = 0; k < 3; k++) {
+		t = mach_absolute_time();
+		want = 0;
+		for (uint64_t at = 0; at < size; at += 1 << 20) {
+			if (pread(fd, buf, 1 << 20, (off_t)at) != 1 << 20)
+				die("pread");
+			want += sum(buf, 1 << 20);
+		}
+		printf("read() here and the same sum, time %d: %.1f GB/s\n", k + 1, gb * 1e9 / ticks_ns((double)(mach_absolute_time() - t)));
+	}
+	printf("contents: %s\n", ok && got == want ? "right" : "WRONG");
+	if (keep)
+		return;
+
+	pread(fd, &w, 8, 16384);
+	uint64_t neww = w + 12345;
+	pwrite(fd, &neww, 8, 16384);
+	got = sum_in_vm(code_va, len, va, size, &ok);
+	printf("a change with write(), seen at once: %s\n", ok && got == want + 12345 ? "yes" : "NO");
+	pwrite(fd, &w, 8, 16384);
+
+	fflush(stdout);
+	ftruncate(fd, (off_t)size / 2);
+	printf("after the file is cut in half:\n");
+	fflush(stdout);
+	got = sum_in_vm(code_va, len, va, size, &ok);
+	printf("  the VM %s\n", ok ? "read on as if nothing happened" : "can be told: no crash of this process");
+}
+
 int main(int argc, char **argv)
 {
 	uint64_t ram_mb = 256, floor_n = 0, native_n = 0, queue_n = 0;
 	bool queue_mac = false, queue_bg = false;
+	const char *file = NULL;
+	int touch = 0;
+	bool keep = false;
 	int i = 1;
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "--stats"))
@@ -1058,6 +1187,14 @@ int main(int argc, char **argv)
 			floor_n = strtoull(argv[++i], NULL, 0);
 		else if (!strcmp(argv[i], "--queue") && i + 1 < argc)
 			queue_n = strtoull(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--file") && i + 1 < argc)	/* is changed and cut */
+			file = argv[++i];
+		else if (!strcmp(argv[i], "--willneed"))
+			touch = 1;
+		else if (!strcmp(argv[i], "--keep"))	/* do not change the file */
+			keep = true;
+		else if (!strcmp(argv[i], "--touch"))
+			touch = 2;
 		else if (!strcmp(argv[i], "--mac"))		/* both threads outside the VM */
 			queue_mac = true;
 		else if (!strcmp(argv[i], "--background"))	/* the answering thread */
@@ -1078,7 +1215,7 @@ int main(int argc, char **argv)
 		queue_bench(queue_n, false, queue_bg);
 		return 0;
 	}
-	if (!floor_n && !queue_n && i >= argc)
+	if (!floor_n && !queue_n && !file && i >= argc)
 		die("usage: hvf-trap [--stats] [--bench] [--trace] [--ram MiB] prog [args...]\n"
 		    "       hvf-trap --floor N | --native N");
 
@@ -1094,6 +1231,10 @@ int main(int argc, char **argv)
 	} else {
 		set_sysreg(HV_SYS_REG_VBAR_EL1, SHIM_VA);
 		set_sysreg(HV_SYS_REG_SP_EL1, SHIM_VA + SHIM_PAGES * PAGE);
+	}
+	if (file) {
+		file_test(file, touch, keep);
+		return 0;
 	}
 	if (queue_n) {
 		queue_bench(queue_n, true, queue_bg);

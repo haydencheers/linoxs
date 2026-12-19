@@ -53,6 +53,35 @@ a timer of 60 a second in place of the screen), one run of 3 s each:
 Thunar 133 ms, PCManFM-Qt 169 ms, Nautilus 129 ms (one run each). As root,
 Nautilus takes 7 s: it stops for that long to warn about it.
 
+## A Mac app for each program
+
+macOS takes a program's name in the Dock from an app bundle, and keeps only
+apps there. So linoxs makes one for each program (`window/app.m`):
+
+- The relay finds the `.desktop` file whose `Exec` is what was asked for and
+  sends its name, command, actions and icon before anything else (`W_APP`,
+  `W_ICON`). linoxs-window then writes `envs/NAME/apps/Name.app` if it is not
+  there or differs, and becomes it (`execv`, same descriptors). A program
+  without such a file has no app, and a window symbol as its icon.
+- The app has a clone of linoxs-window, the icon as `.icns`, and in its
+  `Info.plist` the command: `linoxs gui`'s options as they were given, and the
+  file's `Exec`. So a value given with `-e` is in that file, in the owner's
+  directory. The app is signed ad hoc with macOS's own `codesign`.
+- Started from the Dock, it is the app that starts `linoxs gui`, with the
+  channel's descriptors in `LINOXS_GUI_FDS`; the memory's comes back over a
+  socket. The environment's name is read from the app's path, so `linoxs
+  rename` does no harm. An app made by another build of linoxs-window takes
+  the present one first. If the program fails before it has a window, an alert
+  shows what linoxs said.
+- The Dock's menu: macOS lists the windows; over them are "New Window" (`Exec`
+  again) and the file's actions (`W_RUN`). They run in the same session, with
+  the same D-Bus, so a running program opens the window itself. For that the
+  relay starts `dbus-daemon` in place of `dbus-run-session`, which tells the
+  address only to the one program.
+
+Two `linoxs gui` of one program are two processes, and two icons in the Dock
+(plan S.4: one session for all).
+
 ## Not chosen
 
 - **X11 over the network, XQuartz, VNC**: a first version with VNC was written

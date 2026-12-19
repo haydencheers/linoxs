@@ -838,22 +838,10 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		give_up(126);
 	}
 	if (serve_windows) {
-		env = start_windows(env);
 		/* Desktop programs talk to each other over D-Bus, and wait for
-		 * it if it is not there. */
-		static char *run[] = { "dbus-run-session", "--" };
-		int n = 0, have = 0;
-		while (argv[n])
-			n++;
-		for (char **v = env; *v; v++)
-			have |= !strncmp(*v, "DBUS_SESSION_BUS_ADDRESS=", 25);
-		/* Without a PROGRAM to run, its own error is the better one */
-		if (!have && in_path(argv[0], env) && !access("/usr/bin/dbus-run-session", X_OK)) {
-			char **a = calloc((size_t)n + 3, sizeof(*a));
-			memcpy(a, run, sizeof(run));
-			memcpy(a + 2, argv, (size_t)n * sizeof(*a));
-			argv = a;
-		}
+		 * it if it is not there. Without a PROGRAM to run, its own
+		 * error is the better one. */
+		env = start_windows(env, argv, in_path(argv[0], env));
 	}
 	say("exec %s as %d:%d", argv[0], id.uid, id.gid);
 	exec_prog(argv, env);

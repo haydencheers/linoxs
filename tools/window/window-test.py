@@ -8,7 +8,7 @@ network) and kept in the test store.
 
   LINOXS_HOME=STORE tools/window/window-test.py
 """
-import os, re, struct, subprocess, sys, tempfile, time, zlib
+import os, plistlib, re, struct, subprocess, sys, tempfile, time, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LINOXS = os.environ.get('LINOXS', ROOT + '/build/host/linoxs')
@@ -108,6 +108,108 @@ def png(path):
         rows.append(bytes(r))
         last = rows[-1]
     return w, h, rows
+
+
+class Launched(Gui):
+    """As from the Dock: the program's Mac app, started by macOS."""
+
+    def __init__(self, app):
+        Gui.n += 1
+        fifo = '%s/%d' % (tmp, Gui.n)
+        os.mkfifo(fifo)
+        open(fifo + '.out', 'w').close()
+        self.err = open(fifo + '.err', 'w+')
+        # -W: open ends when the app does
+        self.p = subprocess.Popen(['open', '-n', '-g', '-W', '--env', 'LINOXS_WINDOW_TEST=' + fifo, '--env', 'LINOXS_WINDOW_SCALE=2',
+                                   '--stdout', fifo + '.out', '--stderr', fifo + '.err', app])
+        self.out = open(fifo + '.out')
+        fd = os.open(fifo, os.O_RDWR)		# does not wait for an app that fails
+        self.f = os.fdopen(fd, 'w')
+
+    def do(self, *cmds):
+        a = ''
+        for c in cmds:
+            self.f.write(c + '\n')
+            self.f.flush()
+            a, end = '', time.time() + 15
+            while not a.endswith('\n') and time.time() < end and self.p.poll() is None:
+                a += self.out.readline()
+                if not a:
+                    time.sleep(0.01)
+        return a.strip()
+
+    def said(self):
+        return open(self.err.name).read()
+
+
+def apps():
+    """The Mac's apps for the programs"""
+    home = os.environ.get('LINOXS_HOME', os.path.expanduser('~/.linoxs'))
+    at = '%s/envs/%s/apps' % (home, NAME)
+
+    g = Gui('thunar', '/home/user/demo')
+    g.until('demo')
+    a = g.do('app')
+    check('Thunar runs as a Mac app with its name', a == os.path.realpath(at) + '/Thunar File Manager.app; Thunar File Manager', a)
+    a = g.do('dock')
+    check("the Dock's menu has its actions", a == 'New Window; Home; Computer; Trash', a)
+    g.do('dock 1')
+    a = g.until('user - Thunar')
+    check('"Home" opens another window of the same program', 'user - Thunar' in a and 'demo' in a and
+          sh('pgrep -c -x -i thunar') == '1', (a, sh('pgrep -a -i thunar')))
+    g.do('close 0', 'close 0')
+    g.end()
+    g = Gui('nautilus', '/home/user/demo')
+    g.until('demo')
+    g.do('dock 0')
+    a = g.until('Home')
+    check('Nautilus opens a new window from its Dock menu', 'Home' in a and 'demo' in a, a)
+    g.do('close 0', 'close 0')
+    g.end()
+
+    app = at + '/Thunar File Manager.app'
+    linoxs('stop', NAME)
+    t = time.time()
+    g = Launched(app)
+    a = g.until('Thunar', 30)
+    check('started as from the Dock, with its environment stopped (%.0f ms)' % ((time.time() - t) * 1000), 'user - Thunar' in a, (a, g.said()))
+    g.do('close 0')
+    check('and it ends with its window', g.end() == 0, g.said())
+
+    plist = app + '/Contents/Info.plist'
+    info = plistlib.load(open(plist, 'rb'))
+    now = info['LinoxsWindow']
+    info['LinoxsWindow'] = 'an older one'
+    plistlib.dump(info, open(plist, 'wb'))
+    g = Launched(app)
+    a = g.until('Thunar', 30)
+    g.do('close 0')
+    g.end()
+    info = plistlib.load(open(plist, 'rb'))
+    check('an app of an older linoxs renews itself', 'Thunar' in a and info['LinoxsWindow'] == now and
+          subprocess.run(['codesign', '-v', app], capture_output=True).returncode == 0, (a, g.said(), info['LinoxsWindow']))
+
+    linoxs('stop', NAME)
+    r = linoxs('rename', NAME, NAME + '-2')
+    g = Launched(app.replace('/%s/' % NAME, '/%s-2/' % NAME))
+    a = g.until('Thunar', 30)
+    check("an app still works when its environment has another name", 'Thunar' in a, (a, g.said(), r.stderr))
+    g.do('close 0')
+    g.end()
+    linoxs('stop', NAME + '-2')
+    linoxs('rename', NAME + '-2', NAME)
+    linoxs('start', NAME)
+
+    info['LinoxsProgram'] = ['no-such-program']
+    plistlib.dump(info, open(plist, 'wb'))
+    g = Launched(app)
+    g.end()
+    check('an app whose program is gone says why', 'no-such-program' in g.said(), g.said())
+    g = Gui('thunar')		# makes it anew
+    g.until('Thunar')
+    g.do('close 0')
+    g.end()
+    check('and the next linoxs gui puts it right', plistlib.load(open(plist, 'rb'))['LinoxsProgram'] == ['thunar'])
 
 
 def icon(g):
@@ -213,6 +315,8 @@ def main():
     check('a double click opens a folder', 'Documents' in a, a)
     g.do('close 0')
     g.end()
+
+    apps()
 
     g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')
     g.until('window')

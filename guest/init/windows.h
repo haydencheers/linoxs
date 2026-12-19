@@ -42,6 +42,15 @@ enum {
 	W_PASS,		/* descriptor `id`, which another client sent */
 	W_END,		/* no windows are left: end the program */
 
+	/* The first frame, and W_ICON the second, so that the Mac's program can
+	 * take on their name and icon before it shows anything. Payload: that
+	 * of the program's .desktop file, if it has one. Strings, each with its
+	 * 0: the file's name without .desktop, Name, the number of words in
+	 * Exec, these words, then the name of each action */
+	W_APP,
+	/* From the Mac: start action `id` of W_APP, from 1; 0: Exec itself */
+	W_RUN,
+
 	/* Both ways */
 	W_ICON,		/* from the Mac: payload, an app_id. Back: its icon, a PNG
 			 * or SVG file; no payload: there is none */

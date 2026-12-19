@@ -2,7 +2,8 @@
 /*
  * linoxs-window NAME FROM TO MEMORY: descriptors of the channel to the relay
  * in the machine (guest/init/windows.c) and of the machine's memory.
- * Started by `linoxs gui`; ends when the channel does.
+ * Started by `linoxs gui`, with more for app.m; ends when the channel does.
+ * Without arguments, as a program's Mac app: starts `linoxs gui` itself.
  *
  * LINOXS_WINDOW_TEST=FILE: show nothing, and take commands from FILE, a fifo
  * (test_command in mac.m). With LINOXS_WINDOW_SHOW=1 too: do show.
@@ -55,6 +56,19 @@ static void *reader(void *unused)
 
 	while (!take(&f, sizeof(f)) && f.len <= WIN_MAX && !take(b, f.len))
 		dispatch_sync(dispatch_get_main_queue(), ^{ @autoreleasepool { frame_in(&f, b); } });
+	@autoreleasepool {
+		NSString *why = app_failed();
+		if (why && test_mode)
+			fprintf(stderr, "%s", why.UTF8String);
+		else if (why && !had_window)
+			dispatch_sync(dispatch_get_main_queue(), ^{
+				NSAlert *a = [NSAlert new];
+				a.messageText = [NSString stringWithFormat:@"%@ did not start", app_info()[@"CFBundleName"]];
+				a.informativeText = why;
+				[NSApp activate];
+				[a runModal];
+			});
+	}
 	exit(0);
 }
 
@@ -71,8 +85,53 @@ static void *tester(void *path)
 	return NULL;
 }
 
+/* The first two frames tell which program it is. An older relay sends others:
+ * then there is no app, and they are for later. */
+static void first_frames(char **argv)
+{
+	struct win_frame f, g;
+	NSMutableData *p, *icon;
+
+	if (take(&f, sizeof(f)) || f.len > WIN_MAX)
+		exit(0);
+	p = [NSMutableData dataWithLength:f.len];
+	if (f.len && take(p.mutableBytes, f.len))
+		exit(0);
+	if (f.type != W_APP) {
+		dispatch_async(dispatch_get_main_queue(), ^{ frame_in(&f, p.bytes); });
+		return;
+	}
+	if (take(&g, sizeof(g)) || g.len > WIN_MAX)
+		exit(0);
+	icon = [NSMutableData dataWithLength:g.len];
+	if (g.len && take(icon.mutableBytes, g.len))
+		exit(0);
+	app_become(p.bytes, p.length, icon, argv);
+}
+
+/* Over the list of windows, which macOS adds */
+static NSString *const new_window = @"New Window";
+NSMenu *dock_menu(void)
+{
+	NSArray<NSString *> *actions = app_info()[@"LinoxsActions"];
+	NSMenu *m = [NSMenu new];
+	BOOL has = !app_info();
+
+	for (NSString *a in actions)
+		has |= [a caseInsensitiveCompare:new_window] == NSOrderedSame;
+	if (!has)
+		[m addItemWithTitle:new_window action:@selector(act:) keyEquivalent:@""].tag = 0;
+	for (NSUInteger i = 0; i < actions.count; i++)
+		[m addItemWithTitle:actions[i] action:@selector(act:) keyEquivalent:@""].tag = (NSInteger)i + 1;
+	for (NSMenuItem *i in m.itemArray)
+		i.target = NSApp.delegate;
+	return m;
+}
+
 @interface App : NSObject <NSApplicationDelegate> @end
 @implementation App
+- (void)act:(NSMenuItem *)i { channel_send(W_RUN, (uint32_t)i.tag, 0, NULL, 0); }
+- (NSMenu *)applicationDockMenu:(NSApplication *)a { return dock_menu(); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a
 {
 	static double asked;
@@ -108,28 +167,41 @@ int main(int argc, char **argv)
 {
 	pthread_t t;
 
-	if (argc != 5) {
+	BOOL app = app_info() != nil, launched = app && argc < 5;
+	if (argc < 5 && !app) {
 		fprintf(stderr, "linoxs-window is started by: linoxs gui NAME PROGRAM\n");
 		return 2;
 	}
-	from_fd = atoi(argv[2]);
-	to_fd = atoi(argv[3]);
-	memory_fd = atoi(argv[4]);
 	signal(SIGPIPE, SIG_IGN);
+	if (launched) {
+		int fd[3];
+		app_launch(fd);
+		from_fd = fd[0];
+		to_fd = fd[1];
+		memory_fd = fd[2];
+	} else {
+		from_fd = atoi(argv[2]);
+		to_fd = atoi(argv[3]);
+		memory_fd = atoi(argv[4]);
+	}
 	signal(SIGINT, SIG_IGN);	/* linoxs passes it to the program */
 	char *test = getenv("LINOXS_WINDOW_TEST");
 	test_mode = test && !getenv("LINOXS_WINDOW_SHOW");
 	sender = dispatch_queue_create("send", DISPATCH_QUEUE_SERIAL);
 	@autoreleasepool {
-		static App *app;
-		NSString *name = @(argv[1]);
+		static App *delegate;
+		if (!app)
+			first_frames(argv);
+		NSString *name = app ? app_info()[@"CFBundleName"] : @(argv[1]);
 		/* The menu bar's name for a program without a bundle */
 		NSMutableDictionary *info = (NSMutableDictionary *)NSBundle.mainBundle.infoDictionary;
 		if ([info isKindOfClass:NSMutableDictionary.class])
 			info[@"CFBundleName"] = name;
 		[NSApplication sharedApplication];
 		NSApp.activationPolicy = test_mode ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
-		NSApp.delegate = app = [App new];
+		NSApp.delegate = delegate = [App new];
+		if (app && !app_info()[@"CFBundleIconFile"])
+			dock_icon(nil);
 
 		NSMenu *bar = [NSMenu new], *m = menu(bar, name);
 		[m addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];

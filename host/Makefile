@@ -53,7 +53,7 @@ $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 $(OUT)/linoxs-window: $(wildcard $(ROOT)/window/*) $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter -fobjc-arc $(filter %.m,$^) \
-		-framework Cocoa -framework Metal -framework QuartzCore -framework Carbon -o $@
+		-framework Cocoa -framework Metal -framework QuartzCore -framework ImageIO -framework Carbon -o $@
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.

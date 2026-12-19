@@ -55,6 +55,11 @@ build/host/linoxs run dev sh -c 'apt-get update && apt-get install -y thunar adw
 build/host/linoxs gui -u me dev thunar
 ```
 
+A program run this way gets a small Mac app, in `~/.linoxs/envs/NAME/apps/`,
+with its own name and icon. "Keep in Dock" works: a click later starts the
+environment and the program. Its actions ("New Window" and others) are in the
+Dock's menu. `linoxs rm` removes the apps with the environment.
+
 - [Example](examples/compose/README.md): an application, PostgreSQL and Redis with Docker Compose
 - [Docker's commands and options](docs/docker-cli.md), and which of them linoxs has
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log

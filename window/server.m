@@ -967,7 +967,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		/* The Dock has one icon for us all: the first window's */
 		static BOOL asked;
 		const char *app = S(a).UTF8String;
-		if (app && *app && !asked) {
+		if (app && *app && !asked && !app_info()) {
 			asked = YES;
 			channel_send(W_ICON, 0, 0, app, strlen(app));
 		}
@@ -1177,7 +1177,8 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 			memory(f->id, f->arg, p, f->len);
 		break;
 	case W_ICON:
-		dock_icon(f->len ? [NSData dataWithBytes:p length:f->len] : nil);
+		if (!app_info())	/* it has its own */
+			dock_icon(f->len ? [NSData dataWithBytes:p length:f->len] : nil);
 		break;
 	case W_PIPE:
 		if (c)

@@ -180,6 +180,13 @@ void need_tick(void);
 void read_source(Source *src, NSString *mime, void (^then)(NSData *));
 void toplevel_do(Xdg *x, const char *what);
 void popup_grab(Xdg *x);
+extern int had_window;		/* one has been shown */
+/* app.m: each program's Mac app. app_info: of the one that we are, or nil */
+NSDictionary *app_info(void);
+void app_become(const char *p, size_t len, NSData *icon, char **argv);
+void app_launch(int fd[3]);
+NSString *app_failed(void);
+NSMenu *dock_menu(void);
 void dock_icon(NSData *file);	/* nil: the program has none */
 void surface_gone(Surface *s);
 void focus_check(void);

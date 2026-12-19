@@ -1192,6 +1192,8 @@ int env_gui(int argc, char **argv)
 	struct opts given = { 0 }, o = { 0 };
 	struct buf req = { 0 }, ask = { 0 };
 	int started, to[2], from[2], n = parse(&given, argc, argv);
+	const char *theirs = getenv("LINOXS_GUI_FDS");	/* window/app.m started us */
+	pid_t pid = 0;
 
 	if (n >= argc)
 		fail("usage: linoxs gui [OPTIONS] NAME PROGRAM [ARGS...]");
@@ -1209,21 +1211,41 @@ int env_gui(int argc, char **argv)
 	int mem = poll(&w, 1, 8000) > 0 ? receive_fd(s, 0) : -1;
 	if (mem < 0)	/* an older keeper does not know the question */
 		fail("%s was started by an older linoxs: linoxs stop %s, then try again", name, name);
-	if (pipe(to) || pipe(from))
+	if (theirs) {
+		int at;
+		unsetenv("LINOXS_GUI_FDS");
+		if (sscanf(theirs, "%d %d %d", &from[1], &to[0], &at) != 3)
+			fail("LINOXS_GUI_FDS: %s", theirs);
+		pass_fd(at, mem);
+		close(at);
+		from[0] = to[1] = -1;
+	} else if (pipe(to) || pipe(from)) {
 		fail("pipe: %s", strerror(errno));
+	}
 	const char *prog = argc > n + 1 ? argv[n + 1] : name, *base = strrchr(prog, '/');
-	pid_t pid = fork();
+	if (!theirs)
+		pid = fork();
 	if (pid < 0)
 		fail("fork: %s", strerror(errno));
-	if (pid == 0) {
+	if (pid == 0 && !theirs) {
 		char *exe = xasprintf("%s/linoxs-window", exe_dir());
+		char **a = calloc((size_t)n + 8, sizeof(*a));	/* for app.m: to do it again */
+		if (!a)
+			_exit(125);
+		a[0] = exe;
+		a[1] = xasprintf("%s", base ? base + 1 : prog);
+		a[2] = xasprintf("%d", from[0]);
+		a[3] = xasprintf("%d", to[1]);
+		a[4] = xasprintf("%d", mem);
+		a[5] = absolute(dir_of(name));
+		a[6] = xasprintf("%s/linoxs", exe_dir());
+		memcpy(a + 7, argv, (size_t)n * sizeof(*a));
 		close(s);
 		close(to[0]);
 		close(from[1]);
 		fcntl(mem, F_SETFD, 0);
 		hold_signals(0);
-		execl(exe, exe, base ? base + 1 : prog, xasprintf("%d", from[0]), xasprintf("%d", to[1]),
-		      xasprintf("%d", mem), (char *)NULL);
+		execv(exe, a);
 		fprintf(stderr, "linoxs: %s: %s\n", exe, strerror(errno));
 		_exit(125);
 	}
@@ -1239,7 +1261,8 @@ int env_gui(int argc, char **argv)
 	int status = attend(s, &req, S_OPEN, SES_WINDOWS, 1), st;
 	close(0);
 	close(1);
-	waitpid(pid, &st, 0);
+	if (pid)
+		waitpid(pid, &st, 0);
 	warn_if_full();
 	return status;
 }

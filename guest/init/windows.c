@@ -114,6 +114,8 @@ static void leave(int status)
 
 /* ---- descriptors ---- */
 
+static char **with(char **env, const char *name, const char *value, int replace);
+
 static struct thing *find(uint32_t id)
 {
 	for (struct thing *t = things; t; t = t->next)
@@ -311,6 +313,11 @@ static void hold(struct client *c, int fd)
 
 /* ---- icons ---- */
 
+/* Where programs' .desktop files and icons are */
+static char mine[512];
+static const char *const data[] = { mine, "/usr/local/share", "/usr/share", "/var/lib/flatpak/exports/share" };
+#define NSHARE (sizeof(data) / sizeof(*data))
+
 /* The value of KEY in the first part of a .desktop file; "" if there is none */
 static void desktop_key(FILE *f, const char *key, char *v, size_t size)
 {
@@ -372,7 +379,8 @@ static void icon_file(const char *path)
 		close(fd);
 }
 
-static void send_icon(const char *app)
+/* ICON: a name in the themes, or a file */
+static void send_named(const char *icon)
 {
 	/* A large picture, else one that can be drawn at any size, else a small one */
 	static const char *const places[] = {
@@ -383,36 +391,18 @@ static void send_icon(const char *app)
 		"icons/hicolor/48x48/apps/%s.png", "pixmaps/%s.svg", "pixmaps/%s.png",
 		"icons/hicolor/32x32/apps/%s.png",
 	};
-	const char *home = getenv("HOME");
-	char mine[512], path[1024], name[512], icon[512] = "";
-	const char *dirs[] = { mine, "/usr/local/share", "/usr/share", "/var/lib/flatpak/exports/share" };
-	size_t nd = sizeof(dirs) / sizeof(*dirs);
+	char path[1536], rest[768];
 
-	snprintf(mine, sizeof(mine), "%s/.local/share", home ? home : "");
-	if (!*app || strchr(app, '/'))
-		goto none;
-	for (size_t d = 0; d < nd && !*icon; d++) {
-		snprintf(path, sizeof(path), "%s/applications", dirs[d]);
-		DIR *dir = opendir(path);
-		struct dirent *e;
-		while (dir && (e = readdir(dir)))
-			if (desktop_is(path, e->d_name, app, icon, sizeof(icon)))
-				break;
-		if (dir)
-			closedir(dir);
-	}
 	if (*icon == '/') {
 		icon_file(icon);
 		return;
 	}
-	snprintf(name, sizeof(name), "%s", *icon ? icon : app);
-	if (strchr(name, '/'))
+	if (!*icon || strchr(icon, '/'))
 		goto none;
 	for (size_t i = 0; i < sizeof(places) / sizeof(*places); i++)
-		for (size_t d = 0; d < nd; d++) {
-			char rest[768];
-			snprintf(rest, sizeof(rest), places[i], name);
-			snprintf(path, sizeof(path), "%s/%s", dirs[d], rest);
+		for (size_t d = 0; d < NSHARE; d++) {
+			snprintf(rest, sizeof(rest), places[i], icon);
+			snprintf(path, sizeof(path), "%s/%s", data[d], rest);
 			if (!access(path, R_OK)) {
 				icon_file(path);
 				return;
@@ -420,6 +410,299 @@ static void send_icon(const char *app)
 		}
 none:
 	frame(W_ICON, 0, 0, NULL, 0);
+}
+
+static void send_icon(const char *app)
+{
+	char path[1024], icon[512] = "";
+
+	if (!*app || strchr(app, '/')) {
+		send_named("");
+		return;
+	}
+	for (size_t d = 0; d < NSHARE && !*icon; d++) {
+		snprintf(path, sizeof(path), "%s/applications", data[d]);
+		DIR *at = opendir(path);
+		struct dirent *e;
+		while (at && (e = readdir(at)))
+			if (desktop_is(path, e->d_name, app, icon, sizeof(icon)))
+				break;
+		if (at)
+			closedir(at);
+	}
+	send_named(*icon ? icon : app);
+}
+
+/* ---- the program's .desktop file ---- */
+
+#define MAX_WORDS 32
+#define MAX_ACTIONS 16
+
+static struct entry {
+	char id[256], icon[512];
+	struct action {
+		char key[64], name[256];
+		char *argv[MAX_WORDS + 1];
+	} a[1 + MAX_ACTIONS];		/* the first: the program itself */
+	int n;				/* of a; 0: there is no entry */
+} mine_is;
+
+static char **run_env;			/* the program's environment */
+
+/* Exec's words: "..." with \ in it, %f and the like left out as we open
+ * nothing, and flatpak's @@ around them too */
+static void split(const char *s, char **argv)
+{
+	int n = 0;
+
+	while (n < MAX_WORDS) {
+		char w[1024];
+		size_t k = 0;
+		int quoted = 0, any = 0, field = 0;
+
+		s += strspn(s, " \t");
+		if (!*s)
+			break;
+		for (; *s && (quoted || (*s != ' ' && *s != '\t')); s++) {
+			char c = *s;
+			any = 1;
+			if (c == '"') {
+				quoted = !quoted;
+				continue;
+			}
+			if (c == '\\' && s[1]) {
+				c = *++s;
+			} else if (c == '%' && s[1]) {
+				if (*++s != '%') {
+					field = 1;
+					continue;
+				}
+			}
+			if (k < sizeof(w) - 1)
+				w[k++] = c;
+		}
+		w[k] = 0;
+		if (any && !(field && !k) && strncmp(w, "@@", 2))
+			argv[n++] = strdup(w);
+	}
+	argv[n] = NULL;
+}
+
+static const char *base(const char *p)
+{
+	return strrchr(p, '/') ? strrchr(p, '/') + 1 : p;
+}
+
+/* Is E what ARGV starts? The lower the better, below 0: no. Words of Exec that
+ * are no options must be in ARGV (flatpak run NAME, python3 FILE); options that
+ * are not count against it (thunar --bulk-rename is not plain thunar). */
+static int fits(const struct entry *e, char **argv)
+{
+	char *const *w = e->a[0].argv;
+	int bad = 0;
+
+	if (!w[0] || strcmp(base(w[0]), base(argv[0])))
+		return -1;
+	for (int i = 1; w[i]; i++) {
+		int there = 0;
+		for (int k = 1; argv[k]; k++)
+			there |= !strcmp(w[i], argv[k]);
+		if (!there && *w[i] != '-')
+			return -1;
+		bad += !there;
+	}
+	return bad;
+}
+
+static void free_entry(struct entry *e)
+{
+	for (int i = 0; i < e->n; i++)
+		for (int k = 0; e->a[i].argv[k]; k++)
+			free(e->a[i].argv[k]);
+	memset(e, 0, sizeof(*e));
+}
+
+static int read_entry(const char *dir, const char *file, struct entry *e)
+{
+	char path[1536], line[4096], order[1024] = "";
+	size_t n = strlen(file);
+	struct action *a = NULL;
+	int use = 1;
+	FILE *f;
+
+	memset(e, 0, sizeof(*e));
+	snprintf(path, sizeof(path), "%s/%s", dir, file);
+	if (n < 9 || n - 8 >= sizeof(e->id) || strcmp(file + n - 8, ".desktop") || !(f = fopen(path, "re")))
+		return -1;
+	snprintf(e->id, sizeof(e->id), "%.*s", (int)(n - 8), file);
+	while (fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (*line == '[') {
+			a = NULL;
+			if (!strcmp(line, "[Desktop Entry]") && !e->n) {
+				a = &e->a[e->n++];
+			} else if (!strncmp(line, "[Desktop Action ", 16) && e->n && e->n <= MAX_ACTIONS) {
+				a = &e->a[e->n++];
+				snprintf(a->key, sizeof(a->key), "%.*s", (int)strcspn(line + 16, "]"), line + 16);
+			}
+			continue;
+		}
+		char *v = strchr(line, '=');
+		if (!a || !v)
+			continue;
+		for (char *end = v; end > line && (end[-1] == ' ' || end[-1] == '\t'); )
+			*--end = 0;
+		*v++ = 0;
+		v += strspn(v, " \t");
+		if (!strcmp(line, "Name"))
+			snprintf(a->name, sizeof(a->name), "%s", v);
+		else if (!strcmp(line, "Exec") && !a->argv[0])
+			split(v, a->argv);
+		else if (a != e->a)
+			;
+		else if (!strcmp(line, "Icon"))
+			snprintf(e->icon, sizeof(e->icon), "%s", v);
+		else if (!strcmp(line, "Actions"))
+			snprintf(order, sizeof(order), ";%s;", v);
+		else if ((!strcmp(line, "Type") && strcmp(v, "Application")) ||
+			 ((!strcmp(line, "NoDisplay") || !strcmp(line, "Hidden")) && !strcmp(v, "true")))
+			use = 0;
+	}
+	fclose(f);
+	/* Only the actions that it lists */
+	for (int i = 1; i < e->n; i++) {
+		char key[80];
+		snprintf(key, sizeof(key), ";%s;", e->a[i].key);
+		if (strstr(order, key) && *e->a[i].name && e->a[i].argv[0])
+			continue;
+		for (int k = 0; e->a[i].argv[k]; k++)
+			free(e->a[i].argv[k]);
+		memmove(&e->a[i], &e->a[i + 1], (size_t)(e->n - i - 1) * sizeof(*e->a));
+		memset(&e->a[--e->n], 0, sizeof(*e->a));
+		i--;
+	}
+	if (use && e->n && *e->a[0].name && e->a[0].argv[0])
+		return 0;
+	free_entry(e);
+	return -1;
+}
+
+static void find_entry(char **argv)
+{
+	static struct entry e;
+	char path[1024];
+	int best = -1;
+
+	for (size_t d = 0; d < NSHARE; d++) {
+		snprintf(path, sizeof(path), "%s/applications", data[d]);
+		DIR *at = opendir(path);
+		struct dirent *f;
+		while (at && (f = readdir(at))) {
+			if (read_entry(path, f->d_name, &e))
+				continue;
+			int bad = fits(&e, argv);
+			/* The same each time, whatever the directory's order */
+			if (bad >= 0 && (best < 0 || bad < best || (bad == best && strcmp(e.id, mine_is.id) < 0))) {
+				free_entry(&mine_is);
+				mine_is = e;
+				best = bad;
+			} else {
+				free_entry(&e);
+			}
+		}
+		if (at)
+			closedir(at);
+	}
+}
+
+static void send_entry(void)
+{
+	static char b[65536];
+	struct entry *e = &mine_is;
+	char count[12];
+	size_t n = 0;
+	int words = 0;
+
+	if (e->n) {
+		while (e->a[0].argv[words])
+			words++;
+		snprintf(count, sizeof(count), "%d", words);
+#define ADD(s) (n += (size_t)snprintf(b + n, sizeof(b) - n, "%s", s) + 1)
+		ADD(e->id);
+		ADD(e->a[0].name);
+		ADD(count);
+		for (int i = 0; i < words; i++)
+			ADD(e->a[0].argv[i]);
+		for (int i = 1; i < e->n; i++)
+			ADD(e->a[i].name);
+#undef ADD
+	}
+	frame(W_APP, 0, 0, b, n);
+	send_named(e->icon);
+}
+
+/* As the program: no descriptor of ours, its output for the terminal */
+static void as_program(void)
+{
+	for (int i = 3; i < 1024; i++)
+		close(i);
+	int null = open("/dev/null", O_RDONLY);
+	dup2(null, 0);
+	dup2(2, 1);
+	if (null > 2)
+		close(null);
+}
+
+static void run_action(uint32_t i)
+{
+	if (i >= (uint32_t)mine_is.n)
+		return;
+	if (fork())
+		return;
+	signal(SIGPIPE, SIG_DFL);
+	signal(SIGINT, SIG_DFL);
+	as_program();
+	char **argv = mine_is.a[i].argv;
+	environ = run_env;
+	execvp(argv[0], argv);
+	fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(errno));
+	_exit(127);
+}
+
+/* A D-Bus of this session's own, at an address that its actions can have too
+ * (dbus-run-session keeps it to the one program). */
+static char **start_bus(char **env)
+{
+	static const char prog[] = "/usr/bin/dbus-daemon";
+	char at[128], c;
+	int p[2], ok = 0;
+
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "DBUS_SESSION_BUS_ADDRESS=", 25))
+			return env;
+	if (access(prog, X_OK) || pipe(p))
+		return env;
+	snprintf(at, sizeof(at), "unix:path=%s/bus", dir);
+	pid_t pid = fork();
+	if (!pid) {
+		char a[160];
+		int null = open("/dev/null", O_RDWR);
+		dup2(p[1], 3);
+		dup2(null, 0);
+		dup2(null, 1);
+		dup2(null, 2);		/* it tells of each service that it starts */
+		for (int i = 4; i < 1024; i++)
+			close(i);
+		snprintf(a, sizeof(a), "--address=%s", at);
+		environ = env;
+		execl(prog, prog, "--session", "--nofork", "--nopidfile", "--print-address=3", a, (char *)NULL);
+		_exit(127);
+	}
+	close(p[1]);
+	while (pid > 0 && read(p[0], &c, 1) == 1 && !ok)	/* it listens now */
+		ok = c == '\n';
+	close(p[0]);
+	return ok ? with(env, "DBUS_SESSION_BUS_ADDRESS", at, 1) : env;
 }
 
 static void handle(struct win_frame *f, char *p)
@@ -514,6 +797,9 @@ static void handle(struct win_frame *f, char *p)
 		send_icon(app);
 		return;
 	}
+	case W_RUN:
+		run_action(f->id);
+		return;
 	case W_END:
 		leave(0);
 	}
@@ -665,9 +951,9 @@ int serve_windows;	/* sessions.c: this program is for `linoxs gui` */
 
 /*
  * Make the socket and start serving it. Returns in a new process, which is to
- * become the program, with the environment for it.
+ * become the program ARGV, with the environment for it. BUS: with a D-Bus.
  */
-char **start_windows(char **env)
+char **start_windows(char **env, char **argv, int bus)
 {
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	static const char *const defaults[][2] = {
@@ -693,6 +979,18 @@ char **start_windows(char **env)
 	}
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		clients[i].fd = -1;
+	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
+	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
+	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
+	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
+		env = with(env, defaults[i][0], defaults[i][1], 0);
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "HOME=", 5))
+			snprintf(mine, sizeof(mine), "%s/.local/share", *v + 5);
+	if (bus)
+		env = start_bus(env);
+	run_env = env;
+	find_entry(argv);
 	pid_t pid = fork();
 	if (pid < 0)
 		_exit(126);
@@ -702,16 +1000,9 @@ char **start_windows(char **env)
 		for (int i = 3; i < 1024; i++)
 			if (i != s)
 				close(i);
+		send_entry();
 		serve(s, pid);
 	}
-	/* Its output is for the terminal; ours is the channel */
-	int null = open("/dev/null", O_RDONLY);
-	dup2(null, 0);
-	dup2(2, 1);
-	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
-	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
-	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
-	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
-		env = with(env, defaults[i][0], defaults[i][1], 0);
+	as_program();
 	return env;
 }

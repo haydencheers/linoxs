@@ -8,7 +8,7 @@
 #include <objc/runtime.h>
 
 NSMutableArray<Win *> *wins;
-int test_mode, out_scale = 1;
+int test_mode, had_window, out_scale = 1;
 NSPasteboard *board;
 
 static id<MTLDevice> gpu;
@@ -885,6 +885,7 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 			round(MAX(r.origin.y, NSMidY(r) - f.size.height / 2) - step))];
 	}
 	[self place];
+	had_window = 1;
 	[self draw];			/* before it is seen */
 	if (!test_mode) {
 		if (pw)
@@ -1267,7 +1268,7 @@ void mac_start(void)
  *   windows | shot N FILE | move N X Y | down [right] | up [right] |
  *   key MACKEY [shift] [cmd] [alt] | text: what the clipboard has |
  *   copy TEXT: put it there | scroll DY | size N W H | close N |
- *   icon FILE: the Dock's | front: are we the active program, and has a window the keyboard? |
+ *   icon FILE: the Dock's | app: the Mac app, its name | dock [N]: its menu; take item N | front: are we the active program, and has a window the keyboard? |
  *   number N: the Mac's, for screencapture |
  *   stats: pictures copied, MB, ms for that, windows drawn; since the last
  * Windows count from 0, the oldest. Each answers with a line. */
@@ -1339,6 +1340,13 @@ BOOL test_command(NSString *line)
 		NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithData:NSApp.applicationIconImage.TIFFRepresentation];
 		[[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:w[1] atomically:YES];
 		printf("%dx%d\n", (int)r.pixelsWide, (int)r.pixelsHigh);
+	} else if ([c isEqual:@"app"]) {
+		printf("%s; %s\n", NSBundle.mainBundle.bundlePath.UTF8String, NSRunningApplication.currentApplication.localizedName.UTF8String);
+	} else if ([c isEqual:@"dock"]) {
+		NSMenu *m = dock_menu();
+		if (w.count > 1)
+			[m performActionForItemAtIndex:w[1].intValue];
+		printf("%s\n", [[m.itemArray valueForKey:@"title"] componentsJoinedByString:@"; "].UTF8String);
 	} else if ([c isEqual:@"front"]) {
 		printf("%d %d\n", NSApp.isActive, focus != nil);
 	} else if ([c isEqual:@"number"] && win) {

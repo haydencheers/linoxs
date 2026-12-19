@@ -462,7 +462,7 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o)
 	struct list vabs = { 0 }, host = { 0 };
 
 	volumes(&o->vols, &vabs);
-	kernel_words(cmd, o->mem ? o->mem : DEFAULT_MEM);
+	kernel_words(cmd, o->mem ? o->mem : DEFAULT_MEM, o->cpus);
 	puts_(cmd, " con=null ssl=null con0=null,null LINOXS_HOSTFD=0,1,2 LINOXS_SESSIONS=1");
 	puts_(cmd, o->debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
 	/* d: plain data, not a UML copy-on-write file. Without c, the kernel
@@ -900,6 +900,8 @@ int env_create(int argc, char **argv)
 		save(f, "--entrypoint", o.entrypoint);
 	if (o.mem)
 		save(f, "-m", o.mem);
+	if (o.cpus)
+		save(f, "--cpus", o.cpus);
 	if (o.no_net)
 		fputs("--no-net\n", f);
 	if (fclose(f))
@@ -978,7 +980,7 @@ int env_start(int argc, char **argv)
 	int n = parse(&o, argc, argv);
 	parse(&o, argc - n - 1, argv + n + 1);
 	int s = reach(name, &o, &started);
-	if (!started && (given.vols.n || given.ports.n || given.mem || given.no_net))
+	if (!started && (given.vols.n || given.ports.n || given.mem || given.cpus || given.no_net))
 		fail("%s is already running: linoxs stop %s first", name, name);
 	put_frame(&b, 0, S_KEEP, 0, NULL, 0);
 	send_all(s, &b);

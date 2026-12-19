@@ -125,6 +125,7 @@ Follow-ups it suggests, largest effect first:
 | P.3 | Copying between kernel and program: about 3.4 GB/s against 28 GB/s (`read_64KiB_dev_zero`). Find out why; it limits file reads, loopback and large HTTP responses | Claude | | done: `memcpy` moved one byte at a time; now arm64's own routines. File reads 7 to 11x, loopback 8x, fork and exec 2.6x (`docs/performance.md`) |
 | P.4 | Time without a system call (vDSO): `clock_gettime` costs 786 ns against 12 ns, and servers, Redis and Java call it constantly | Claude | | done: Linux's generic vDSO over CNTVCT_EL0; 10 ns. Redis 1.5x (pipelined 3x), Apache 1.4x, nginx and PostgreSQL 1.2x (`docs/performance.md`); test `tools/m3/tests/09-clock.c` |
 | P.5 | Published ports: 1.8 to 4.6 Gbit/s through the NAT, against 23 to 53 | Claude | | not started |
+| P.6 | Experiment: shared system call queue (idea from FlexSC, OSDI 2010). A program leaves its request in memory shared with the kernel and a kernel thread on another CPU answers it, so the call does not leave the VM (about 700 of its 750 ns). In stages, stopping when the figures say so: (a) measure passing a request between two cores and back on this Mac, program in the VM, against the 750 ns call; (b) record which calls nginx, Redis, Apache and PostgreSQL make, and how often another thread is ready to run; (c) a queue with simple waiting for one or two common calls, used through a modified C library, everything else by the normal path; measure speed and the cost of the busy core; (d) only if (b) and (c) justify it: run other threads while a call is pending, as virtual threads do. Exit: a written go or no-go with measurements | Claude | M7 (several CPUs) for (b) to (d) | not started |
 
 ## Backlog (not tied to a milestone)
 
@@ -165,6 +166,31 @@ environment has at most one `linoxs-vm`, enforced with a lock.
 | E.2 | Persistent environments: `create`, `run`, `shell`, `ls`, `rm`, and `--rm`. One `run` at a time; a second says the environment is busy. Clean unmount on exit. Exit: a package installed in one run is there in the next; the disk passes `e2fsck` after a normal exit, and recovers after `linoxs-vm` is killed | Claude | E.1 | done: `tools/env/exit-test.sh`. A second `run` joins (E.3) rather than being told "busy" |
 | E.3 | Join a running environment: init stays up and accepts more programs over a host channel, each with its own terminal or pipes, signals and exit status; the VM stops after the last one. Adds `start` and `stop`; `ls` shows status, memory and disk use. Exit: two terminals share one environment and see each other's processes; a server left running with `start` is reachable on its published port | Claude | E.2 | done: `tools/env/exit-test.sh` 23/23 |
 
-## Later (sketch only, not scaffolded)
+## Development environments (builds on E and M7; owner, 19 Dec 2026)
 
-- **M7**: as in DESIGN.md.
+Make environments good enough for daily development on a Mac, between WSL
+(a lasting Linux system) and Docker (made from an image, one per project):
+edit on the Mac, build, test and run inside. Several CPUs are M7. Intel
+(amd64) images are out of scope.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| D.1 | File-change notifications: programs inside that watch a shared Mac folder (inotify: Vite, webpack, nodemon, `cargo watch`, `tail -f`) notice edits made on the Mac. First test what happens today; then likely macOS FSEvents passed to hostfs, which raises the Linux events. Exit: saving a file in a Mac editor triggers a reload in three common tools, with no polling; delay measured; a 10,000-file tree watched without trouble | Claude | E | not started |
+| D.2 | Editor integration: VS Code over SSH into an environment. First try by hand: `sshd` inside, a published port, the VS Code server (glibc images). Then make it easy: one command that sets up the server, a key and an SSH config entry, changing the user's SSH config only when asked. Check the terminal, debugger, extensions and port forwarding; JetBrains Gateway if it needs nothing extra. Exit: open a project, edit, debug and run its tests from VS Code | Claude | E; better after M7 | not started |
+| D.3 | Project setup file: a file in the project that describes its environment (image, folders, ports, variables, memory, CPUs, set-up commands), so that one command creates or starts it and a team can share it. Decide first: read the useful part of `devcontainer.json`, or a format of our own. Set-up commands come from the project, so show them before the first run. Exit: a fresh checkout to a working shell with one command | Claude | E; decision record | not started |
+| D.4 | Several services in one project (app, database, cache), as Docker Compose does. Decide first: Compose inside an environment through dockerd (B.2, should already work: test it), or our own linked environments, which need a network between them. Exit: a common app plus PostgreSQL plus Redis example runs with one command | Claude | D.3, B.2 | not started |
+| D.5 | Reliability for daily use: long and repeated runs (a day of builds, Mac sleep and wake, full disk, killed processes) with no lost data or hangs; backup or export of an environment; clear error messages. Exit: a written list of what was tried and the result, and a week of real use on one of the owner's projects | Claude, owner | M7, D.1 | not started |
+
+Order: D.1 and the manual half of D.2 first: they show quickly whether this
+is pleasant to use.
+
+## M7: several CPUs, then performance
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| 7.1 | Decision record: how CPUs share memory safely, interrupt each other and keep time | Claude | | done: decision 0009 |
+| 7.2 | Build it: one host thread and vCPU per Linux CPU, up to 32; `--cpus N` on the CLI, saved with an environment. Default: as many as the Mac has performance cores | Claude | 7.1 | done |
+| 7.3 | A test that provokes the races, and fails when the protections are switched off | Claude | 7.2 | done: `tools/m3/tests/10-smp.c`, run on 1, 4 and 11 CPUs (`NCPUS=n tools/m3/exit-test.sh`) |
+| 7.4 | All earlier tests and LTP on several CPUs | Claude | 7.2 | done: all pass; LTP 1,296 PASS, 327 CONF, 2 BROK, 1 SIGNAL, no FAIL (one CPU before: 1,282 PASS, 10 FAIL). Nothing got worse; the three that do not pass did not before either |
+| 7.5 | One CPU no slower than before; four CPUs against Apple container's four | Claude | 7.2 | done: `docs/performance.md`. One CPU is level in most figures, not all: PostgreSQL queries 13% slower (precise scheduler clock), 64 KiB reads and map/unmap about 20%, fork and exec 6% |
+| 7.6 | Cheap system calls without leaving the VM (the shim answers them itself). Only the clock is so far (P.4). Needs a list of calls that are both frequent and simple, measured in real programs, before any code | Claude | 7.5 | not started |

@@ -17,7 +17,7 @@ start=$(perl -MTime::HiRes=time -e 'printf "%.3f", time')
 set +e
 tools/lib/timeout.pl "${TIMEOUT:-180}" \
 	build/host/linoxs-vm --kernel "$kernel" \
-	mem=256M ubd0=build/m3/root.ext4 root=/dev/ubda rw \
+	mem=256M ${NCPUS:+ncpus=$NCPUS} ubd0=build/m3/root.ext4 root=/dev/ubda rw \
 	con=null con0=fd:0,fd:1 ssl=null </dev/null >"$log" 2>&1
 status=$?
 set -e

@@ -251,17 +251,34 @@ static void apply_layer(int fd, const char *name)
 	seen = NULL;
 }
 
+/* Run a disk tool; what it prints is shown only if it fails ("Nothing to
+ * do!" says nothing to someone who typed `linoxs create`). */
 static void tool(const char *path, char *const *argv)
 {
+	FILE *said = tmpfile();
+	char buf[4096];
+	size_t n;
 	int st;
 	pid_t pid = fork();
 
 	if (pid == 0) {
+		if (said) {
+			dup2(fileno(said), 1);
+			dup2(fileno(said), 2);
+		}
 		execv(path, argv);
 		die("%s: %s", path, strerror(errno));
 	}
-	if (pid < 0 || waitpid(pid, &st, 0) != pid || st)
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || st) {
+		if (said) {
+			rewind(said);
+			while ((n = fread(buf, 1, sizeof(buf), said)) > 0)
+				fwrite(buf, 1, n, stderr);
+		}
 		die("%s failed", argv[0]);
+	}
+	if (said)
+		fclose(said);
 }
 
 /*

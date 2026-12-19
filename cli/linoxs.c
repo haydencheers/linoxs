@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 #include <sys/wait.h>
 
@@ -94,6 +95,8 @@ static const char *usage_text =
 	"                                through a userspace NAT, linoxs-net)\n"
 	"  -m, --mem SIZE                guest memory (default 512M; 2G for an\n"
 	"                                environment)\n"
+	"      --cpus N                  number of CPUs (default: as many as the\n"
+	"                                Mac has performance cores)\n"
 	"      --debug                   show kernel and init messages\n"
 	"\n"
 	"As in docker run, the image's entrypoint runs with ARGS, or with the\n"
@@ -397,6 +400,8 @@ int parse(struct opts *o, int argc, char **argv)
 			o->root = VALUE();
 		} else if (!strcmp(a, "-m") || !strcmp(a, "--mem")) {
 			o->mem = VALUE();
+		} else if (!strcmp(a, "--cpus")) {
+			o->cpus = VALUE();
 		} else if (!strcmp(a, "--size")) {
 			o->size = VALUE();
 		} else if (!strcmp(a, "--rm")) {
@@ -435,7 +440,29 @@ void volumes(const struct list *vols, struct list *out)
 	}
 }
 
-void kernel_words(struct buf *cmd, const char *mem)
+/* --cpus N. Docker takes fractions too ("1.5"); CPUs here are whole. */
+static int cpu_count(const char *s)
+{
+	int n = 0, cores = 0;
+	size_t len = sizeof(n);
+	char *end;
+
+	if (s) {
+		long v = strtol(s, &end, 10);
+
+		if (!*s || *end || v < 1 || v > 32)
+			fail("--cpus %s: want a whole number from 1 to 32", s);
+		len = sizeof(cores);
+		if (!sysctlbyname("hw.logicalcpu", &cores, &len, NULL, 0) && v > cores)
+			fail("--cpus %s: this Mac has %d", s, cores);
+		return (int)v;
+	}
+	if (sysctlbyname("hw.perflevel0.logicalcpu", &n, &len, NULL, 0) || n < 1)
+		n = 1;
+	return n;
+}
+
+void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
 {
 	char *initrd = find_file("LINOXS_INITRD", "../guest/initramfs.cpio");
 
@@ -443,6 +470,11 @@ void kernel_words(struct buf *cmd, const char *mem)
 		fail("%s: the initramfs path must not contain spaces", initrd);
 	puts_(cmd, "mem=");
 	puts_(cmd, mem);
+	puts_(cmd, xasprintf(" ncpus=%d", cpu_count(cpus)));
+	/* With several CPUs, starting and stopping waits several times until each
+	 * has passed a quiet point; ask them instead of waiting for their ticks
+	 * (about 90 ms less for a short run). */
+	puts_(cmd, " rcupdate.rcu_expedited=1");
 	puts_(cmd, " initrd=");
 	puts_(cmd, initrd);
 }
@@ -685,7 +717,7 @@ static int run(int argc, char **argv)
 
 	/* The kernel command line */
 	struct buf cmd = { 0 };
-	kernel_words(&cmd, o.mem ? o.mem : "512M");
+	kernel_words(&cmd, o.mem ? o.mem : "512M", o.cpus);
 	/*
 	 * Terminals go through the console tty (con0, /dev/console: line
 	 * editing, ^C, job control); anything else (pipes, files, /dev/null)

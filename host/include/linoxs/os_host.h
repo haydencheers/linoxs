@@ -139,6 +139,10 @@ void sigio_broken(void);
 int __add_sigio_fd(int fd);
 int __ignore_sigio_fd(int fd);
 int get_pty(void);
+void os_init_smp(void);
+int os_start_cpu_thread(int cpu);
+void os_start_secondary(void *arg, void *switch_buf);
+int os_send_ipi(int cpu, int vector);
 int os_isatty(int fd);
 int os_window_size(int fd, int *rows_out, int *cols_out);
 int os_tty_save(int fd, void *buf, int len);
@@ -152,6 +156,7 @@ int os_vm_init(int phys_fd, unsigned long long phys_size);
 int os_vm_as_create(void);
 int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
 int os_vm_unmap(int id, unsigned long virt, unsigned long len);
+int os_vm_flush(int id, int others);
 int os_vm_run(int id, struct uml_pt_regs *regs);
 int stat_file(const char *path, struct hostfs_stat *p, int fd);
 int access_file(char *path, int r, int w, int x);
@@ -184,5 +189,8 @@ int os_winch_fd(void);
 unsigned long os_cpu_hwcap(void);
 unsigned long long os_counter(void);
 unsigned long long os_counter_hz(void);
+unsigned long os_cpu_tsd_offset(void);
+void os_cpu_park(void) __attribute__((noreturn));
+void os_icache_sync(void *addr, unsigned long len);
 
 #endif

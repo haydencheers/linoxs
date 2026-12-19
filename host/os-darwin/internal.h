@@ -29,10 +29,32 @@ extern const struct linoxs_downcalls linoxs_downcalls;
 int linoxs_sig_to_darwin(int linux_sig);	/* 0 if Darwin has none */
 int linoxs_sig_from_darwin(int darwin_sig);	/* 0 if Linux has none */
 
-/* signal.c: the thread that runs the kernel (the one CPU, CONFIG_SMP=n).
- * Every other host thread blocks the IRQ signals so the process-directed
- * ones (SIGALRM from setitimer, SIGWINCH) land here. */
-extern pthread_t linoxs_cpu_thread;
+/* smp.c: each CPU is a thread (decision 0009); CPU 0 is main's. Threads that
+ * are no CPU have linoxs_this_cpu -1 and block the IRQ signals. */
+#define LINOXS_MAX_CPUS	64	/* the kernel's NR_CPUS is at most this */
+extern pthread_t linoxs_cpu_threads[LINOXS_MAX_CPUS];
+extern _Thread_local int linoxs_this_cpu;
+/* Each CPU's words shared with the kernel; a helper thread that runs kernel
+ * code has its own, with CPU number 0. */
+extern pthread_key_t linoxs_cpu_key;
+static inline struct linoxs_cpu *linoxs_me(void)
+{
+	char *tp;
+
+	__asm__ volatile("mrs %0, tpidrro_el0" : "=r"(tp));
+	return *(struct linoxs_cpu *volatile *)
+		((char *)((unsigned long)tp & ~7UL) + linoxs_cpu_key * 8);
+}
+void linoxs_helper_thread_init(void);	/* on a thread that runs kernel code */
+int linoxs_idle_spin(void);		/* 1: work arrived, do not sleep */
+void linoxs_idle_slept(unsigned long long ticks);
+
+void linoxs_smp_init(void);	/* once, on the thread that becomes CPU 0 */
+void linoxs_run_ipis(void);
+void linoxs_ipi_pending(void);		/* signal.c: as if the signal had come */
+void linoxs_signals_thread_init(void);
+
+/* signal.c */
 void linoxs_block_irq_signals_this_thread(void);
 int linoxs_timer_alarm_pending(void);
 int linoxs_signals_pending(void);
@@ -53,7 +75,7 @@ extern int linoxs_quiet;
 /* irq.c: started once by main before the kernel runs. */
 int linoxs_irq_init(void);
 
-/* vm.c: 1 while the vCPU runs */
+/* vm.c: 1 while this CPU runs a Linux program */
 int linoxs_vm_in_guest(void);
 
 /* klog.c: SIGINFO prints the kernel's printk buffer (debugging aid) */

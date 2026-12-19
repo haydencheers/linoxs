@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The userspace backend: Linux processes run at EL0 in one kernel-less
- * Hypervisor.framework VM (topology A), one vCPU, one shadow stage-1 address
- * space per UML mm (decision 0002, option (a)). Replaces the seccomp/ptrace
+ * Hypervisor.framework VM (topology A), one vCPU per Linux CPU (decision
+ * 0009), one shadow stage-1 address space per UML mm (decision 0002, option
+ * (a)). Replaces the seccomp/ptrace
  * stub processes of arch/um/os-Linux/skas.
  *
  * Guest physical memory is UML's physmem file itself: the host maps the
@@ -14,7 +15,8 @@
  * A second, small region ("meta") holds what only the backend uses: stage-1
  * table pages, and the EL1 shim with its vectors, TLB mailbox and register
  * frame (shim.S). The shim is mapped through TTBR1 only, so it is in every
- * address space and in no user table.
+ * address space and in no user table. Each vCPU has its own view of it at its
+ * own address: the code pages are shared, mailbox and frame are private.
  *
  * Every entry to EL0 goes through the shim's resume_framed: the host fills
  * the frame with the complete EL0 state (general, FP/SIMD, TLS), queues TLB
@@ -31,6 +33,8 @@
 #include <string.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <os/lock.h>
 #include <sys/mman.h>
 
 #include "internal.h"
@@ -43,7 +47,8 @@
  * at once. Address space only: pages take memory when first used. */
 #define META_SIZE	(2ULL << 30)
 #define PHYS_IPA	(1ULL << 32)		/* 4 GiB */
-#define SHIM_VA		0xffffffffffe00000ULL	/* TTBR1, EL1 only */
+#define SHIM_VA(cpu)	(0xffffffffffe00000ULL + (uint64_t)(cpu) * 0x10000)	/* TTBR1, EL1 only */
+#define MAX_AS		65535			/* 16-bit ASIDs, 0 unused */
 #define IPA_BITS	40
 
 /* UM_PROT_* (arch/um/include/shared/os.h) */
@@ -62,20 +67,52 @@
 
 extern const uint8_t shim_blob[], shim_blob_end[];
 extern const uint64_t shim_off_mailbox, shim_off_vectors_framed,
-	shim_off_resume;
+	shim_off_resume, shim_off_flush;
 
 struct as {
 	int in_use;
 	uint16_t asid;
 	s1pt pt;
+	/*
+	 * CPUs whose TLB can be trusted for this ASID: they have seen (or
+	 * have queued) every invalidation since they were added. A CPU that
+	 * is not in the set drops the whole ASID before it runs this address
+	 * space (os_vm_run), which also makes reusing an ASID safe.
+	 */
+	_Atomic uint64_t cpus;
+	int next_free;
 };
+
+/* One per Linux CPU; used by that CPU's thread only, except where noted. */
+struct vcpu {
+	int created;
+	hv_vcpu_t vcpu;
+	hv_vcpu_exit_t *exit;
+	volatile int running;	/* running EL0 code (signal handlers look) */
+	volatile int kicked;	/* an interrupt came since the last return */
+
+	uint64_t shim_va;
+	uint64_t *mailbox;
+	uint8_t *frame;
+	uint64_t frame_va;
+
+	/* Read by a CPU destroying an address space: */
+	_Atomic int in_guest;	/* inside hv_vcpu_run, for whatever reason */
+	_Atomic int ttbr_id;	/* address space in TTBR0, -1 = none */
+	_Atomic int ttbr_dead;	/* it was destroyed: replace before entry */
+
+	/* TLB invalidations to apply on the next entry */
+	uint64_t tlbq[TLBQ_MAX][2];
+	int ntlb;
+	int tlb_all;
+} __attribute__((aligned(128)));
+
+static struct vcpu vcpus[LINOXS_MAX_CPUS];
 
 static struct {
 	int inited;
-	hv_vcpu_t vcpu;
-	hv_vcpu_exit_t *exit;
-	volatile int running;	/* inside hv_vcpu_run (signal handlers look) */
 
+	os_unfair_lock lock;	/* bump, free_pages, as free list, shim_pt */
 	uint8_t *meta;		/* host view of the meta region */
 	uint64_t bump;
 	uint64_t *free_pages;
@@ -84,20 +121,30 @@ static struct {
 	uint8_t *phys;		/* host view of physmem (guest RAM) */
 	uint64_t phys_size;
 
-	uint64_t *mailbox;
-	uint8_t *frame;
-	uint64_t frame_va;
 	s1pt shim_pt;
+	uint64_t shim_pa;	/* the shared code pages */
+	uint64_t empty_root;	/* a table with nothing in it */
 
-	struct as *as;		/* id - 2 indexes this */
-	int nas;
-	int last_ttbr_id;
+	struct as *as;		/* id - 2 indexes this; never moves */
+	int nas, free_as;
+} vm = { .lock = OS_UNFAIR_LOCK_INIT, .free_as = -1 };
 
-	/* TLB invalidations to apply on the next entry */
-	uint64_t tlbq[TLBQ_MAX][2];
-	int ntlb;
-	int tlb_all;
-} vm;
+/* With interrupts off: a handler on this thread may want the lock too. */
+static int vm_lock(void)
+{
+	int irqs = um_get_signals();
+
+	block_signals();
+	os_unfair_lock_lock(&vm.lock);
+	return irqs;
+}
+
+static void vm_unlock(int irqs)
+{
+	os_unfair_lock_unlock(&vm.lock);
+	if (irqs)
+		unblock_signals();
+}
 
 static void vm_die(const char *what, long v)
 {
@@ -125,14 +172,16 @@ static void *meta_ptr(void *ctx, uint64_t pa)
 
 static uint64_t meta_alloc(void *ctx)
 {
-	uint64_t pa;
+	uint64_t pa = 0;
+	int irqs = vm_lock();
 
 	(void)ctx;
 	if (vm.nfree)
 		pa = vm.free_pages[--vm.nfree];
 	else if (vm.bump + PAGE4K <= META_SIZE)
 		pa = META_IPA + (vm.bump += PAGE4K) - PAGE4K;
-	else
+	vm_unlock(irqs);
+	if (!pa)
 		return 0;
 	memset(meta_ptr(NULL, pa), 0, PAGE4K);
 	return pa;
@@ -140,6 +189,8 @@ static uint64_t meta_alloc(void *ctx)
 
 static void meta_free(void *ctx, uint64_t pa)
 {
+	int irqs = vm_lock();
+
 	(void)ctx;
 	if (vm.nfree == vm.cap) {
 		vm.cap = vm.cap ? vm.cap * 2 : 1024;
@@ -147,53 +198,95 @@ static void meta_free(void *ctx, uint64_t pa)
 					vm.cap * sizeof(*vm.free_pages));
 	}
 	vm.free_pages[vm.nfree++] = pa;
+	vm_unlock(irqs);
+}
+
+/*
+ * A page whose address agrees with va in bits 12 and 13. The host writes the
+ * mailbox and the frame through its 16 KiB pages and the guest reads them
+ * through 4 KiB ones; the first-level cache is indexed with those bits, so
+ * if they differ every line has to move on every entry.
+ */
+/* (After 8 tries it takes what it gets: slower, not wrong.) */
+static uint64_t meta_alloc_like(uint64_t va)
+{
+	uint64_t pa, rest[8];
+	int n = 0;
+
+	while ((pa = meta_alloc(NULL)) && ((pa ^ va) & 0x3000) && n < 8)
+		rest[n++] = pa;
+	while (n)
+		meta_free(NULL, rest[--n]);
+	return pa;
 }
 
 static const s1pt_mem meta_ops = { NULL, meta_ptr, meta_alloc, meta_free };
 
 /* ---- vCPU setup (as in the M1 spike, IPS widened to 40 bits) ---- */
 
-static uint64_t sysreg(hv_sys_reg_t r)
+static uint64_t sysreg(const struct vcpu *c, hv_sys_reg_t r)
 {
 	uint64_t v;
 
-	HV(hv_vcpu_get_sys_reg(vm.vcpu, r, &v));
+	HV(hv_vcpu_get_sys_reg(c->vcpu, r, &v));
 	return v;
 }
 
-static void set_sysreg(hv_sys_reg_t r, uint64_t v)
+static void set_sysreg(const struct vcpu *c, hv_sys_reg_t r, uint64_t v)
 {
-	HV(hv_vcpu_set_sys_reg(vm.vcpu, r, v));
+	HV(hv_vcpu_set_sys_reg(c->vcpu, r, v));
 }
 
 static void shim_install(void)
 {
 	size_t len = (size_t)(shim_blob_end - shim_blob);
-	const uint64_t code = SHIM_CODE_PAGES * PAGE4K;
-	uint64_t pa;
 
 	if (len != SHIM_PAGES * PAGE4K)
 		vm_die("shim blob size", (long)len);
-	/* contiguous: the allocator is a fresh bump allocator here */
-	pa = meta_alloc(NULL);
-	for (int i = 1; i < SHIM_PAGES; i++)
-		if (meta_alloc(NULL) != pa + i * PAGE4K)
-			vm_die("shim pages not contiguous", i);
-	memcpy(meta_ptr(NULL, pa), shim_blob, len);
-	sys_icache_invalidate(meta_ptr(NULL, pa), code);
-	vm.mailbox = (uint64_t *)((uint8_t *)meta_ptr(NULL, pa) + shim_off_mailbox);
-	vm.frame_va = SHIM_VA + SHIM_PAGES * PAGE4K - FRAME_SIZE;
-	vm.frame = (uint8_t *)meta_ptr(NULL, pa) + (vm.frame_va - SHIM_VA);
-	if (s1pt_init(&vm.shim_pt, &meta_ops, 48) ||
-	    s1pt_map(&vm.shim_pt, SHIM_VA, pa, code, S1_KERN_RX) ||
-	    s1pt_map(&vm.shim_pt, SHIM_VA + code, pa + code,
-		     SHIM_PAGES * PAGE4K - code, S1_KERN_RW))
+	if (s1pt_init(&vm.shim_pt, &meta_ops, 48))
 		vm_die("shim mapping failed", 0);
+	/* contiguous: the allocator is a fresh bump allocator here */
+	vm.shim_pa = meta_alloc(NULL);
+	for (int i = 1; i < SHIM_CODE_PAGES; i++)
+		if (meta_alloc(NULL) != vm.shim_pa + i * PAGE4K)
+			vm_die("shim pages not contiguous", i);
+	memcpy(meta_ptr(NULL, vm.shim_pa), shim_blob, SHIM_CODE_PAGES * PAGE4K);
+	sys_icache_invalidate(meta_ptr(NULL, vm.shim_pa),
+			      SHIM_CODE_PAGES * PAGE4K);
+	vm.empty_root = meta_alloc(NULL);
 }
 
-static void vcpu_setup_el1(void)
+/* This CPU's view of the shim. Different addresses per vCPU: two vCPUs may
+ * take turns on one core, whose TLB does not tell them apart. */
+static void shim_map_cpu(struct vcpu *c, int cpu)
 {
-	uint64_t mmfr0 = sysreg(HV_SYS_REG_ID_AA64MMFR0_EL1);
+	static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+	const uint64_t code = SHIM_CODE_PAGES * PAGE4K;
+	uint64_t mbox, stack;
+	int err;
+
+	c->shim_va = SHIM_VA(cpu);
+	mbox = meta_alloc_like(c->shim_va + code);
+	stack = meta_alloc_like(c->shim_va + code + PAGE4K);
+	os_unfair_lock_lock(&lock);	/* interrupts are off: cpu_vcpu */
+	err = !mbox || !stack ||
+	      s1pt_map(&vm.shim_pt, c->shim_va, vm.shim_pa, code, S1_KERN_RX) ||
+	      s1pt_map(&vm.shim_pt, c->shim_va + code, mbox, PAGE4K, S1_KERN_RW) ||
+	      s1pt_map(&vm.shim_pt, c->shim_va + code + PAGE4K, stack, PAGE4K,
+		       S1_KERN_RW);
+	os_unfair_lock_unlock(&lock);
+	if (err)
+		vm_die("shim mapping failed", cpu);
+	if (shim_off_mailbox != code)
+		vm_die("shim mailbox offset", (long)shim_off_mailbox);
+	c->mailbox = meta_ptr(NULL, mbox);
+	c->frame_va = c->shim_va + SHIM_PAGES * PAGE4K - FRAME_SIZE;
+	c->frame = (uint8_t *)meta_ptr(NULL, stack) + PAGE4K - FRAME_SIZE;
+}
+
+static void vcpu_setup_el1(struct vcpu *c)
+{
+	uint64_t mmfr0 = sysreg(c, HV_SYS_REG_ID_AA64MMFR0_EL1);
 	unsigned asidbits = (mmfr0 >> 4) & 0xf, tgran4 = (mmfr0 >> 28) & 0xf;
 
 	if (tgran4 != 0 && tgran4 != 1)
@@ -224,24 +317,72 @@ static void vcpu_setup_el1(void)
 		       | 1ULL << 26		/* UCI: cache maintenance at EL0 */
 		       | 1ULL << 11 | 1ULL << 20 | 1ULL << 22 | 1ULL << 23
 		       | 1ULL << 28 | 1ULL << 29;	/* RES1 in ARMv8.0 */
-	set_sysreg(HV_SYS_REG_MAIR_EL1, mair);
-	set_sysreg(HV_SYS_REG_TCR_EL1, tcr);
-	set_sysreg(HV_SYS_REG_TTBR1_EL1, vm.shim_pt.root);
-	set_sysreg(HV_SYS_REG_CPACR_EL1, 3ULL << 20);	/* no FP/SIMD traps */
-	set_sysreg(HV_SYS_REG_SCTLR_EL1, sctlr);
+	set_sysreg(c, HV_SYS_REG_MAIR_EL1, mair);
+	set_sysreg(c, HV_SYS_REG_TCR_EL1, tcr);
+	set_sysreg(c, HV_SYS_REG_TTBR1_EL1, vm.shim_pt.root);
+	set_sysreg(c, HV_SYS_REG_CPACR_EL1, 3ULL << 20);	/* no FP/SIMD traps */
+	set_sysreg(c, HV_SYS_REG_SCTLR_EL1, sctlr);
 	/* EL0VCTEN: EL0 may read CNTVCT_EL0 and CNTFRQ_EL0, as Linux allows
 	 * (arch_counter_set_user_access). Programs time themselves with
 	 * them directly (Abseil's cycle clock, gprofng, Rust timing crates);
 	 * without it they die of SIGILL. The physical counter stays EL1-only,
 	 * as on Linux. */
-	set_sysreg(HV_SYS_REG_CNTKCTL_EL1, 1ULL << 1);
+	set_sysreg(c, HV_SYS_REG_CNTKCTL_EL1, 1ULL << 1);
 	/* CNTVCT_EL0 = mach_absolute_time(): the vDSO's clock and the
 	 * kernel's (os_counter) must be the same counter. */
-	HV(hv_vcpu_set_vtimer_offset(vm.vcpu, 0));
-	set_sysreg(HV_SYS_REG_VBAR_EL1, SHIM_VA + shim_off_vectors_framed);
-	set_sysreg(HV_SYS_REG_SP_EL1, vm.frame_va);
-	*(uint64_t *)(vm.frame + F_SAVE_FP) = 1;
-	HV(hv_vcpu_set_vtimer_mask(vm.vcpu, true));
+	HV(hv_vcpu_set_vtimer_offset(c->vcpu, 0));
+	set_sysreg(c, HV_SYS_REG_VBAR_EL1, c->shim_va + shim_off_vectors_framed);
+	set_sysreg(c, HV_SYS_REG_SP_EL1, c->frame_va);
+	*(uint64_t *)(c->frame + F_SAVE_FP) = 1;
+	HV(hv_vcpu_set_vtimer_mask(c->vcpu, true));
+}
+
+/* Block the interrupt signals around calls that start framework threads:
+ * they inherit this thread's mask (signal.c also forwards any signal that
+ * still lands there). */
+static void irqs_masked(sigset_t *old)
+{
+	sigset_t irqs;
+
+	sigemptyset(&irqs);
+	sigaddset(&irqs, SIGALRM);
+	sigaddset(&irqs, SIGIO);
+	sigaddset(&irqs, SIGWINCH);
+	sigaddset(&irqs, SIGCHLD);
+	sigaddset(&irqs, SIGUSR1);
+	sigaddset(&irqs, SIGUSR2);
+	pthread_sigmask(SIG_BLOCK, &irqs, old);
+}
+
+/* The calling CPU's vCPU, created at first use: a vCPU belongs to the
+ * thread that creates it. Interrupts off, or from os_vm_run. */
+static struct vcpu *cpu_vcpu(void)
+{
+	struct vcpu *c;
+
+	if (linoxs_this_cpu < 0)
+		vm_die("not a CPU thread", 0);
+	c = &vcpus[linoxs_this_cpu];
+	if (!c->created) {
+		int irqs = um_get_signals();
+		sigset_t old;
+		hv_return_t r;
+
+		block_signals();
+		irqs_masked(&old);
+		r = hv_vcpu_create(&c->vcpu, &c->exit, NULL);
+		pthread_sigmask(SIG_SETMASK, &old, NULL);
+		if (r != HV_SUCCESS)
+			vm_die("hv_vcpu_create", (long)r);
+		c->ttbr_id = -1;
+		c->ttbr_dead = 1;	/* TTBR0 has no table yet */
+		shim_map_cpu(c, linoxs_this_cpu);
+		vcpu_setup_el1(c);
+		c->created = 1;
+		if (irqs)
+			unblock_signals();
+	}
+	return c;
 }
 
 int os_vm_init(int phys_fd, unsigned long long phys_size)
@@ -268,17 +409,8 @@ int os_vm_init(int phys_fd, unsigned long long phys_size)
 		os_release(cfg);
 		return -LINUX_ENOMEM;
 	}
-	/* hv_vm_create starts framework threads; they inherit this
-	 * thread's mask, so let them start with the interrupt signals
-	 * blocked (signal.c also forwards any that still land there). */
-	sigset_t irqs, old;
-	sigemptyset(&irqs);
-	sigaddset(&irqs, SIGALRM);
-	sigaddset(&irqs, SIGIO);
-	sigaddset(&irqs, SIGWINCH);
-	sigaddset(&irqs, SIGCHLD);
-	sigaddset(&irqs, SIGUSR1);
-	pthread_sigmask(SIG_BLOCK, &irqs, &old);
+	sigset_t old;
+	irqs_masked(&old);
 	r = hv_vm_create(cfg);
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
 	os_release(cfg);
@@ -304,11 +436,11 @@ int os_vm_init(int phys_fd, unsigned long long phys_size)
 	HV(hv_vm_map(vm.phys, PHYS_IPA, phys_size,
 		     HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC));
 
-	/* The vCPU belongs to this thread: the kernel's, which runs it. */
-	HV(hv_vcpu_create(&vm.vcpu, &vm.exit, NULL));
+	vm.as = mmap(NULL, MAX_AS * sizeof(*vm.as), PROT_READ | PROT_WRITE,
+		     MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (vm.as == MAP_FAILED)
+		return NEG_ERRNO();
 	shim_install();
-	vcpu_setup_el1();
-	vm.last_ttbr_id = -1;
 	vm.inited = 1;
 	return 0;
 }
@@ -317,22 +449,22 @@ int os_vm_init(int phys_fd, unsigned long long phys_size)
 
 static struct as *as_get(int id)
 {
-	if (id < 2 || id - 2 >= vm.nas || !vm.as[id - 2].in_use)
+	if (id < 2 || id - 2 >= MAX_AS || !vm.as || !vm.as[id - 2].in_use)
 		return NULL;
 	return &vm.as[id - 2];
 }
 
-static void tlb_queue(uint64_t op, uint64_t arg)
+static void tlb_queue(struct vcpu *c, uint64_t op, uint64_t arg)
 {
-	if (vm.tlb_all)
+	if (c->tlb_all)
 		return;
-	if (vm.ntlb == TLBQ_MAX) {
-		vm.tlb_all = 1;
+	if (c->ntlb == TLBQ_MAX) {
+		c->tlb_all = 1;
 		return;
 	}
-	vm.tlbq[vm.ntlb][0] = op;
-	vm.tlbq[vm.ntlb][1] = arg;
-	vm.ntlb++;
+	c->tlbq[c->ntlb][0] = op;
+	c->tlbq[c->ntlb][1] = arg;
+	c->ntlb++;
 }
 
 static void tlb_queue_page(void *arg, uint64_t va, uint64_t desc)
@@ -340,50 +472,71 @@ static void tlb_queue_page(void *arg, uint64_t va, uint64_t desc)
 	const struct as *as = arg;
 
 	(void)desc;
-	tlb_queue(1, (uint64_t)as->asid << 48 | (va >> 12 & 0xfffffffffffULL));
+	tlb_queue(cpu_vcpu(), 1,
+		  (uint64_t)as->asid << 48 | (va >> 12 & 0xfffffffffffULL));
 }
 
 int os_vm_as_create(void)
 {
-	int i;
+	struct as *as;
+	int i, irqs;
 
 	if (!vm.inited)
 		return -LINUX_EINVAL;
-	for (i = 0; i < vm.nas; i++)
-		if (!vm.as[i].in_use)
-			break;
-	if (i == vm.nas) {
-		if (vm.nas >= 65535)
-			return -LINUX_ENOMEM;
-		struct as *n = realloc(vm.as, (vm.nas + 64) * sizeof(*n));
-		if (!n)
-			return -LINUX_ENOMEM;
-		memset(n + vm.nas, 0, 64 * sizeof(*n));
-		vm.as = n;
-		vm.nas += 64;
-	}
-	struct as *as = &vm.as[i];
-	if (s1pt_init(&as->pt, &meta_ops, 48))
+	irqs = vm_lock();
+	i = vm.free_as;
+	if (i >= 0)
+		vm.free_as = vm.as[i].next_free;
+	else if (vm.nas < MAX_AS)
+		i = vm.nas++;
+	vm_unlock(irqs);
+	if (i < 0)
 		return -LINUX_ENOMEM;
+	as = &vm.as[i];
 	as->asid = (uint16_t)(i + 1);
+	atomic_store(&as->cpus, 0);
+	if (s1pt_init(&as->pt, &meta_ops, 48)) {
+		irqs = vm_lock();
+		as->next_free = vm.free_as;
+		vm.free_as = i;
+		vm_unlock(irqs);
+		return -LINUX_ENOMEM;
+	}
 	as->in_use = 1;
 	return i + 2;
 }
 
 /* os_kill_ptraced_process: under linoxs, "the stub" of an mm is its
- * address space (process.c). */
+ * address space (process.c). The kernel runs no program in it any more. */
 void linoxs_vm_as_destroy(int id)
 {
 	struct as *as = as_get(id);
+	int irqs;
 
 	if (!as)
 		return;
-	s1pt_destroy(&as->pt);
-	/* Stale translations die before the ASID is handed out again. */
-	tlb_queue(2, (uint64_t)as->asid << 48);
 	as->in_use = 0;
-	if (vm.last_ttbr_id == id)
-		vm.last_ttbr_id = -1;
+
+	/* A vCPU may still have these tables in TTBR0, and may walk them on
+	 * its own account (speculation) whenever it is in the guest. Tell
+	 * such vCPUs to load another table before they enter again. One that
+	 * is inside now is in shim_flush, for a moment. */
+	for (int i = 0; i < LINOXS_MAX_CPUS; i++) {
+		struct vcpu *c = &vcpus[i];
+
+		if (atomic_load(&c->ttbr_id) != id || !c->created)
+			continue;
+		atomic_store(&c->ttbr_dead, 1);
+		while (i != linoxs_this_cpu && atomic_load(&c->in_guest) &&
+		       atomic_load(&c->ttbr_id) == id)
+			__builtin_arm_yield();
+	}
+	s1pt_destroy(&as->pt);
+
+	irqs = vm_lock();
+	as->next_free = vm.free_as;
+	vm.free_as = id - 2;
+	vm_unlock(irqs);
 }
 
 static uint64_t attrs_for(int prot)
@@ -424,28 +577,35 @@ int os_vm_unmap(int id, unsigned long virt, unsigned long len)
 
 /* ---- running ---- */
 
-/* From a signal handler on the kernel's thread (signal.c), or from
- * os_alarm_process: bring the vCPU back to the kernel. */
-/* 1 while the vCPU runs (in practice, EL0 code): a timer tick that lands
- * now is user time (signal.c). */
+/* 1 while this CPU runs EL0 code: a timer tick that lands now is user time
+ * (signal.c). */
 int linoxs_vm_in_guest(void)
 {
-	return vm.running;
+	return linoxs_this_cpu >= 0 && vcpus[linoxs_this_cpu].running;
 }
 
+/* From a signal handler on a CPU's thread (signal.c), or from
+ * os_alarm_process: bring this CPU back to the kernel. If it is on its way
+ * into the guest, os_vm_run sees `kicked`. */
 void linoxs_vm_kick(void)
 {
-	if (vm.running)
-		hv_vcpus_exit(&vm.vcpu, 1);
+	struct vcpu *c;
+
+	if (linoxs_this_cpu < 0)
+		return;
+	c = &vcpus[linoxs_this_cpu];
+	c->kicked = 1;
+	if (c->running)
+		hv_vcpus_exit(&c->vcpu, 1);
 }
 
-#define FR(off) (*(uint64_t *)(vm.frame + (off)))
+#define FR(off) (*(uint64_t *)(c->frame + (off)))
 
 /* struct user_fpsimd_state: vregs[32] (16 bytes each), u32 fpsr, u32 fpcr */
 #define FP_FPSR 512
 #define FP_FPCR 516
 
-static void frame_from_regs(const struct uml_pt_regs *regs)
+static void frame_from_regs(struct vcpu *c, const struct uml_pt_regs *regs)
 {
 	const uint8_t *fp = (const uint8_t *)regs->fp;
 
@@ -457,12 +617,12 @@ static void frame_from_regs(const struct uml_pt_regs *regs)
 	 * process's to choose. */
 	FR(F_PSTATE) = regs->gp[HOST_PSTATE] & 0xf0000000UL;
 	FR(F_TPIDR) = regs->gp[HOST_TLS];
-	memcpy(vm.frame + F_Q(0), fp, 32 * 16);
+	memcpy(c->frame + F_Q(0), fp, 32 * 16);
 	FR(F_FPSR) = *(const uint32_t *)(fp + FP_FPSR);
 	FR(F_FPCR) = *(const uint32_t *)(fp + FP_FPCR);
 }
 
-static void regs_from_frame(struct uml_pt_regs *regs)
+static void regs_from_frame(struct vcpu *c, struct uml_pt_regs *regs)
 {
 	uint8_t *fp = (uint8_t *)regs->fp;
 
@@ -472,56 +632,146 @@ static void regs_from_frame(struct uml_pt_regs *regs)
 	regs->gp[HOST_PC] = FR(F_PC);
 	regs->gp[HOST_PSTATE] = FR(F_PSTATE);
 	regs->gp[HOST_TLS] = FR(F_TPIDR);
-	memcpy(fp, vm.frame + F_Q(0), 32 * 16);
+	memcpy(fp, c->frame + F_Q(0), 32 * 16);
 	*(uint32_t *)(fp + FP_FPSR) = (uint32_t)FR(F_FPSR);
 	*(uint32_t *)(fp + FP_FPCR) = (uint32_t)FR(F_FPCR);
 }
 
 /* After hv_vcpus_exit with the vCPU at EL0: its state is live in the vCPU. */
-static void regs_from_vcpu(struct uml_pt_regs *regs)
+static void regs_from_vcpu(struct vcpu *c, struct uml_pt_regs *regs)
 {
 	uint8_t *fp = (uint8_t *)regs->fp;
 	uint64_t v;
 
 	for (int i = 0; i < 31; i++) {
-		HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_X0 + i, &v));
+		HV(hv_vcpu_get_reg(c->vcpu, HV_REG_X0 + i, &v));
 		regs->gp[i] = v;
 	}
-	HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_PC, &v));
+	HV(hv_vcpu_get_reg(c->vcpu, HV_REG_PC, &v));
 	regs->gp[HOST_PC] = v;
-	HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_CPSR, &v));
+	HV(hv_vcpu_get_reg(c->vcpu, HV_REG_CPSR, &v));
 	regs->gp[HOST_PSTATE] = v;
-	regs->gp[HOST_SP] = sysreg(HV_SYS_REG_SP_EL0);
-	regs->gp[HOST_TLS] = sysreg(HV_SYS_REG_TPIDR_EL0);
+	regs->gp[HOST_SP] = sysreg(c, HV_SYS_REG_SP_EL0);
+	regs->gp[HOST_TLS] = sysreg(c, HV_SYS_REG_TPIDR_EL0);
 	for (int i = 0; i < 32; i++) {
 		hv_simd_fp_uchar16_t q;
-		HV(hv_vcpu_get_simd_fp_reg(vm.vcpu, HV_SIMD_FP_REG_Q0 + i, &q));
+		HV(hv_vcpu_get_simd_fp_reg(c->vcpu, HV_SIMD_FP_REG_Q0 + i, &q));
 		memcpy(fp + 16 * i, &q, 16);
 	}
-	HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_FPSR, &v));
+	HV(hv_vcpu_get_reg(c->vcpu, HV_REG_FPSR, &v));
 	*(uint32_t *)(fp + FP_FPSR) = (uint32_t)v;
-	HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_FPCR, &v));
+	HV(hv_vcpu_get_reg(c->vcpu, HV_REG_FPCR, &v));
 	*(uint32_t *)(fp + FP_FPCR) = (uint32_t)v;
 }
 
-static void apply_tlb_queue(void)
+static void apply_tlb_queue(struct vcpu *c)
 {
-	uint64_t *mb = vm.mailbox;
+	uint64_t *mb = c->mailbox;
 
-	if (vm.tlb_all) {
+	if (c->tlb_all) {
 		mb[0] = 1;
 		mb[1] = 0;	/* vmalle1is */
 		mb[2] = 0;
 	} else {
-		mb[0] = (uint64_t)vm.ntlb;
-		memcpy(&mb[1], vm.tlbq, (size_t)vm.ntlb * 16);
+		mb[0] = (uint64_t)c->ntlb;
+		memcpy(&mb[1], c->tlbq, (size_t)c->ntlb * 16);
 	}
-	vm.ntlb = 0;
-	vm.tlb_all = 0;
+	c->ntlb = 0;
+	c->tlb_all = 0;
+}
+
+/*
+ * Before any entry to the guest: the mailbox, and a TTBR0 whose tables
+ * exist. For id < 0 (no EL0 code will run) whatever is loaded will do unless
+ * it was destroyed.
+ */
+static void enter_prepare(struct vcpu *c, int id)
+{
+	apply_tlb_queue(c);
+	atomic_store(&c->in_guest, 1);
+	if (atomic_load(&c->ttbr_dead) || (id >= 0 && c->ttbr_id != id)) {
+		uint64_t ttbr = vm.empty_root;
+
+		if (id >= 0) {
+			const struct as *as = &vm.as[id - 2];
+			ttbr = as->pt.root | (uint64_t)as->asid << 48;
+		}
+		set_sysreg(c, HV_SYS_REG_TTBR0_EL1, ttbr);
+		atomic_store(&c->ttbr_dead, 0);
+		atomic_store(&c->ttbr_id, id);
+	}
+	HV(hv_vcpu_set_reg(c->vcpu, HV_REG_CPSR, 0x3c5));	/* EL1h, DAIF masked */
+}
+
+static void unexpected_exit(struct vcpu *c)
+{
+	uint64_t esr = c->exit->exception.syndrome;
+	char msg[200];
+
+	if (c->exit->reason != HV_EXIT_REASON_EXCEPTION)
+		vm_die("unexpected exit reason", c->exit->reason);
+	snprintf(msg, sizeof(msg),
+		 "linoxs vm: unexpected exit: ESR_EL2 0x%llx (EC 0x%x imm 0x%x), "
+		 "ELR_EL1 0x%llx, FAR_EL1 0x%llx, ESR_EL1 0x%llx, IPA 0x%llx",
+		 esr, (unsigned)(esr >> 26) & 0x3f, (unsigned)esr & 0xffff,
+		 sysreg(c, HV_SYS_REG_ELR_EL1), sysreg(c, HV_SYS_REG_FAR_EL1),
+		 sysreg(c, HV_SYS_REG_ESR_EL1),
+		 c->exit->exception.physical_address);
+	linoxs_up->panic_str(msg);
+}
+
+/* The imm of an hvc exit, or -1. */
+static int hvc_imm(const struct vcpu *c)
+{
+	uint64_t esr = c->exit->exception.syndrome;
+
+	if (c->exit->reason != HV_EXIT_REASON_EXCEPTION ||
+	    ((esr >> 26) & 0x3f) != 0x16)
+		return -1;
+	return (int)(esr & 0xffff);
+}
+
+/* Run this CPU's queued TLB invalidations now, on every CPU. */
+static void flush_now(struct vcpu *c)
+{
+	if (!c->ntlb && !c->tlb_all)
+		return;
+	if (atomic_load(&c->in_guest))
+		vm_die("TLB flush inside a guest run", 0);
+	enter_prepare(c, -1);
+	HV(hv_vcpu_set_reg(c->vcpu, HV_REG_PC, c->shim_va + shim_off_flush));
+	do {
+		hv_return_t r = hv_vcpu_run(c->vcpu);
+
+		if (r != HV_SUCCESS)
+			vm_die("hv_vcpu_run (flush)", (long)r);
+		if (c->exit->reason == HV_EXIT_REASON_VTIMER_ACTIVATED)
+			HV(hv_vcpu_set_vtimer_mask(c->vcpu, true));
+		else if (c->exit->reason != HV_EXIT_REASON_CANCELED &&
+			 hvc_imm(c) != 3)
+			unexpected_exit(c);
+	} while (hvc_imm(c) != 3);
+	atomic_store_explicit(&c->in_guest, 0, memory_order_release);
+}
+
+/* Interrupts off, and the kernel lets no CPU start running this address
+ * space until we return (um_tlb_sync). */
+int os_vm_flush(int id, int others)
+{
+	struct as *as = as_get(id);
+	struct vcpu *c = cpu_vcpu();
+
+	if (!as)
+		return -LINUX_EINVAL;
+	if (others)
+		flush_now(c);
+	else
+		atomic_fetch_and(&as->cpus, 1ULL << linoxs_this_cpu);
+	return 0;
 }
 
 /* Linux signal for a synchronous exception from EL0 (frame ESR). */
-static int decode_el0_sync(struct uml_pt_regs *regs)
+static int decode_el0_sync(struct vcpu *c, struct uml_pt_regs *regs)
 {
 	uint64_t esr = FR(F_ESR);
 	unsigned ec = (esr >> 26) & 0x3f;
@@ -556,66 +806,90 @@ static int decode_el0_sync(struct uml_pt_regs *regs)
 	}
 }
 
-int os_vm_run(int id, struct uml_pt_regs *regs)
+static int vm_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
 {
-	struct as *as = as_get(id);
-	uint64_t cpsr;
+	struct as *as = &vm.as[id - 2];
+	const uint64_t me = 1ULL << linoxs_this_cpu;
+	uint64_t cpsr, pc;
 
-	if (!as)
-		return -LINUX_EINVAL;
-
-	frame_from_regs(regs);
-	apply_tlb_queue();
-	if (vm.last_ttbr_id != id) {
-		set_sysreg(HV_SYS_REG_TTBR0_EL1, as->pt.root | (uint64_t)as->asid << 48);
-		vm.last_ttbr_id = id;
+	if (!(atomic_load(&as->cpus) & me)) {
+		tlb_queue(c, 2, (uint64_t)as->asid << 48);
+		atomic_fetch_or(&as->cpus, me);
 	}
-	HV(hv_vcpu_set_reg(vm.vcpu, HV_REG_PC, SHIM_VA + shim_off_resume));
-	HV(hv_vcpu_set_reg(vm.vcpu, HV_REG_CPSR, 0x3c5));	/* EL1h, DAIF masked */
+	frame_from_regs(c, regs);
+	enter_prepare(c, id);
+	HV(hv_vcpu_set_reg(c->vcpu, HV_REG_PC, c->shim_va + shim_off_resume));
 
 	for (;;) {
-		vm.running = 1;
-		__atomic_signal_fence(__ATOMIC_SEQ_CST);
-		hv_return_t r = hv_vcpu_run(vm.vcpu);
-		vm.running = 0;
-		__atomic_signal_fence(__ATOMIC_SEQ_CST);
+		hv_return_t r = hv_vcpu_run(c->vcpu);
+
 		if (r != HV_SUCCESS)
 			vm_die("hv_vcpu_run", (long)r);
 
-		switch (vm.exit->reason) {
+		switch (c->exit->reason) {
 		case HV_EXIT_REASON_CANCELED:
-			HV(hv_vcpu_get_reg(vm.vcpu, HV_REG_CPSR, &cpsr));
-			if (cpsr & 0xf)
-				continue;	/* inside the shim: let it finish */
-			regs_from_vcpu(regs);
-			regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+			HV(hv_vcpu_get_reg(c->vcpu, HV_REG_CPSR, &cpsr));
+			if (!(cpsr & 0xf)) {
+				regs_from_vcpu(c, regs);
+				regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+				return VM_INTR;
+			}
+			HV(hv_vcpu_get_reg(c->vcpu, HV_REG_PC, &pc));
+			if (pc < c->shim_va + shim_off_resume)
+				continue;	/* leaving EL0: let it finish */
+			/* Not at EL0 yet, so regs still hold the state. The
+			 * shim may have taken the TLB requests and not have
+			 * finished them. */
+			c->tlb_all = 1;
 			return VM_INTR;
 		case HV_EXIT_REASON_VTIMER_ACTIVATED:
-			HV(hv_vcpu_set_vtimer_mask(vm.vcpu, true));
+			HV(hv_vcpu_set_vtimer_mask(c->vcpu, true));
 			continue;
-		case HV_EXIT_REASON_EXCEPTION:
-			break;
 		default:
-			vm_die("unexpected exit reason", vm.exit->reason);
+			break;
 		}
 
-		uint64_t esr = vm.exit->exception.syndrome;
-		unsigned ec = (esr >> 26) & 0x3f, imm = esr & 0xffff;
-		if (ec == 0x16 && imm == 2) {		/* EL0 sync, frame saved */
-			regs_from_frame(regs);
-			return decode_el0_sync(regs);
-		}
-		if (ec == 0x16 && (imm == 0x19 || imm == 0x1a))
+		switch (hvc_imm(c)) {
+		case 2:			/* EL0 sync, frame saved */
+			regs_from_frame(c, regs);
+			return decode_el0_sync(c, regs);
+		case 0x19:
+		case 0x1a:
 			continue;	/* EL0 irq/fiq: none expected; the shim erets */
-		char msg[200];
-		snprintf(msg, sizeof(msg),
-			 "linoxs vm: unexpected exit: ESR_EL2 0x%llx (EC 0x%x imm 0x%x), "
-			 "ELR_EL1 0x%llx, FAR_EL1 0x%llx, ESR_EL1 0x%llx, IPA 0x%llx",
-			 esr, ec, imm, sysreg(HV_SYS_REG_ELR_EL1),
-			 sysreg(HV_SYS_REG_FAR_EL1), sysreg(HV_SYS_REG_ESR_EL1),
-			 vm.exit->exception.physical_address);
-		linoxs_up->panic_str(msg);
+		default:
+			unexpected_exit(c);
+		}
 	}
+}
+
+int os_vm_run(int id, struct uml_pt_regs *regs)
+{
+	struct vcpu *c = cpu_vcpu();
+	int ret = VM_INTR;
+
+	if (!as_get(id))
+		return -LINUX_EINVAL;
+
+	/* From here on an interrupt stops the vCPU. One that came earlier,
+	 * perhaps after the kernel last looked for work, shows in `kicked`:
+	 * go back and look again. */
+	c->running = 1;
+	atomic_signal_fence(memory_order_seq_cst);
+	if (!c->kicked)
+		ret = vm_run(c, id, regs);
+	else
+		regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+	atomic_store_explicit(&c->in_guest, 0, memory_order_release);
+	c->running = 0;
+	/* The kernel looks for work after every return. */
+	c->kicked = 0;
+	atomic_signal_fence(memory_order_seq_cst);
+	return ret;
+}
+
+void os_icache_sync(void *addr, unsigned long len)
+{
+	sys_icache_invalidate(addr, len);
 }
 
 /* ---- CPU features (AT_HWCAP) ---- */

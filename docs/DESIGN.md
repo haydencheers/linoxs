@@ -214,12 +214,12 @@ containers is a later optimisation, and weakens the isolation between them.
 
 | # | Risk | Why it matters | First response |
 |---|---|---|---|
-| 1 | Syscall cost | Every syscall is a VM exit plus a round trip through userspace. Measured in M1: ~740 ns per trap vs ~72-80 ns for a native Linux syscall, ~9-10x; ~95% of it is the bare HVF exit+entry (~700 ns), which we cannot shorten from userspace | Answer trivial calls in the shim or vDSO (M7); avoid per-register HVF calls (§4) |
+| 1 | Syscall cost | Every syscall is a VM exit plus a round trip through userspace. Measured in M1: ~740 ns per trap vs ~72-80 ns for a native Linux syscall, ~9-10x; ~95% of it is the bare HVF exit+entry (~700 ns), which we cannot shorten from userspace | The clock is answered in the vDSO (10 ns). No other call is answered without an exit. Avoid per-register HVF calls (§4) |
 | 2 | Kernel binary format | Linux builds as ELF with GNU linker scripts; macOS runs Mach-O | **Resolved (decision 0003):** a Mach-O host loads the ELF kernel and passes a host-call table. Linking the kernel as Mach-O is blocked by ELF section syntax and linker scripts. [V: `spikes/kernel-format`] |
 | 3 | Page size | macOS host pages are 16K; Linux images mostly assume 4K. The port's own Kconfig: "a UML guest's PAGE_SIZE cannot be smaller than its host's — the guest's pages are host mmap()s" [V] | Boot with 16K guest pages (the port supports them), then solve 4K. Guest stage-1 tables can use 4K regardless; kernel-side mappings are the hard part |
 | 4 | Reserved register x18 | macOS reserves it | Build the hosted kernel with `-ffixed-x18` and `CONFIG_SHADOW_CALL_STACK=n` (SCS uses x18). Guest programs are unaffected, as their registers belong to the vCPU [I] |
 | 5 | UML host assumptions | Relies on Linux signals, mmap, futex, epoll, signalfd, timer_create, memfd and seccomp behaviour | Inventory done in `docs/host-inventory.md` [V] |
-| 6 | Multithreading | The tree has UML SMP and the arm64 port selects it, but "the userspace code of normal threads still runs within their respective single-threaded stubs" (`arch/um/Kconfig`, `config SMP`) [V] | Single vCPU first; multi-vCPU is its own milestone. Note the limit is in the seccomp stub design, which the HVF backend replaces |
+| 6 | Multithreading | The tree has UML SMP and the arm64 port selects it, but "the userspace code of normal threads still runs within their respective single-threaded stubs" (`arch/um/Kconfig`, `config SMP`) [V] | **Resolved (decision 0009):** threads of one program run at the same time, one vCPU per Linux CPU. The limit was in the seccomp stub design, which the HVF backend replaces |
 | 7 | Unmerged arm64 port | May change or stall | Pinned at `32e5e10b81d8882bdaf77b71e4106a941840c750` (17 Oct 2026). Keep our patches separate |
 
 macOS 26 added a 4KB IPA granule option for VM physical mappings
@@ -355,6 +355,9 @@ popular images pass a short test (`docs/m5-16k-compat.md`).
 ### M7: Multiple vCPUs, then performance
 
 Cross-vCPU TLB shootdown, parallel threads, trivial-syscall fast paths.
+
+Several CPUs: done 19 Dec 2026 (decision 0009, `docs/plan.md` M7). Fast
+paths: the clock only.
 
 ## Repository layout
 

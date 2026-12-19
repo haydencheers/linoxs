@@ -115,6 +115,7 @@ struct linux_siginfo {
 #define LINUX_SIGBUS	7
 #define LINUX_SIGFPE	8
 #define LINUX_SIGUSR1	10
+#define LINUX_SIGUSR2	12
 #define LINUX_SIGSEGV	11
 #define LINUX_SIGALRM	14
 #define LINUX_SIGCHLD	17

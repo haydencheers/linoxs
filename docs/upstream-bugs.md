@@ -159,6 +159,125 @@ and compare the results.
 
 ---
 
+## 6. arm64 UML port: new program code may run as old code
+
+**Project:** the arm64 UML port (and linoxs, which inherited it).
+**Found:** 19 Dec 2026, while adding several CPUs, by our own test
+(`tools/m3/tests/10-smp.c`, "newly written code runs as written").
+**Confirmed upstream:** no. It was shown on linoxs with one CPU; the
+port's code has the same gap, but was not tested on its own.
+
+**What goes wrong.** An Arm processor keeps a separate copy of the
+instructions it ran recently, the instruction cache. When memory gets new
+code, somebody must tell the processor to forget the old copy. The kernel
+has to do this when it loads a program into memory that held other code
+before. The port never does.
+
+**Why it matters.** A program can run instructions that belonged to a
+different program: a crash or a wrong result, rarely and at random. Our
+test provokes it on purpose: 176,447 of 176,911 pages ran old code. In
+ordinary use we have not traced any crash to it.
+
+**Our fix.** The kernel does what Linux does on real Arm machines: the
+first time a page is used for code after it was written, the host clears
+the instruction cache for it (`os_icache_sync` in `host/os-darwin/vm.c`).
+
+**To see it:** run `10-smp` on linoxs commit `28420a6` or earlier.
+
+---
+
+## 7. UML's futex operations are not atomic
+
+**Project:** Linux kernel, UML port, `arch/um/kernel/skas/uaccess.c`.
+**Found:** 19 Dec 2026, by reading the code before adding several CPUs.
+**Confirmed upstream:** no; from reading only, not shown by a test.
+
+**What goes wrong.** Programs build their locks on "futexes": a number in
+memory that the program and the kernel both change. For some operations
+the kernel must read, compare and write that number as one step that
+nothing can come between. UML does it as separate steps. It also reports
+the value it read a moment earlier, not the one it compared.
+
+**Why it matters.** With one CPU it is nearly harmless. With several, two
+threads could both believe they hold the same lock.
+
+**Our fix.** The kernel uses the processor's atomic instructions on the
+number itself, and returns the value that was compared.
+
+---
+
+## 8. UML copies to and from programs without holding the page
+
+**Project:** Linux kernel, UML port, `arch/um/kernel/skas/uaccess.c`.
+**Found:** 19 Dec 2026, by reading the code before adding several CPUs.
+**Confirmed upstream:** no. On linoxs with several CPUs and our protection
+switched off, the test found 10,460 words written to the wrong place.
+
+**What goes wrong.** To give a program data, UML looks up which page of
+memory belongs to the program's address and then copies there. Between the
+two steps, another thread on another CPU can give that page back, and the
+kernel can hand it to a different program. The copy then lands in the other
+program's memory.
+
+There is a smaller relative: UML accepts a page it may write to without
+marking it as changed. If the program had told the kernel it no longer
+needs that page (`MADV_FREE`), the kernel may then throw the new data away.
+
+**Why it matters.** Silent corruption of another program's memory. Only
+with several CPUs.
+
+**Our fix.** Each CPU announces which program's memory it is copying, and
+a CPU that takes pages away waits for such copies to end
+(`docs/decisions/0009-several-cpus.md`). Writes mark the page as changed.
+
+---
+
+## 9. UML re-reads the page table without a lock after a fault
+
+**Project:** Linux kernel, UML port, `arch/um/kernel/trap.c`,
+`handle_page_fault`.
+**Found:** 19 Dec 2026, by reading the code before adding several CPUs.
+**Confirmed upstream:** no; from reading only.
+
+**What goes wrong.** After bringing in a missing page, UML looks at the
+page table again to see that it is there. It does so without the lock that
+keeps the table in place. With several CPUs the table can be changed or
+freed at that moment.
+
+**Why it matters.** At worst the kernel reads freed memory and crashes.
+Only with several CPUs.
+
+**Our fix.** The second look is gone. If the page is not there, the program
+simply faults again.
+
+---
+
+## 10. UML tells the scheduler the time in steps of 10 ms
+
+**Project:** Linux kernel, UML port, `arch/um/kernel/time.c`.
+**Found:** 19 Dec 2026, by LTP test `getrusage04`, which began to fail with
+several CPUs. **Confirmed upstream:** no; the code is the same upstream, but
+it was not tested on stock UML.
+
+**What goes wrong.** The scheduler shares the CPU between programs by
+measuring how long each one ran. Linux lets each kind of machine supply an
+exact clock for that (`sched_clock`). UML supplies one only for a special
+test mode, so normally the scheduler uses a counter that moves 100 times a
+second. A program that ran for a millionth of a second and one that ran for
+nine thousandths look the same.
+
+**Why it matters.** Programs share the CPU less fairly than they should.
+With several CPUs, one can read the counter just before another moves it on;
+a program's CPU time then stands still and later jumps by two steps.
+
+**Our fix.** The scheduler reads the same exact counter as the rest of the
+kernel.
+
+**To see it:** run LTP's `getrusage04` with `--cpus 8` on a kernel without
+the fix: 39 of 40 runs failed; with it, none of 40.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

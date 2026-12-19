@@ -149,11 +149,8 @@ int main(int argc, char **argv)
 			kargv[kargc++] = argv[i];
 	}
 
-	/* This thread runs the kernel. Touch the thread-local interrupt
-	 * state now, outside any signal handler (Darwin allocates TLVs on
-	 * first use). */
-	linoxs_cpu_thread = pthread_self();
-	(void)um_get_signals();
+	/* This thread runs the kernel: it is CPU 0. */
+	linoxs_smp_init();
 
 	sigemptyset(&pipe);
 	sigaddset(&pipe, SIGPIPE);

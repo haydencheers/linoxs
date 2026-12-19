@@ -25,7 +25,7 @@ void os_exit(int code) __attribute__((noreturn));
 unsigned long os_brk_start(void);
 /* replaces get_top_address(envp): end of the address range reserved for the kernel (image, physmem, vmalloc) */
 unsigned long os_top_address(void);
-/* create the VM and vCPU (on the calling thread, which must be the one that runs it), map the physmem file as guest RAM; 0 or -errno; idempotent */
+/* create the VM (each CPU's vCPU is made on its own thread at first use), map the physmem file as guest RAM; 0 or -errno; idempotent */
 int os_vm_init(int phys_fd, unsigned long long phys_size);
 /* new empty user address space; its id (>= 2) or -errno */
 int os_vm_as_create(void);
@@ -33,6 +33,8 @@ int os_vm_as_create(void);
 int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
 /* remove mappings in [virt, virt+len); 0 or -errno */
 int os_vm_unmap(int id, unsigned long virt, unsigned long len);
+/* after a batch of os_vm_map/os_vm_unmap: others = another CPU runs this address space now, so drop the old translations on every CPU before returning; else this CPU drops them on its next entry and the others when they next run it; 0 or -errno */
+int os_vm_flush(int id, int others);
 /* run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno */
 int os_vm_run(int id, struct uml_pt_regs *regs);
 /* hostfs: lstat(path), or fstat(fd) if fd >= 0; 0 or -errno */
@@ -97,5 +99,11 @@ unsigned long os_cpu_hwcap(void);
 unsigned long long os_counter(void);
 /* its frequency */
 unsigned long long os_counter_hz(void);
+/* offset from TPIDRRO_EL0 (low 3 bits cleared) of the word holding the address of the calling thread's struct linoxs_cpu */
+unsigned long os_cpu_tsd_offset(void);
+/* stop this CPU's thread for good (machine stop) */
+void os_cpu_park(void) __attribute__((noreturn));
+/* make code written at addr visible to instruction fetch on every CPU */
+void os_icache_sync(void *addr, unsigned long len);
 
 #endif

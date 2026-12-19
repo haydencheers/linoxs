@@ -68,6 +68,36 @@ index 000000000..384201d47
 +#endif
 +
 +#endif /* __UM_ARM64_ASSEMBLER_H */
+diff --git a/arch/arm64/um/asm/lse.h b/arch/arm64/um/asm/lse.h
+index 64d4df9e5..1aed12748 100644
+--- a/arch/arm64/um/asm/lse.h
++++ b/arch/arm64/um/asm/lse.h
+@@ -15,7 +15,25 @@
+  */
+ #include <asm/atomic_ll_sc.h>
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++/* Apple silicon only, which always has LSE: the same choice the other way. */
++#define __LSE_PREAMBLE	".arch_extension lse\n"
++
++#include <linux/compiler_types.h>
++#include <linux/export.h>
++#include <linux/stringify.h>
++#include <asm/atomic_lse.h>
++
++/* Padding to the other variant's length, for patching: not needed. */
++#ifndef __nops
++#define __nops(n)	""
++#endif
++
++#define __lse_ll_sc_body(op, ...)		__lse_##op(__VA_ARGS__)
++#define ARM64_LSE_ATOMIC_INSN(llsc, lse)	__LSE_PREAMBLE lse
++#else
+ #define __lse_ll_sc_body(op, ...)		__ll_sc_##op(__VA_ARGS__)
+ #define ARM64_LSE_ATOMIC_INSN(llsc, lse)	llsc
++#endif
+ 
+ #endif	/* __ASM_LSE_H */
 diff --git a/arch/arm64/um/asm/mte-def.h b/arch/arm64/um/asm/mte-def.h
 new file mode 100644
 index 000000000..4321953ad
@@ -79,6 +109,141 @@ index 000000000..4321953ad
 +#ifndef __UM_ARM64_MTE_DEF_H
 +#define __UM_ARM64_MTE_DEF_H
 +#define MTE_GRANULE_SIZE	16
++#endif
+diff --git a/arch/arm64/um/asm/percpu.h b/arch/arm64/um/asm/percpu.h
+new file mode 100644
+index 000000000..510fdb34c
+--- /dev/null
++++ b/arch/arm64/um/asm/percpu.h
+@@ -0,0 +1,129 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Per-CPU operations for UML on arm64. The generic ones turn interrupts off
++ * and on around each update. One atomic instruction does as well: interrupts
++ * are signals on the CPU's own thread, and a task does not change CPU in the
++ * middle (preemption off, as arch/arm64/include/asm/percpu.h, on which this is
++ * based: Copyright (C) 2013 ARM Ltd.).
++ *
++ * Only under the linoxs host: it runs on Apple silicon, all of which has the
++ * LSE atomics.
++ */
++#ifndef __UM_ARM64_PERCPU_H
++#define __UM_ARM64_PERCPU_H
++
++#if defined(CONFIG_UML_HOST_LINOXS) && defined(CONFIG_SMP)
++
++#include <linux/preempt.h>
++#include <asm/cmpxchg.h>
++#include <linoxs/cpu.h>
++
++#define __my_cpu_offset (linoxs_this()->pcpu_offset)
++
++#define __UM_PCPU_OP(w, sfx, sz, name, insn)				\
++static __always_inline void						\
++__um_pcpu_##name##_##sz(void *ptr, unsigned long val)			\
++{									\
++	asm volatile(".arch_extension lse\n"				\
++		     insn #sfx " %" #w "[v], %[p]"			\
++		     : [p] "+Q" (*(u##sz *)ptr) : [v] "r" ((u##sz)val)); \
++}
++#define __UM_PCPU_OPS(name, insn)					\
++	__UM_PCPU_OP(w, b, 8, name, insn)				\
++	__UM_PCPU_OP(w, h, 16, name, insn)				\
++	__UM_PCPU_OP(w, , 32, name, insn)				\
++	__UM_PCPU_OP(x, , 64, name, insn)
++
++#define __UM_PCPU_ADD_RETURN(w, sfx, sz)				\
++static __always_inline u##sz						\
++__um_pcpu_add_return_##sz(void *ptr, unsigned long val)			\
++{									\
++	u##sz old;							\
++									\
++	asm volatile(".arch_extension lse\n"				\
++		     "ldadd" #sfx " %" #w "[v], %" #w "[o], %[p]"	\
++		     : [p] "+Q" (*(u##sz *)ptr), [o] "=r" (old)		\
++		     : [v] "r" ((u##sz)val));				\
++	return old + (u##sz)val;					\
++}
++
++__UM_PCPU_OPS(add, "stadd")
++__UM_PCPU_OPS(andnot, "stclr")
++__UM_PCPU_OPS(or, "stset")
++__UM_PCPU_ADD_RETURN(w, b, 8)
++__UM_PCPU_ADD_RETURN(w, h, 16)
++__UM_PCPU_ADD_RETURN(w, , 32)
++__UM_PCPU_ADD_RETURN(x, , 64)
++
++#define __um_pcpu_do(name, sz, pcp, val)				\
++({									\
++	preempt_disable_notrace();					\
++	__um_pcpu_##name##_##sz(raw_cpu_ptr(&(pcp)), (unsigned long)(val)); \
++	preempt_enable_notrace();					\
++})
++
++#define __um_pcpu_do_return(sz, pcp, val)				\
++({									\
++	typeof(pcp) __r;						\
++	preempt_disable_notrace();					\
++	__r = (typeof(pcp))__um_pcpu_add_return_##sz(raw_cpu_ptr(&(pcp)), \
++						     (unsigned long)(val)); \
++	preempt_enable_notrace();					\
++	__r;								\
++})
++
++#define __um_pcpu_protect(op, pcp, ...)					\
++({									\
++	preempt_disable_notrace();					\
++	typeof(pcp) __r = (typeof(pcp))op(raw_cpu_ptr(&(pcp)), ##__VA_ARGS__); \
++	preempt_enable_notrace();					\
++	__r;								\
++})
++
++#define __um_pcpu_write(pcp, val)					\
++({									\
++	preempt_disable_notrace();					\
++	WRITE_ONCE(*raw_cpu_ptr(&(pcp)), (val));			\
++	preempt_enable_notrace();					\
++})
++
++#define this_cpu_write_1(pcp, val)	__um_pcpu_write(pcp, val)
++#define this_cpu_write_2(pcp, val)	__um_pcpu_write(pcp, val)
++#define this_cpu_write_4(pcp, val)	__um_pcpu_write(pcp, val)
++#define this_cpu_write_8(pcp, val)	__um_pcpu_write(pcp, val)
++
++#define this_cpu_add_1(pcp, val)	__um_pcpu_do(add, 8, pcp, val)
++#define this_cpu_add_2(pcp, val)	__um_pcpu_do(add, 16, pcp, val)
++#define this_cpu_add_4(pcp, val)	__um_pcpu_do(add, 32, pcp, val)
++#define this_cpu_add_8(pcp, val)	__um_pcpu_do(add, 64, pcp, val)
++
++#define this_cpu_and_1(pcp, val)	__um_pcpu_do(andnot, 8, pcp, ~(val))
++#define this_cpu_and_2(pcp, val)	__um_pcpu_do(andnot, 16, pcp, ~(val))
++#define this_cpu_and_4(pcp, val)	__um_pcpu_do(andnot, 32, pcp, ~(val))
++#define this_cpu_and_8(pcp, val)	__um_pcpu_do(andnot, 64, pcp, ~(val))
++
++#define this_cpu_or_1(pcp, val)		__um_pcpu_do(or, 8, pcp, val)
++#define this_cpu_or_2(pcp, val)		__um_pcpu_do(or, 16, pcp, val)
++#define this_cpu_or_4(pcp, val)		__um_pcpu_do(or, 32, pcp, val)
++#define this_cpu_or_8(pcp, val)		__um_pcpu_do(or, 64, pcp, val)
++
++#define this_cpu_add_return_1(pcp, val)	__um_pcpu_do_return(8, pcp, val)
++#define this_cpu_add_return_2(pcp, val)	__um_pcpu_do_return(16, pcp, val)
++#define this_cpu_add_return_4(pcp, val)	__um_pcpu_do_return(32, pcp, val)
++#define this_cpu_add_return_8(pcp, val)	__um_pcpu_do_return(64, pcp, val)
++
++#define this_cpu_xchg_1(pcp, val)	__um_pcpu_protect(xchg_relaxed, pcp, val)
++#define this_cpu_xchg_2(pcp, val)	__um_pcpu_protect(xchg_relaxed, pcp, val)
++#define this_cpu_xchg_4(pcp, val)	__um_pcpu_protect(xchg_relaxed, pcp, val)
++#define this_cpu_xchg_8(pcp, val)	__um_pcpu_protect(xchg_relaxed, pcp, val)
++
++#define this_cpu_cmpxchg_1(pcp, o, n)	__um_pcpu_protect(cmpxchg_relaxed, pcp, o, n)
++#define this_cpu_cmpxchg_2(pcp, o, n)	__um_pcpu_protect(cmpxchg_relaxed, pcp, o, n)
++#define this_cpu_cmpxchg_4(pcp, o, n)	__um_pcpu_protect(cmpxchg_relaxed, pcp, o, n)
++#define this_cpu_cmpxchg_8(pcp, o, n)	__um_pcpu_protect(cmpxchg_relaxed, pcp, o, n)
++
++#endif
++
++#include <asm-generic/percpu.h>
++
 +#endif
 diff --git a/arch/arm64/um/asm/string.h b/arch/arm64/um/asm/string.h
 index 437043633..2d68542dc 100644
@@ -465,7 +630,7 @@ index 6cf0c1e59..188fe789e 100644
 +obj-y += os-Linux/
 +endif
 diff --git a/arch/um/Kconfig b/arch/um/Kconfig
-index 23be046b9..7965c6db2 100644
+index 23be046b9..ab8ae8e5a 100644
 --- a/arch/um/Kconfig
 +++ b/arch/um/Kconfig
 @@ -143,6 +143,21 @@ config SMP
@@ -474,7 +639,7 @@ index 23be046b9..7965c6db2 100644
  
 +config UML_HOST_LINOXS
 +	bool "Run under the linoxs macOS host"
-+	depends on UML_ARM64 && !SMP
++	depends on UML_ARM64
 +	select HAVE_GENERIC_VDSO
 +	select GENERIC_GETTIMEOFDAY
 +	help
@@ -817,6 +982,60 @@ index 8e8a8bf51..35db6a2f5 100644
  }
 +#endif
  
+diff --git a/arch/um/include/asm/Kbuild b/arch/um/include/asm/Kbuild
+index 30fa8a745..28742f963 100644
+--- a/arch/um/include/asm/Kbuild
++++ b/arch/um/include/asm/Kbuild
+@@ -20,9 +20,9 @@ generic-y += mmiowb.h
+ ifneq ($(HEADER_ARCH),arm64)
+ generic-y += module.h
+ generic-y += module.lds.h
++generic-y += percpu.h
+ endif
+ generic-y += parport.h
+-generic-y += percpu.h
+ generic-y += percpu_types.h
+ generic-y += preempt.h
+ generic-y += ring_buffer.h
+diff --git a/arch/um/include/asm/cacheflush.h b/arch/um/include/asm/cacheflush.h
+index 4c9858cd3..0f3cf3063 100644
+--- a/arch/um/include/asm/cacheflush.h
++++ b/arch/um/include/asm/cacheflush.h
+@@ -5,5 +5,34 @@
+ #define flush_cache_vmap flush_tlb_kernel_range
+ #define flush_cache_vunmap flush_tlb_kernel_range
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++/*
++ * Instruction cache: a page is synced when it is first mapped executable
++ * after the kernel wrote to it (um_tlb_sync), as on arch/arm64.
++ */
++#include <linux/page-flags.h>
++#define PG_dcache_clean PG_arch_1
++
++static inline void flush_dcache_folio(struct folio *folio)
++{
++	if (test_bit(PG_dcache_clean, &folio->flags.f))
++		clear_bit(PG_dcache_clean, &folio->flags.f);
++}
++#define flush_dcache_folio flush_dcache_folio
++
++static inline void flush_dcache_page(struct page *page)
++{
++	flush_dcache_folio(page_folio(page));
++}
++#define ARCH_IMPLEMENTS_FLUSH_DCACHE_PAGE 1
++
++/* ptrace and uprobes writing code into a running program */
++struct vm_area_struct;
++extern void flush_icache_user_page(struct vm_area_struct *vma,
++				   struct page *page, unsigned long addr,
++				   int len);
++#define flush_icache_user_page flush_icache_user_page
++#endif
++
+ #include <asm-generic/cacheflush.h>
+ #endif /* __UM_ASM_CACHEFLUSH_H */
 diff --git a/arch/um/include/asm/common.lds.S b/arch/um/include/asm/common.lds.S
 index 629300821..aeb8ab0e8 100644
 --- a/arch/um/include/asm/common.lds.S
@@ -851,6 +1070,200 @@ index 629300821..aeb8ab0e8 100644
    .exit.data : { *(.exit.data) }
  
    .preinit_array : {
+diff --git a/arch/um/include/asm/irqflags.h b/arch/um/include/asm/irqflags.h
+index 31e49e089..0fed6c782 100644
+--- a/arch/um/include/asm/irqflags.h
++++ b/arch/um/include/asm/irqflags.h
+@@ -7,6 +7,54 @@ int um_set_signals(int enable);
+ void block_signals(void);
+ void unblock_signals(void);
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++/*
++ * "Interrupts off" is a word per CPU that the host's signal handlers look at.
++ * The kernel changes it many times per system call, so it does so itself and
++ * calls the host only when an interrupt came meanwhile.
++ */
++#include <linux/compiler.h>
++#include <linoxs/cpu.h>
++
++#define arch_local_save_flags arch_local_save_flags
++static __always_inline unsigned long arch_local_save_flags(void)
++{
++	return READ_ONCE(linoxs_this()->irqs_on);
++}
++
++#define arch_local_irq_disable arch_local_irq_disable
++static __always_inline void arch_local_irq_disable(void)
++{
++	WRITE_ONCE(linoxs_this()->irqs_on, 0);
++	barrier();
++}
++
++#define arch_local_irq_enable arch_local_irq_enable
++static __always_inline void arch_local_irq_enable(void)
++{
++	struct linoxs_cpu *c = linoxs_this();
++
++	if (READ_ONCE(c->irqs_on))
++		return;
++	barrier();
++	WRITE_ONCE(c->irqs_on, 1);
++	barrier();
++	/* From here on handlers run at once; what came before is pending. */
++	if (unlikely(READ_ONCE(c->irqs_pending))) {
++		WRITE_ONCE(c->irqs_on, 0);
++		unblock_signals();
++	}
++}
++
++#define arch_local_irq_restore arch_local_irq_restore
++static __always_inline void arch_local_irq_restore(unsigned long flags)
++{
++	if (flags)
++		arch_local_irq_enable();
++	else
++		arch_local_irq_disable();
++}
++#else
+ #define arch_local_save_flags arch_local_save_flags
+ static inline unsigned long arch_local_save_flags(void)
+ {
+@@ -30,6 +78,7 @@ static inline void arch_local_irq_disable(void)
+ {
+ 	block_signals();
+ }
++#endif
+ 
+ #define ARCH_IRQ_DISABLED	0
+ 
+diff --git a/arch/um/include/asm/pgalloc.h b/arch/um/include/asm/pgalloc.h
+index 826ec44b5..4c3b28824 100644
+--- a/arch/um/include/asm/pgalloc.h
++++ b/arch/um/include/asm/pgalloc.h
+@@ -15,7 +15,27 @@
+ #define pmd_populate_kernel(mm, pmd, pte) \
+ 	set_pmd(pmd, __pmd(_PAGE_TABLE + (unsigned long) __pa(pte)))
+ 
++/*
++ * A page table can be freed and replaced while the region stays mapped
++ * (CONFIG_PT_RECLAIM), by another thread's fault, before the old one's
++ * entries left the hardware's tables. "Needs sync" on the empty pmd is what
++ * says so; pass it on to every entry of the new table, or nobody would know
++ * that they still have to go.
++ */
++static inline void um_inherit_needsync(pmd_t *pmd, struct page *pte)
++{
++	unsigned long *e = page_address(pte);
++	int i;
++
++	if (!pmd_needsync(READ_ONCE(*pmd)))
++		return;
++	for (i = 0; i < PTRS_PER_PTE; i++)
++		e[i] = _PAGE_NEEDSYNC;
++	smp_wmb();	/* the entries before the table is reachable */
++}
++
+ #define pmd_populate(mm, pmd, pte) 				\
++	um_inherit_needsync(pmd, pte),				\
+ 	set_pmd(pmd, __pmd(_PAGE_TABLE +			\
+ 		((unsigned long long)page_to_pfn(pte) <<	\
+ 			(unsigned long long) PAGE_SHIFT)))
+@@ -25,18 +45,35 @@
+  */
+ extern pgd_t *pgd_alloc(struct mm_struct *);
+ 
++/*
++ * Page tables are freed by RCU, because other CPUs may be walking them
++ * without a lock. When the last user of an address space is gone nobody is:
++ * the rmap no longer leads here (free_pgtables unlinks the vmas first) and no
++ * CPU runs it or copies from it. Freeing them at once then matters: with
++ * 16 KiB pages a process has some 100 KiB of tables, and several CPUs end
++ * processes much faster than grace periods pass.
++ */
++#define um_free_table(tlb, pt)						\
++do {									\
++	if (IS_ENABLED(CONFIG_UML_HOST_LINOXS) && (tlb)->fullmm &&	\
++	    atomic_read(&(tlb)->mm->mm_users) == 0)			\
++		pagetable_dtor_free(pt);				\
++	else								\
++		tlb_remove_ptdesc((tlb), (pt));				\
++} while (0)
++
+ #define __pte_free_tlb(tlb, pte, address)	\
+-	tlb_remove_ptdesc((tlb), page_ptdesc(pte))
++	um_free_table((tlb), page_ptdesc(pte))
+ 
+ #if CONFIG_PGTABLE_LEVELS > 2
+ 
+ #define __pmd_free_tlb(tlb, pmd, address)	\
+-	tlb_remove_ptdesc((tlb), virt_to_ptdesc(pmd))
++	um_free_table((tlb), virt_to_ptdesc(pmd))
+ 
+ #if CONFIG_PGTABLE_LEVELS > 3
+ 
+ #define __pud_free_tlb(tlb, pud, address)	\
+-	tlb_remove_ptdesc((tlb), virt_to_ptdesc(pud))
++	um_free_table((tlb), virt_to_ptdesc(pud))
+ 
+ #endif
+ #endif
+diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
+index 88ea84343..6925d2e61 100644
+--- a/arch/um/include/asm/pgtable.h
++++ b/arch/um/include/asm/pgtable.h
+@@ -80,13 +80,18 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
+ #define pmd_clear(xp)	do { pmd_val(*(xp)) = _PAGE_NEEDSYNC; } while (0)
+ 
+ #define pmd_needsync(x)   (pmd_val(x) & _PAGE_NEEDSYNC)
+-#define pmd_mkuptodate(x) (pmd_val(x) &= ~_PAGE_NEEDSYNC)
++/*
++ * Clearing "needs sync" must not undo a change another CPU makes at the same
++ * moment: um_tlb_sync runs without page_table_lock. If the entry is no longer
++ * what was synced, it stays marked.
++ */
++#define um_entry_synced(p, old)						\
++	((void)cmpxchg((unsigned long *)(p), (unsigned long)(old),	\
++		       (unsigned long)(old) & ~_PAGE_NEEDSYNC))
+ 
+ #define pud_needsync(x)   (pud_val(x) & _PAGE_NEEDSYNC)
+-#define pud_mkuptodate(x) (pud_val(x) &= ~_PAGE_NEEDSYNC)
+ 
+ #define p4d_needsync(x)   (p4d_val(x) & _PAGE_NEEDSYNC)
+-#define p4d_mkuptodate(x) (p4d_val(x) &= ~_PAGE_NEEDSYNC)
+ 
+ #define pmd_pfn(pmd) (pmd_val(pmd) >> PAGE_SHIFT)
+ #define pmd_page(pmd) phys_to_page(pmd_val(pmd) & PAGE_MASK)
+@@ -203,13 +208,12 @@ static inline pte_t pte_mkneedsync(pte_t pte)
+ 
+ static inline void set_pte(pte_t *pteptr, pte_t pteval)
+ {
+-	pte_copy(*pteptr, pteval);
+-
+ 	/* If it's a swap entry, it needs to be marked _PAGE_NEEDSYNC so
+ 	 * update_pte_range knows to unmap it.
++	 *
++	 * One store: um_tlb_sync reads entries without page_table_lock.
+ 	 */
+-
+-	*pteptr = pte_mkneedsync(*pteptr);
++	WRITE_ONCE(*pteptr, pte_mkneedsync(pteval));
+ }
+ 
+ #define PFN_PTE_SHIFT		PAGE_SHIFT
+@@ -248,6 +252,12 @@ static inline void set_ptes(struct mm_struct *mm, unsigned long addr,
+ 	um_tlb_mark_sync(mm, addr, addr + length);
+ }
+ 
++/*
++ * A fault on an entry that is already fine: another CPU fixed it. Its sync,
++ * or ours on the way back, makes the hardware agree.
++ */
++#define flush_tlb_fix_spurious_fault(vma, address, ptep) do { } while (0)
++
+ #define __HAVE_ARCH_PTE_SAME
+ static inline int pte_same(pte_t pte_a, pte_t pte_b)
+ {
 diff --git a/arch/um/include/asm/processor-generic.h b/arch/um/include/asm/processor-generic.h
 index ee8e398f7..c1477fecf 100644
 --- a/arch/um/include/asm/processor-generic.h
@@ -868,6 +1281,150 @@ index ee8e398f7..c1477fecf 100644
  #define STACK_TOP_MAX	STACK_TOP
  
  /* This decides where the kernel will search for a free chunk of vm
+diff --git a/arch/um/include/asm/tlb.h b/arch/um/include/asm/tlb.h
+index 0422467bd..0afcb6065 100644
+--- a/arch/um/include/asm/tlb.h
++++ b/arch/um/include/asm/tlb.h
+@@ -6,6 +6,35 @@
+ 
+ #include <asm/tlbflush.h>
+ #include <asm/cacheflush.h>
++#ifdef CONFIG_UML_HOST_LINOXS
++/*
++ * When page tables were freed, sync at once: another thread may build new
++ * ones for the same addresses, and then nothing would say that the old
++ * entries still have to go. (At exit the whole address space goes.)
++ */
++struct mmu_gather;
++static void tlb_flush(struct mmu_gather *tlb);
++#define tlb_flush tlb_flush
++#endif
++
+ #include <asm-generic/tlb.h>
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++static inline void tlb_flush(struct mmu_gather *tlb)
++{
++	if (tlb->fullmm || tlb->need_flush_all) {
++		if (atomic_read(&tlb->mm->mm_users))
++			flush_tlb_mm(tlb->mm);
++	} else if (tlb->end) {
++		struct vm_area_struct vma = {
++			.vm_mm = tlb->mm,
++		};
++
++		flush_tlb_range(&vma, tlb->start, tlb->end);
++		if (tlb->freed_tables)
++			um_tlb_sync(tlb->mm);
++	}
++}
++#endif
++
+ #endif
+diff --git a/arch/um/include/asm/tlbflush.h b/arch/um/include/asm/tlbflush.h
+index 13a300994..e1af75d01 100644
+--- a/arch/um/include/asm/tlbflush.h
++++ b/arch/um/include/asm/tlbflush.h
+@@ -32,6 +32,62 @@
+ 
+ extern int um_tlb_sync(struct mm_struct *mm);
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++struct um_cpu_mm {
++	struct mm_struct *user_mm;	/* running programs of this mm */
++	struct mm_struct *access_mm;	/* the kernel copies from or to it */
++} ____cacheline_aligned_in_smp;
++extern struct um_cpu_mm um_cpu_mm[NR_CPUS];
++extern void um_tlb_shootdown(struct mm_struct *mm);
++
++/* From before um_tlb_sync until the vCPU is back; does not sleep between. */
++static inline void um_enter_user_mm(struct mm_struct *mm)
++{
++	WRITE_ONCE(um_cpu_mm[raw_smp_processor_id()].user_mm, mm);
++	smp_mb();	/* pairs with um_tlb_shootdown */
++}
++
++static inline void um_leave_user_mm(void)
++{
++	smp_store_release(&um_cpu_mm[raw_smp_processor_id()].user_mm, NULL);
++}
++
++/*
++ * Around a page table lookup and the use of the page found: the page stays
++ * mapped and allocated until um_user_access_end. No sleeping between. An
++ * interrupt may nest one inside another, hence the saved value.
++ */
++static inline struct mm_struct *um_user_access_begin(struct mm_struct *mm)
++{
++	struct um_cpu_mm *c;
++	struct mm_struct *old;
++
++	preempt_disable();
++	c = &um_cpu_mm[raw_smp_processor_id()];
++	old = c->access_mm;
++	WRITE_ONCE(c->access_mm, mm);
++	smp_mb();	/* pairs with um_tlb_shootdown */
++	return old;
++}
++
++static inline void um_user_access_end(struct mm_struct *old)
++{
++	smp_store_release(&um_cpu_mm[raw_smp_processor_id()].access_mm, old);
++	preempt_enable();
++}
++#else
++static inline void um_tlb_shootdown(struct mm_struct *mm) { }
++static inline struct mm_struct *um_user_access_begin(struct mm_struct *mm)
++{
++	preempt_disable();
++	return NULL;
++}
++static inline void um_user_access_end(struct mm_struct *old)
++{
++	preempt_enable();
++}
++#endif
++
+ extern void flush_tlb_all(void);
+ extern void flush_tlb_mm(struct mm_struct *mm);
+ 
+@@ -39,12 +95,14 @@ static inline void flush_tlb_page(struct vm_area_struct *vma,
+ 				  unsigned long address)
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, address, address + PAGE_SIZE);
++	um_tlb_shootdown(vma->vm_mm);
+ }
+ 
+ static inline void flush_tlb_range(struct vm_area_struct *vma,
+ 				   unsigned long start, unsigned long end)
+ {
+ 	um_tlb_mark_sync(vma->vm_mm, start, end);
++	um_tlb_shootdown(vma->vm_mm);
+ }
+ 
+ static inline void flush_tlb_kernel_range(unsigned long start,
+diff --git a/arch/um/include/shared/smp.h b/arch/um/include/shared/smp.h
+index dbd96fe68..410b708f9 100644
+--- a/arch/um/include/shared/smp.h
++++ b/arch/um/include/shared/smp.h
+@@ -15,7 +15,17 @@ void um_ncpus_init(void);
+  */
+ static inline void um_ncpus_force_up(void) { uml_ncpus = 1; }
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/cpu.h>
++
++/* Asked for constantly (get_current), so read without a call. */
++static inline __attribute__((always_inline)) int uml_curr_cpu(void)
++{
++	return linoxs_this()->cpu;
++}
++#else
+ int uml_curr_cpu(void);
++#endif
+ void uml_start_secondary(void *opaque);
+ void uml_ipi_handler(int vector);
+ 
 diff --git a/arch/um/kernel/Makefile b/arch/um/kernel/Makefile
 index 2e1a1b2d0..cd23af75a 100644
 --- a/arch/um/kernel/Makefile
@@ -944,6 +1501,51 @@ index 96314c31e..e9e2f2469 100644
 +/* No libc in the image under the linoxs host. */
  EXPORT_SYMBOL(syscall);
 +#endif
+diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
+index 680bce4bd..54e2f43da 100644
+--- a/arch/um/kernel/reboot.c
++++ b/arch/um/kernel/reboot.c
+@@ -3,6 +3,8 @@
+  * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  */
+ 
++#include <linux/delay.h>
++#include <linux/smp.h>
+ #include <linux/sched/signal.h>
+ #include <linux/sched/task.h>
+ #include <linux/sched/mm.h>
+@@ -17,7 +19,7 @@
+ void (*pm_power_off)(void);
+ EXPORT_SYMBOL(pm_power_off);
+ 
+-static void kill_off_processes(void)
++static void __maybe_unused kill_off_processes(void)
+ {
+ 	struct task_struct *p;
+ 	int pid;
+@@ -40,7 +42,22 @@ void uml_cleanup(void)
+ {
+ 	kmalloc_ok = 0;
+ 	do_uml_exitcalls();
++#ifdef CONFIG_UML_HOST_LINOXS
++	/*
++	 * The process is about to exit under the other CPUs' feet, so stop
++	 * them; last, because the exit calls may need them (RCU). The VM goes
++	 * with the process: there are no stub processes to kill.
++	 */
++	if (num_online_cpus() > 1) {
++		int tries = 10000;
++
++		smp_send_stop();
++		while (num_online_cpus() > 1 && tries--)
++			udelay(100);
++	}
++#else
+ 	kill_off_processes();
++#endif
+ }
+ 
+ void machine_restart(char * __unused)
 diff --git a/arch/um/kernel/skas/Makefile b/arch/um/kernel/skas/Makefile
 index df602bfee..b080c3d14 100644
 --- a/arch/um/kernel/skas/Makefile
@@ -977,10 +1579,202 @@ index 98b590ee2..ecb594e04 100644
  
  out:
 diff --git a/arch/um/kernel/skas/uaccess.c b/arch/um/kernel/skas/uaccess.c
-index caef1deef..346bd44b7 100644
+index caef1deef..de3c1d839 100644
 --- a/arch/um/kernel/skas/uaccess.c
 +++ b/arch/um/kernel/skas/uaccess.c
-@@ -222,8 +222,11 @@ long strnlen_user(const char __user *str, long len)
+@@ -10,6 +10,7 @@
+ #include <linux/sched.h>
+ #include <asm/current.h>
+ #include <asm/page.h>
++#include <asm/tlbflush.h>
+ #include <kern_util.h>
+ #include <asm/futex.h>
+ #include <os.h>
+@@ -43,96 +44,111 @@ pte_t *virt_to_pte(struct mm_struct *mm, unsigned long addr)
+ 	return pte_offset_kernel(pmd, addr);
+ }
+ 
+-static pte_t *maybe_map(unsigned long virt, int is_write)
++/* The page at virt if the access is allowed as things are, else NULL. Only
++ * between um_user_access_begin and um_user_access_end. */
++static struct page *user_page(struct mm_struct *mm, unsigned long virt,
++			      int is_write)
+ {
+-	pte_t *pte = virt_to_pte(current->mm, virt);
+-	int err, dummy_code;
++	pte_t *ptep = virt_to_pte(mm, virt), pte;
+ 
+-	if ((pte == NULL) || !pte_present(*pte) ||
+-	    (is_write && !pte_write(*pte))) {
+-		err = handle_page_fault(virt, 0, is_write, 1, &dummy_code);
+-		if (err)
+-			return NULL;
+-		pte = virt_to_pte(current->mm, virt);
+-	}
+-	if (!pte_present(*pte))
+-		pte = NULL;
+-
+-	return pte;
++	if (!ptep)
++		return NULL;
++	pte = READ_ONCE(*ptep);
++	if (!pte_present(pte) || !pte_read(pte) ||
++	    (is_write && !(pte_write(pte) && pte_dirty(pte))))
++		return NULL;
++	return pte_page(pte);
+ }
+ 
+-static int do_op_one_page(unsigned long addr, int len, int is_write,
+-		 int (*op)(unsigned long addr, int len, void *arg), void *arg)
++/*
++ * Find the page behind a user address and keep it there: on success the
++ * caller is in a um_user_access section (see asm/tlbflush.h) and must end it
++ * with um_user_access_end(*old). Another CPU may change the page table at any
++ * time, so the entry is read once, inside the section.
++ *
++ * For a write the entry must be dirty as well as writable: otherwise the
++ * kernel would believe the page unchanged and could drop what we write
++ * (MADV_FREE leaves such entries).
++ */
++static struct page *map_user_page(unsigned long virt, int is_write,
++				  struct mm_struct **old)
+ {
++	struct mm_struct *mm = current->mm;
+ 	struct page *page;
+-	pte_t *pte;
+-	int n;
++	int dummy_code;
++
++	if (!mm)
++		return NULL;
++	for (;;) {
++		*old = um_user_access_begin(mm);
++		page = user_page(mm, virt, is_write);
++		if (page)
++			return page;
++		um_user_access_end(*old);
++
++		if (handle_page_fault(virt, 0, is_write, 1, &dummy_code))
++			return NULL;
++	}
++}
+ 
+-	pte = maybe_map(addr, is_write);
+-	if (pte == NULL)
+-		return -1;
++/*
++ * One section (um_user_access_begin) for up to this many pages. Its barrier
++ * waits for all earlier stores, which after a page of copying takes longer
++ * than finding the next page. Other CPUs that unmap something of this mm
++ * wait for the end of the section, so it must not get long.
++ */
++#define PAGES_PER_SECTION	16
+ 
+-	page = pte_page(*pte);
++static long buffer_op(unsigned long addr, int len, int is_write,
++		      int (*op)(unsigned long, int, void *), void *arg)
++{
++	struct mm_struct *mm = current->mm, *old;
++	long remain = len;
++	int dummy_code;
++
++	if (!mm)
++		return remain;
++
++	while (remain > 0) {
++		struct page *page = NULL;
++		int i;
++
++		old = um_user_access_begin(mm);
++		for (i = 0; i < PAGES_PER_SECTION && remain > 0; i++) {
++			unsigned long size = min(PAGE_SIZE - offset_in_page(addr),
++						 (unsigned long) remain);
++			void *p;
++			int n;
++
++			page = user_page(mm, addr, is_write);
++			if (!page)
++				break;
+ #ifdef CONFIG_64BIT
+-	pagefault_disable();
+-	addr = (unsigned long) page_address(page) +
+-		(addr & ~PAGE_MASK);
++			pagefault_disable();
++			p = page_address(page);
+ #else
+-	addr = (unsigned long) kmap_atomic(page) +
+-		(addr & ~PAGE_MASK);
++			p = kmap_atomic(page);
+ #endif
+-	n = (*op)(addr, len, arg);
+-
++			n = (*op)((unsigned long) p + offset_in_page(addr),
++				  size, arg);
+ #ifdef CONFIG_64BIT
+-	pagefault_enable();
++			pagefault_enable();
+ #else
+-	kunmap_atomic((void *)addr);
++			kunmap_atomic(p);
+ #endif
+-
+-	return n;
+-}
+-
+-static long buffer_op(unsigned long addr, int len, int is_write,
+-		      int (*op)(unsigned long, int, void *), void *arg)
+-{
+-	long size, remain, n;
+-
+-	size = min(PAGE_ALIGN(addr) - addr, (unsigned long) len);
+-	remain = len;
+-
+-	n = do_op_one_page(addr, size, is_write, op, arg);
+-	if (n != 0) {
+-		remain = (n < 0 ? remain : 0);
+-		goto out;
+-	}
+-
+-	addr += size;
+-	remain -= size;
+-	if (remain == 0)
+-		goto out;
+-
+-	while (addr < ((addr + remain) & PAGE_MASK)) {
+-		n = do_op_one_page(addr, PAGE_SIZE, is_write, op, arg);
+-		if (n != 0) {
+-			remain = (n < 0 ? remain : 0);
+-			goto out;
++			if (n) {
++				um_user_access_end(old);
++				return n < 0 ? remain : 0;
++			}
++			addr += size;
++			remain -= size;
+ 		}
++		um_user_access_end(old);
+ 
+-		addr += PAGE_SIZE;
+-		remain -= PAGE_SIZE;
++		if (!page && handle_page_fault(addr, 0, is_write, 1, &dummy_code))
++			return remain;
+ 	}
+-	if (remain == 0)
+-		goto out;
+-
+-	n = do_op_one_page(addr, remain, is_write, op, arg);
+-	if (n != 0) {
+-		remain = (n < 0 ? remain : 0);
+-		goto out;
+-	}
+-
+ 	return 0;
+- out:
+-	return remain;
+ }
+ 
+ static int copy_chunk_from_user(unsigned long from, int len, void *arg)
+@@ -222,8 +238,11 @@ long strnlen_user(const char __user *str, long len)
  {
  	int count = 0, n;
  
@@ -993,21 +1787,248 @@ index caef1deef..346bd44b7 100644
  	n = buffer_op((unsigned long) str, len, 0, strnlen_chunk, &count);
  	if (n == 0)
  		return count + 1;
+@@ -250,64 +269,40 @@ EXPORT_SYMBOL(strnlen_user);
+ 
+ int arch_futex_atomic_op_inuser(int op, u32 oparg, int *oval, u32 __user *uaddr)
+ {
+-	int oldval, ret;
+-	struct page *page;
+ 	unsigned long addr = (unsigned long) uaddr;
+-	pte_t *pte;
++	struct mm_struct *old;
++	struct page *page;
++	atomic_t *v;
++	int ret = 0;
+ 
+-	ret = -EFAULT;
+ 	if (!access_ok(uaddr, sizeof(*uaddr)))
+ 		return -EFAULT;
+-	preempt_disable();
+-	pte = maybe_map(addr, 1);
+-	if (pte == NULL)
+-		goto out_inuser;
+-
+-	page = pte_page(*pte);
+-#ifdef CONFIG_64BIT
+-	pagefault_disable();
+-	addr = (unsigned long) page_address(page) +
+-			(((unsigned long) addr) & ~PAGE_MASK);
+-#else
+-	addr = (unsigned long) kmap_atomic(page) +
+-		((unsigned long) addr & ~PAGE_MASK);
+-#endif
+-	uaddr = (u32 *) addr;
+-	oldval = *uaddr;
+-
+-	ret = 0;
++	page = map_user_page(addr, 1, &old);
++	if (!page)
++		return -EFAULT;
++	v = page_address(page) + offset_in_page(addr);
+ 
++	/* Atomic: programs on other CPUs use the same word. */
+ 	switch (op) {
+ 	case FUTEX_OP_SET:
+-		*uaddr = oparg;
++		*oval = atomic_xchg(v, oparg);
+ 		break;
+ 	case FUTEX_OP_ADD:
+-		*uaddr += oparg;
++		*oval = atomic_fetch_add(oparg, v);
+ 		break;
+ 	case FUTEX_OP_OR:
+-		*uaddr |= oparg;
++		*oval = atomic_fetch_or(oparg, v);
+ 		break;
+ 	case FUTEX_OP_ANDN:
+-		*uaddr &= ~oparg;
++		*oval = atomic_fetch_andnot(oparg, v);
+ 		break;
+ 	case FUTEX_OP_XOR:
+-		*uaddr ^= oparg;
++		*oval = atomic_fetch_xor(oparg, v);
+ 		break;
+ 	default:
+ 		ret = -ENOSYS;
+ 	}
+-#ifdef CONFIG_64BIT
+-	pagefault_enable();
+-#else
+-	kunmap_atomic((void *)addr);
+-#endif
+-
+-out_inuser:
+-	preempt_enable();
+-
+-	if (ret == 0)
+-		*oval = oldval;
+-
++	um_user_access_end(old);
+ 	return ret;
+ }
+ EXPORT_SYMBOL(arch_futex_atomic_op_inuser);
+@@ -330,39 +325,20 @@ EXPORT_SYMBOL(arch_futex_atomic_op_inuser);
+ int futex_atomic_cmpxchg_inatomic(u32 *uval, u32 __user *uaddr,
+ 			      u32 oldval, u32 newval)
+ {
++	struct mm_struct *old;
+ 	struct page *page;
+-	pte_t *pte;
+-	int ret = -EFAULT;
++	u32 *p;
+ 
+ 	if (!access_ok(uaddr, sizeof(*uaddr)))
+ 		return -EFAULT;
+ 
+-	preempt_disable();
+-	pte = maybe_map((unsigned long) uaddr, 1);
+-	if (pte == NULL)
+-		goto out_inatomic;
+-
+-	page = pte_page(*pte);
+-#ifdef CONFIG_64BIT
+-	pagefault_disable();
+-	uaddr = page_address(page) + (((unsigned long) uaddr) & ~PAGE_MASK);
+-#else
+-	uaddr = kmap_atomic(page) + ((unsigned long) uaddr & ~PAGE_MASK);
+-#endif
+-
+-	*uval = *uaddr;
+-
+-	ret = cmpxchg(uaddr, oldval, newval);
+-
+-#ifdef CONFIG_64BIT
+-	pagefault_enable();
+-#else
+-	kunmap_atomic(uaddr);
+-#endif
+-	ret = 0;
+-
+-out_inatomic:
+-	preempt_enable();
+-	return ret;
++	page = map_user_page((unsigned long) uaddr, 1, &old);
++	if (!page)
++		return -EFAULT;
++	p = page_address(page) + offset_in_page(uaddr);
++	/* What the compare saw, not what was there a moment before. */
++	*uval = cmpxchg(p, oldval, newval);
++	um_user_access_end(old);
++	return 0;
+ }
+ EXPORT_SYMBOL(futex_atomic_cmpxchg_inatomic);
+diff --git a/arch/um/kernel/smp.c b/arch/um/kernel/smp.c
+index 6890b3bc1..7292a1af3 100644
+--- a/arch/um/kernel/smp.c
++++ b/arch/um/kernel/smp.c
+@@ -21,6 +21,9 @@
+ #include <kern.h>
+ #include <os.h>
+ #include <smp.h>
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/os_linoxs.h>
++#endif
+ 
+ enum {
+ 	UML_IPI_RES = 0,
+@@ -65,7 +68,8 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+ 
+ 	irq_enter();
+ 
+-	if (current->mm)
++	/* linoxs: the signal that brought us here already stops the vCPU */
++	if (!IS_ENABLED(CONFIG_UML_HOST_LINOXS) && current->mm)
+ 		os_alarm_process(current->mm->context.id.pid);
+ 
+ 	switch (vector) {
+@@ -86,8 +90,12 @@ static void ipi_handler(int vector, struct uml_pt_regs *regs)
+ 
+ 	case UML_IPI_STOP:
+ 		set_cpu_online(cpu, false);
++#ifdef CONFIG_UML_HOST_LINOXS
++		os_cpu_park();
++#else
+ 		while (1)
+ 			pause();
++#endif
+ 		break;
+ 
+ 	default:
+@@ -134,12 +142,22 @@ static int start_secondary(void *unused)
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++void __init smp_prepare_boot_cpu(void)
++{
++	linoxs_this()->pcpu_offset = per_cpu_offset(0);
++}
++#endif
++
+ void uml_start_secondary(void *opaque)
+ {
+ 	int cpu = raw_smp_processor_id();
+ 	struct mm_struct *mm = &init_mm;
+ 	struct task_struct *idle;
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++	linoxs_this()->pcpu_offset = per_cpu_offset(cpu);
++#endif
+ 	stack_protections((unsigned long) &cpu_irqstacks[cpu]);
+ 	set_sigstack(&cpu_irqstacks[cpu], THREAD_SIZE);
+ 
+@@ -281,4 +299,8 @@ __uml_setup("ncpus=", uml_ncpus_setup,
+ "    the CONFIG_NR_CPUS option using --showconfig.\n\n"
+ );
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++EXPORT_SYMBOL(linoxs_cpu_tsd_offset);
++#else
+ EXPORT_SYMBOL(uml_curr_cpu);
++#endif
 diff --git a/arch/um/kernel/time.c b/arch/um/kernel/time.c
-index b344a36b4..774ddbba1 100644
+index b344a36b4..2c5cbc17a 100644
 --- a/arch/um/kernel/time.c
 +++ b/arch/um/kernel/time.c
-@@ -23,6 +23,9 @@
+@@ -13,6 +13,7 @@
+ #include <linux/jiffies.h>
+ #include <linux/mm.h>
+ #include <linux/sched.h>
++#include <linux/math64.h>
+ #include <linux/spinlock.h>
+ #include <linux/threads.h>
+ #include <asm/irq.h>
+@@ -23,6 +24,29 @@
  #include <linux/time-internal.h>
  #include <linux/um_timetravel.h>
  #include <shared/init.h>
 +#ifdef CONFIG_UML_HOST_LINOXS
 +#include <linoxs/os_linoxs.h>
 +#endif
++
++#if defined(CONFIG_UML_HOST_LINOXS) && !defined(CONFIG_UML_TIME_TRAVEL_SUPPORT)
++/*
++ * The real time. The generic version counts ticks: in steps of 10 ms the
++ * scheduler cannot tell who used the CPU, and a CPU that reads jiffies just
++ * before another one advances them misses a step and sees two later. Called
++ * from early boot on, first by the boot CPU alone.
++ */
++notrace unsigned long long sched_clock(void)
++{
++	static unsigned long long start __read_mostly;
++	static u32 mult __read_mostly;
++
++	if (unlikely(!mult)) {
++		start = os_counter();
++		mult = div64_u64((u64)NSEC_PER_SEC << 24, os_counter_hz());
++	}
++	return mul_u64_u32_shr(os_counter() - start, mult, 24);
++}
++#endif
  
  #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
  #include <linux/sched/clock.h>
-@@ -901,7 +904,11 @@ static u64 timer_read(struct clocksource *cs)
+@@ -901,7 +925,11 @@ static u64 timer_read(struct clocksource *cs)
  		return time_travel_time / TIMER_MULTIPLIER;
  	}
  
@@ -1019,7 +2040,7 @@ index b344a36b4..774ddbba1 100644
  }
  
  static struct clocksource timer_clocksource = {
-@@ -910,6 +917,10 @@ static struct clocksource timer_clocksource = {
+@@ -910,6 +938,10 @@ static struct clocksource timer_clocksource = {
  	.read		= timer_read,
  	.mask		= CLOCKSOURCE_MASK(64),
  	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
@@ -1030,7 +2051,7 @@ index b344a36b4..774ddbba1 100644
  };
  
  int um_setup_timer(void)
-@@ -944,7 +955,11 @@ static void __init um_timer_init(void)
+@@ -944,7 +976,11 @@ static void __init um_timer_init(void)
  		return;
  	}
  
@@ -1042,6 +2063,378 @@ index b344a36b4..774ddbba1 100644
  	if (err) {
  		printk(KERN_ERR "clocksource_register_hz returned %d\n", err);
  		return;
+diff --git a/arch/um/kernel/tlb.c b/arch/um/kernel/tlb.c
+index 1f175716b..35d04732d 100644
+--- a/arch/um/kernel/tlb.c
++++ b/arch/um/kernel/tlb.c
+@@ -3,6 +3,7 @@
+  * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+  */
+ 
++#include <linux/cacheflush.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
+ #include <linux/sched/signal.h>
+@@ -14,9 +15,13 @@
+ #include <os.h>
+ #include <skas.h>
+ #include <kern_util.h>
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/os_linoxs.h>
++#endif
+ 
+ struct vm_ops {
+ 	struct mm_id *mm_idp;
++	bool user;
+ 
+ 	int (*mmap)(struct mm_id *mm_idp,
+ 		    unsigned long virt, unsigned long len, int prot,
+@@ -47,44 +52,73 @@ void report_enomem(void)
+ 			"vm.max_map_count has been reached.\n");
+ }
+ 
++/* Code in this page was written since it was last mapped executable? Then
++ * make instruction fetch see it, as arch/arm64's __sync_icache_dcache. */
++static void sync_icache(unsigned long phys)
++{
++#ifdef CONFIG_UML_HOST_LINOXS
++	struct folio *folio;
++
++	if (!pfn_valid(PFN_DOWN(phys)))
++		return;
++	folio = page_folio(pfn_to_page(PFN_DOWN(phys)));
++	if (!test_bit(PG_dcache_clean, &folio->flags.f)) {
++		os_icache_sync(folio_address(folio), folio_size(folio));
++		set_bit(PG_dcache_clean, &folio->flags.f);
++	}
++#endif
++}
++
++#ifdef CONFIG_UML_HOST_LINOXS
++void flush_icache_user_page(struct vm_area_struct *vma, struct page *page,
++			    unsigned long addr, int len)
++{
++	os_icache_sync(page_address(page) + offset_in_page(addr), len);
++}
++EXPORT_SYMBOL_GPL(flush_icache_user_page);
++#endif
++
+ static inline int update_pte_range(pmd_t *pmd, unsigned long addr,
+ 				   unsigned long end,
+ 				   struct vm_ops *ops)
+ {
+-	pte_t *pte;
++	pte_t *ptep, pte;
+ 	int ret = 0;
+ 
+-	pte = pte_offset_kernel(pmd, addr);
++	ptep = pte_offset_kernel(pmd, addr);
+ 	do {
+-		if (!pte_needsync(*pte))
++		pte = READ_ONCE(*ptep);
++		if (!pte_needsync(pte))
+ 			continue;
+ 
+-		if (pte_present(*pte)) {
++		if (pte_present(pte)) {
+ 			__u64 offset;
+-			unsigned long phys = pte_val(*pte) & PAGE_MASK;
++			unsigned long phys = pte_val(pte) & PAGE_MASK;
+ 			int fd = phys_mapping(phys, &offset);
+ 			int r, w, x, prot;
+ 
+-			r = pte_read(*pte);
+-			w = pte_write(*pte);
+-			x = pte_exec(*pte);
+-			if (!pte_young(*pte)) {
++			r = pte_read(pte);
++			w = pte_write(pte);
++			x = pte_exec(pte);
++			if (!pte_young(pte)) {
+ 				r = 0;
+ 				w = 0;
+-			} else if (!pte_dirty(*pte))
++			} else if (!pte_dirty(pte))
+ 				w = 0;
+ 
+ 			prot = (r ? UM_PROT_READ : 0) |
+ 			       (w ? UM_PROT_WRITE : 0) |
+ 			       (x ? UM_PROT_EXEC : 0);
+ 
++			if (x && ops->user)
++				sync_icache(phys);
+ 			ret = ops->mmap(ops->mm_idp, addr, PAGE_SIZE,
+ 					prot, fd, offset);
+ 		} else
+ 			ret = ops->unmap(ops->mm_idp, addr, PAGE_SIZE);
+ 
+-		*pte = pte_mkuptodate(*pte);
+-	} while (pte++, addr += PAGE_SIZE, ((addr < end) && !ret));
++		um_entry_synced(ptep, pte_val(pte));
++	} while (ptep++, addr += PAGE_SIZE, ((addr < end) && !ret));
+ 	return ret;
+ }
+ 
+@@ -99,11 +133,12 @@ static inline int update_pmd_range(pud_t *pud, unsigned long addr,
+ 	pmd = pmd_offset(pud, addr);
+ 	do {
+ 		next = pmd_addr_end(addr, end);
+-		if (!pmd_present(*pmd)) {
+-			if (pmd_needsync(*pmd)) {
++		pmd_t pmdv = READ_ONCE(*pmd);
++		if (!pmd_present(pmdv)) {
++			if (pmd_needsync(pmdv)) {
+ 				ret = ops->unmap(ops->mm_idp, addr,
+ 						 next - addr);
+-				pmd_mkuptodate(*pmd);
++				um_entry_synced(pmd, pmd_val(pmdv));
+ 			}
+ 		}
+ 		else ret = update_pte_range(pmd, addr, next, ops);
+@@ -122,11 +157,12 @@ static inline int update_pud_range(p4d_t *p4d, unsigned long addr,
+ 	pud = pud_offset(p4d, addr);
+ 	do {
+ 		next = pud_addr_end(addr, end);
+-		if (!pud_present(*pud)) {
+-			if (pud_needsync(*pud)) {
++		pud_t pudv = READ_ONCE(*pud);
++		if (!pud_present(pudv)) {
++			if (pud_needsync(pudv)) {
+ 				ret = ops->unmap(ops->mm_idp, addr,
+ 						 next - addr);
+-				pud_mkuptodate(*pud);
++				um_entry_synced(pud, pud_val(pudv));
+ 			}
+ 		}
+ 		else ret = update_pmd_range(pud, addr, next, ops);
+@@ -145,11 +181,12 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+ 	p4d = p4d_offset(pgd, addr);
+ 	do {
+ 		next = p4d_addr_end(addr, end);
+-		if (!p4d_present(*p4d)) {
+-			if (p4d_needsync(*p4d)) {
++		p4d_t p4dv = READ_ONCE(*p4d);
++		if (!p4d_present(p4dv)) {
++			if (p4d_needsync(p4dv)) {
+ 				ret = ops->unmap(ops->mm_idp, addr,
+ 						 next - addr);
+-				p4d_mkuptodate(*p4d);
++				um_entry_synced(p4d, p4d_val(p4dv));
+ 			}
+ 		} else
+ 			ret = update_pud_range(p4d, addr, next, ops);
+@@ -157,6 +194,62 @@ static inline int update_p4d_range(pgd_t *pgd, unsigned long addr,
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++/*
++ * Several CPUs (linoxs decision 0009). A CPU is "in user space" for an mm
++ * from before it syncs until it is back from the VM, and "accessing" it while
++ * the kernel copies to or from a page it looked up in the mm's page table.
++ */
++struct um_cpu_mm um_cpu_mm[NR_CPUS];
++
++static bool mm_running_elsewhere(struct mm_struct *mm)
++{
++	int cpu, me = raw_smp_processor_id();
++
++	for_each_online_cpu(cpu)
++		if (cpu != me && READ_ONCE(um_cpu_mm[cpu].user_mm) == mm)
++			return true;
++	return false;
++}
++
++/*
++ * After the page table changed and the range was marked: on return no other
++ * CPU uses what was there before. Often called with page_table_lock held.
++ */
++void um_tlb_shootdown(struct mm_struct *mm)
++{
++	int cpu, me;
++
++	/* Nobody else can be using our own mm: sync on the way to user space */
++	if (mm == current->mm && atomic_read(&mm->mm_users) == 1)
++		return;
++
++	preempt_disable();
++	me = raw_smp_processor_id();
++
++	/* Pairs with the barriers in um_enter_user_mm, um_user_access_begin:
++	 * either they see the change, or we see them. */
++	smp_mb();
++	if (mm_running_elsewhere(mm))
++		um_tlb_sync(mm);
++	for_each_online_cpu(cpu)
++		if (cpu != me)
++			while (smp_load_acquire(&um_cpu_mm[cpu].access_mm) == mm)
++				cpu_relax();
++	preempt_enable();
++}
++EXPORT_SYMBOL(um_tlb_shootdown);
++#endif
++
++/*
++ * Bring the process's real page tables (or the kernel's mappings) up to date
++ * with the marked range.
++ *
++ * Does not take page_table_lock, as um_tlb_shootdown may hold it. Instead:
++ * sync_tlb_lock keeps syncs of one mm apart; an entry that changes under us
++ * stays marked, and whoever changed it marks the range and syncs after us;
++ * page tables are freed by RCU, which the irq-off section holds off.
++ */
+ int um_tlb_sync(struct mm_struct *mm)
+ {
+ 	pgd_t *pgd;
+@@ -164,13 +257,21 @@ int um_tlb_sync(struct mm_struct *mm)
+ 	unsigned long addr, next;
+ 	int ret = 0;
+ 
+-	guard(spinlock_irqsave)(&mm->page_table_lock);
++	/*
++	 * Without the lock: every return to user space comes here. The range
++	 * is cleared last, so zero means that earlier changes are done, on
++	 * every CPU.
++	 */
++	if (smp_load_acquire(&mm->context.sync_tlb_range_to) == 0)
++		return 0;
++
+ 	guard(spinlock_irqsave)(&mm->context.sync_tlb_lock);
+ 
+ 	if (mm->context.sync_tlb_range_to == 0)
+ 		return 0;
+ 
+ 	ops.mm_idp = &mm->context.id;
++	ops.user = mm != &init_mm;
+ 	if (mm == &init_mm) {
+ 		ops.mmap = kern_map;
+ 		ops.unmap = kern_unmap;
+@@ -183,11 +284,12 @@ int um_tlb_sync(struct mm_struct *mm)
+ 	pgd = pgd_offset(mm, addr);
+ 	do {
+ 		next = pgd_addr_end(addr, mm->context.sync_tlb_range_to);
+-		if (!pgd_present(*pgd)) {
+-			if (pgd_needsync(*pgd)) {
++		pgd_t pgdv = READ_ONCE(*pgd);
++		if (!pgd_present(pgdv)) {
++			if (pgd_needsync(pgdv)) {
+ 				ret = ops.unmap(ops.mm_idp, addr,
+ 						next - addr);
+-				pgd_mkuptodate(*pgd);
++				um_entry_synced(pgd, pgd_val(pgdv));
+ 			}
+ 		} else
+ 			ret = update_p4d_range(pgd, addr, next, &ops);
+@@ -197,8 +299,15 @@ int um_tlb_sync(struct mm_struct *mm)
+ 	if (ret == -ENOMEM)
+ 		report_enomem();
+ 
++#ifdef CONFIG_UML_HOST_LINOXS
++	if (mm != &init_mm) {
++		smp_mb();
++		os_vm_flush(mm->context.id.pid, mm_running_elsewhere(mm));
++	}
++#endif
++
+ 	mm->context.sync_tlb_range_from = 0;
+-	mm->context.sync_tlb_range_to = 0;
++	smp_store_release(&mm->context.sync_tlb_range_to, 0);
+ 
+ 	return ret;
+ }
+@@ -209,7 +318,7 @@ void flush_tlb_all(void)
+ 	 * Don't bother flushing if this address space is about to be
+ 	 * destroyed.
+ 	 */
+-	if (atomic_read(&current->mm->mm_users) == 0)
++	if (!current->mm || atomic_read(&current->mm->mm_users) == 0)
+ 		return;
+ 
+ 	flush_tlb_mm(current->mm);
+@@ -222,4 +331,5 @@ void flush_tlb_mm(struct mm_struct *mm)
+ 
+ 	for_each_vma(vmi, vma)
+ 		um_tlb_mark_sync(mm, vma->vm_start, vma->vm_end);
++	um_tlb_shootdown(mm);
+ }
+diff --git a/arch/um/kernel/trap.c b/arch/um/kernel/trap.c
+index bb764525e..3637cdb11 100644
+--- a/arch/um/kernel/trap.c
++++ b/arch/um/kernel/trap.c
+@@ -403,8 +403,7 @@ int handle_page_fault(unsigned long address, unsigned long ip,
+ {
+ 	struct mm_struct *mm = current->mm;
+ 	struct vm_area_struct *vma;
+-	pmd_t *pmd;
+-	pte_t *pte;
++	vm_fault_t fault;
+ 	int err = -EFAULT;
+ 	unsigned int flags = FAULT_FLAG_DEFAULT;
+ 
+@@ -435,38 +434,37 @@ int handle_page_fault(unsigned long address, unsigned long ip,
+ 			goto out;
+ 	}
+ 
+-	do {
+-		vm_fault_t fault;
+-
+-		fault = handle_mm_fault(vma, address, flags, NULL);
++	fault = handle_mm_fault(vma, address, flags, NULL);
+ 
+-		if ((fault & VM_FAULT_RETRY) && fatal_signal_pending(current))
+-			goto out_nosemaphore;
++	if ((fault & VM_FAULT_RETRY) && fatal_signal_pending(current))
++		goto out_nosemaphore;
+ 
+-		/* The fault is fully completed (including releasing mmap lock) */
+-		if (fault & VM_FAULT_COMPLETED)
+-			return 0;
++	/* The fault is fully completed (including releasing mmap lock) */
++	if (fault & VM_FAULT_COMPLETED)
++		return 0;
+ 
+-		if (unlikely(fault & VM_FAULT_ERROR)) {
+-			if (fault & VM_FAULT_OOM) {
+-				goto out_of_memory;
+-			} else if (fault & VM_FAULT_SIGSEGV) {
+-				goto out;
+-			} else if (fault & VM_FAULT_SIGBUS) {
+-				err = -EACCES;
+-				goto out;
+-			}
+-			BUG();
++	if (unlikely(fault & VM_FAULT_ERROR)) {
++		if (fault & VM_FAULT_OOM) {
++			goto out_of_memory;
++		} else if (fault & VM_FAULT_SIGSEGV) {
++			goto out;
++		} else if (fault & VM_FAULT_SIGBUS) {
++			err = -EACCES;
++			goto out;
+ 		}
+-		if (fault & VM_FAULT_RETRY) {
+-			flags |= FAULT_FLAG_TRIED;
++		BUG();
++	}
++	if (fault & VM_FAULT_RETRY) {
++		flags |= FAULT_FLAG_TRIED;
+ 
+-			goto retry;
+-		}
++		goto retry;
++	}
+ 
+-		pmd = pmd_off(mm, address);
+-		pte = pte_offset_kernel(pmd, address);
+-	} while (!pte_present(*pte));
++	/*
++	 * Not "until the entry is there": another CPU may have taken it, or
++	 * the page table itself, away again by now. Whoever needs the page
++	 * looks again and comes back.
++	 */
+ 	err = 0;
+ 
+ 	/*
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
 index a7098d59a..e80cbcf2a 100644
 --- a/arch/um/kernel/um_arch.c

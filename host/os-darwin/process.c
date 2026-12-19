@@ -173,7 +173,17 @@ int helper_wait(int pid)
 
 struct os_helper_thread {
 	pthread_t handle;
+	void *(*routine)(void *);
+	void *arg;
 };
+
+static void *helper_thread(void *arg)
+{
+	struct os_helper_thread *td = arg;
+
+	linoxs_helper_thread_init();
+	return td->routine(td->arg);
+}
 
 int os_run_helper_thread(struct os_helper_thread **td_out,
 			 void *(*routine)(void *), void *arg)
@@ -193,7 +203,9 @@ int os_run_helper_thread(struct os_helper_thread **td_out,
 	 * ever delivered to it; routine may then narrow the mask itself. */
 	sigfillset(&all);
 	pthread_sigmask(SIG_SETMASK, &all, &old);
-	err = pthread_create(&td->handle, NULL, routine, arg);
+	td->routine = routine;
+	td->arg = arg;
+	err = pthread_create(&td->handle, NULL, helper_thread, td);
 	pthread_sigmask(SIG_SETMASK, &old, NULL);
 
 	if (err) {

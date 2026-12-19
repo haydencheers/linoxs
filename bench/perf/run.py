@@ -3,10 +3,12 @@
 """run.py [--check] [--rounds N] [--sides a,b] [--tests x,y] OUT.jsonl
 
 Performance of the same image and the same tests under
-  linoxs        1 CPU (it has no more yet, M7)
-  container1    Apple container with 1 CPU: the like-for-like comparison
+  linoxs1       linoxs with 1 CPU
+  linoxs4       linoxs with 4 CPUs
+  container1    Apple container with 1 CPU
   container4    Apple container with 4 CPUs
   carrick       uses as many Mac threads as the program has
+  linoxs        only if asked for: no --cpus option, for versions before M7
 all with 4 GB of memory where it can be set.
 
 Measuring runs one thing at a time, every round visits every side, and the
@@ -21,7 +23,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 os.chdir(ROOT)
 T = ROOT + "/build/perf/t"
 IMAGE = "linoxs-perf:1"
-SIDES = ["linoxs", "container1", "container4", "carrick"]
+SIDES = ["linoxs1", "linoxs4", "container1", "container4", "carrick"]
 GUEST = ["micro", "disk_image", "disk_mac", "tree", "netloop", "nginx", "apache", "java", "python", "node", "redis", "postgres", "build"]
 TESTS = ["start"] + GUEST + ["netmac", "webmac"]
 CARRICK = os.environ.get("CARRICK", ROOT + "/build/carrick/target/release/carrick")
@@ -43,8 +45,9 @@ def prepare():
 
 def command(side, name, mac, port, args):
     vols = ["-v", T + ":/t:ro"] + (["-v", mac + ":/mac"] if mac else [])
-    if side == "linoxs":
-        return [os.environ.get("LINOXS", "build/host/linoxs"), "run", "-m", "4G", *vols,
+    if side.startswith("linoxs"):	# linoxs4: --cpus 4; linoxs: no option, for versions without it
+        return [os.environ.get("LINOXS", "build/host/linoxs"), "run", "-m", "4G",
+                *(["--cpus", side[6:]] if side[6:] else []), *vols,
                 *(["-p", f"127.0.0.1:{port}:9000"] if port else []), "--image", IMAGE, *args]
     if side == "carrick":
         return [CARRICK, "run", "--rm", "--name", name, *vols, IMAGE, *args]	# host networking: port 9000 is the Mac's
@@ -102,7 +105,7 @@ def one(side, test):
             t.append((time.perf_counter() - s) * 1e3)
         return {"start_true": [sorted(t)[1], "ms", "down"]}, None
     if test in ("netmac", "webmac"):
-        port = GUEST_PORT if side == "carrick" else 20000 + SIDES.index(side) * 10 + (test == "webmac")
+        port = GUEST_PORT if side == "carrick" else 20000 + (SIDES + ["linoxs"]).index(side) * 10 + (test == "webmac")
         p = start(side, name, ["bash", "/t/" + ("netserve.sh" if test == "netmac" else "webserve.sh")], port=port)
         try:
             if test == "netmac":

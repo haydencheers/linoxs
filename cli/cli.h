@@ -18,7 +18,7 @@ struct list {
 /* The options of run and create; a later one replaces or adds to an earlier. */
 struct opts {
 	struct list vols, env, env_files, ports;
-	const char *mem, *root, *workdir, *user, *entrypoint, *image, *disk, *size;
+	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size;
 	int no_cwd, debug, no_net, rm;
 };
 
@@ -41,7 +41,7 @@ int parse(struct opts *o, int argc, char **argv);
 /* Check -v options and make their host paths absolute. */
 void volumes(const struct list *vols, struct list *out);
 /* The start of every kernel command line: memory and initramfs. */
-void kernel_words(struct buf *cmd, const char *mem);
+void kernel_words(struct buf *cmd, const char *mem, const char *cpus);
 /* Start the network helper, then become linoxs-vm. KEEPER: our fds 0 and 1
  * are a keeper's channel, which the helper must not hold. */
 void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((noreturn));

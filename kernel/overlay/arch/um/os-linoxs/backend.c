@@ -12,10 +12,15 @@
  */
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/limits.h>
+#include <linux/mutex.h>
 #include <linux/panic.h>
 #include <linux/printk.h>
+#include <linux/rcupdate.h>
 #include <linux/signal.h>
+#include <linux/sched.h>
 #include <linux/stddef.h>
+#include <asm/tlbflush.h>
 #include <as-layout.h>
 #include <kern_util.h>
 #include <mem.h>
@@ -31,18 +36,22 @@ static int vm_ready;
 
 int start_userspace(struct mm_id *mm_id)
 {
+	static DEFINE_MUTEX(init_lock);
 	int id, err;
 
-	if (!vm_ready) {
-		unsigned long long offset;
-		int fd = phys_mapping(0, &offset);
+	if (!smp_load_acquire(&vm_ready)) {
+		guard(mutex)(&init_lock);
+		if (!vm_ready) {
+			unsigned long long offset;
+			int fd = phys_mapping(0, &offset);
 
-		err = os_vm_init(fd, physmem_size);
-		if (err) {
-			printk(KERN_ERR "linoxs: creating the VM failed: %d\n", err);
-			return err;
+			err = os_vm_init(fd, physmem_size);
+			if (err) {
+				printk(KERN_ERR "linoxs: creating the VM failed: %d\n", err);
+				return err;
+			}
+			smp_store_release(&vm_ready, 1);
 		}
-		vm_ready = 1;
 	}
 	id = os_vm_as_create();
 	if (id < 0)
@@ -85,9 +94,21 @@ void userspace(struct uml_pt_regs *regs)
 	while (1) {
 		struct mm_id *mm_id = current_mm_id();
 
+		/*
+		 * The way to user space holds no RCU reference: say so each
+		 * time. Otherwise a CPU busy with system calls is only seen
+		 * to be quiescent when a tick happens to hit user code, and
+		 * memory freed by RCU (page tables) piles up meanwhile.
+		 */
+		rcu_note_context_switch(false);
+
+		/* Other CPUs changing this address space look at this to
+		 * see whom they affect; no sleeping until we left. */
+		um_enter_user_mm(current->mm);
 		current_mm_sync();
 
 		sig = os_vm_run(mm_id->pid, regs);
+		um_leave_user_mm();
 		if (sig < 0) {
 			printk(KERN_ERR "%s - os_vm_run failed: %d\n", __func__, sig);
 			fatal_sigsegv();
@@ -148,9 +169,11 @@ void syscall_stub_dump_error(struct mm_id *mm_idp)
 {
 }
 
+/* trap.c asks how many more pages it may map along with one that faulted;
+ * there is no batch to fill here, so as many as it likes. */
 int syscall_stub_free_slots(struct mm_id *mm_idp)
 {
-	return 0;
+	return INT_MAX;
 }
 
 int is_skas_winch(int pid, int fd, void *data)

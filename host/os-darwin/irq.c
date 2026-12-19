@@ -15,7 +15,7 @@
  *     one host thread ("irq thread") waits on it. A kqueue fd is readable
  *     while it has pending events, and with EV_CLEAR the watcher fires again
  *     each time a new event is queued, not continuously;
- *   - each time it fires, the irq thread sends SIGIO to the kernel's thread.
+ *   - each time it fires, the irq thread sends SIGIO to CPU 0's thread.
  *     From there on the path is UML's: sig_handler -> sigio_handler ->
  *     os_waiting_for_events_epoll (a zero-timeout kevent on the irq kq).
  *
@@ -37,7 +37,8 @@
 
 static int irq_kq = -1;		/* the kernel's "epoll" set */
 static int watch_kq = -1;	/* watched by the irq thread */
-static struct kevent events[MAX_EVENTS];
+/* Per thread: a CPU other than 0 may replay a deferred SIGIO. */
+static _Thread_local struct kevent events[MAX_EVENTS];
 
 int os_event_mask(int irq_type)
 {
@@ -63,7 +64,7 @@ static void *irq_thread(void *unused)
 			return NULL;
 		}
 		if (n == 1)
-			pthread_kill(linoxs_cpu_thread, SIGIO);
+			pthread_kill(linoxs_cpu_threads[0], SIGIO);
 	}
 }
 

@@ -20,13 +20,13 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 6  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz
+VERSION = 7  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
     "host": "host (Darwin port of os-Linux)",
     "kernel": "kernel (already kernel code)",
-    "smp": "omitted (CONFIG_SMP=n)",
+    "smp": "omitted (the host records pending IPIs itself)",
     "none": "omitted (declared, never defined)",
 }
 # skas functions split: kernel-thread mechanics stay in the kernel (they only
@@ -72,13 +72,15 @@ EXTRA = [
     # mm_id->pid holds the address-space id, so os_kill_ptraced_process
     # destroys one and os_alarm_process kicks the running vCPU.
     ("os_vm_init", "int os_vm_init(int phys_fd, unsigned long long phys_size);",
-     "create the VM and vCPU (on the calling thread, which must be the one that runs it), map the physmem file as guest RAM; 0 or -errno; idempotent"),
+     "create the VM (each CPU's vCPU is made on its own thread at first use), map the physmem file as guest RAM; 0 or -errno; idempotent"),
     ("os_vm_as_create", "int os_vm_as_create(void);",
      "new empty user address space; its id (>= 2) or -errno"),
     ("os_vm_map", "int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);",
      "map [virt, virt+len) to physmem offset phys with UM_PROT_* bits (0 = no access), replacing what was there; 0 or -errno"),
     ("os_vm_unmap", "int os_vm_unmap(int id, unsigned long virt, unsigned long len);",
      "remove mappings in [virt, virt+len); 0 or -errno"),
+    ("os_vm_flush", "int os_vm_flush(int id, int others);",
+     "after a batch of os_vm_map/os_vm_unmap: others = another CPU runs this address space now, so drop the old translations on every CPU before returning; else this CPU drops them on its next entry and the others when they next run it; 0 or -errno"),
     ("os_vm_run", "int os_vm_run(int id, struct uml_pt_regs *regs);",
      "run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno"),
     # hostfs (fs/hostfs/hostfs_user.c moved to the host, M4): the kernel
@@ -126,6 +128,13 @@ EXTRA = [
      "the value CNTVCT_EL0 has at EL0 in the VM: mach_absolute_time, which stops while the machine sleeps"),
     ("os_counter_hz", "unsigned long long os_counter_hz(void);",
      "its frequency"),
+    # Several CPUs (decision 0009)
+    ("os_cpu_tsd_offset", "unsigned long os_cpu_tsd_offset(void);",
+     "offset from TPIDRRO_EL0 (low 3 bits cleared) of the word holding the address of the calling thread's struct linoxs_cpu"),
+    ("os_cpu_park", "void os_cpu_park(void) __attribute__((noreturn));",
+     "stop this CPU's thread for good (machine stop)"),
+    ("os_icache_sync", "void os_icache_sync(void *addr, unsigned long len);",
+     "make code written at addr visible to instruction fetch on every CPU"),
 ]
 
 
@@ -252,6 +261,19 @@ struct linoxs_sigctx {{
  * struct termios is 72 bytes, Linux's 60). */
 #define OS_TTY_STATE_SIZE 128
 
+/*
+ * One per CPU (a host thread), in host memory; a pthread key of the thread
+ * holds its address, so both sides find it without a call (decision 0009).
+ * Only the CPU's own thread and its signal handlers use it.
+ */
+struct linoxs_cpu {{
+	int cpu;			/* the kernel's CPU number */
+	int irqs_on;			/* UML's signals_enabled */
+	unsigned int irqs_pending;	/* came while off; replayed by unblock_signals */
+	int pad;
+	unsigned long pcpu_offset;	/* the kernel's: __my_cpu_offset */
+}};
+
 struct linoxs_downcalls {{
 	long version;
 {chr(10).join(down)}
@@ -287,7 +309,7 @@ typedef int (*linoxs_kernel_entry_fn)(const struct linoxs_downcalls *down,
     for line in down:
         m = re.match(r"\t(.*?)\(\*(\w+)\)\((.*)\);", line)
         ret, name, args = m.group(1).strip(), m.group(2), m.group(3)
-        attr = " __attribute__((noreturn))" if name in ("os_dump_core", "os_exit") else ""
+        attr = " __attribute__((noreturn))" if name in ("os_dump_core", "os_exit", "os_cpu_park") else ""
         host_funcs.append((name, f"{ret} {name}({args}){attr}"))
     gdir = os.path.join(root, "host", "os-darwin", "gen")
     os.makedirs(gdir, exist_ok=True)

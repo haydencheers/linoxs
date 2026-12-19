@@ -201,6 +201,7 @@ static void check_timer(void)
 	long long t0, t1;
 
 	timer_set_signal_handler();
+	CHECK(os_timer_create() == 0, "the timer thread starts");
 	unblock_signals();
 	t0 = os_nsecs();
 	os_timer_one_shot(0, 20 * 1000000ULL);
@@ -226,8 +227,7 @@ static void check_timer(void)
 int main(void)
 {
 	linoxs_up = &mock;
-	linoxs_cpu_thread = pthread_self();
-	(void)um_get_signals();
+	linoxs_smp_init();
 	if (linoxs_irq_init())
 		return 1;
 

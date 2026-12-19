@@ -615,6 +615,26 @@ __attribute__((weak)) int get_pty(void)
 	missing("get_pty");
 }
 
+__attribute__((weak)) void os_init_smp(void)
+{
+	missing("os_init_smp");
+}
+
+__attribute__((weak)) int os_start_cpu_thread(int cpu)
+{
+	missing("os_start_cpu_thread");
+}
+
+__attribute__((weak)) void os_start_secondary(void *arg, void *switch_buf)
+{
+	missing("os_start_secondary");
+}
+
+__attribute__((weak)) int os_send_ipi(int cpu, int vector)
+{
+	missing("os_send_ipi");
+}
+
 __attribute__((weak)) int os_isatty(int fd)
 {
 	missing("os_isatty");
@@ -678,6 +698,11 @@ __attribute__((weak)) int os_vm_map(int id, unsigned long virt, unsigned long le
 __attribute__((weak)) int os_vm_unmap(int id, unsigned long virt, unsigned long len)
 {
 	missing("os_vm_unmap");
+}
+
+__attribute__((weak)) int os_vm_flush(int id, int others)
+{
+	missing("os_vm_flush");
 }
 
 __attribute__((weak)) int os_vm_run(int id, struct uml_pt_regs *regs)
@@ -838,5 +863,20 @@ __attribute__((weak)) unsigned long long os_counter(void)
 __attribute__((weak)) unsigned long long os_counter_hz(void)
 {
 	missing("os_counter_hz");
+}
+
+__attribute__((weak)) unsigned long os_cpu_tsd_offset(void)
+{
+	missing("os_cpu_tsd_offset");
+}
+
+__attribute__((weak)) void os_cpu_park(void) __attribute__((noreturn))
+{
+	missing("os_cpu_park");
+}
+
+__attribute__((weak)) void os_icache_sync(void *addr, unsigned long len)
+{
+	missing("os_icache_sync");
 }
 

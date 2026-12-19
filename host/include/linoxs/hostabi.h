@@ -18,7 +18,7 @@
 #ifndef LINOXS_HOSTABI_H
 #define LINOXS_HOSTABI_H
 
-#define LINOXS_HOSTABI_VERSION 6
+#define LINOXS_HOSTABI_VERSION 7
 
 /* Types from arch/um/include/shared; the host build provides the same
  * definitions (host/include/linoxs/um_types.h). */
@@ -44,6 +44,19 @@ struct linoxs_sigctx {
 /* Size of the opaque buffer for os_tty_save/os_tty_restore (Darwin's
  * struct termios is 72 bytes, Linux's 60). */
 #define OS_TTY_STATE_SIZE 128
+
+/*
+ * One per CPU (a host thread), in host memory; a pthread key of the thread
+ * holds its address, so both sides find it without a call (decision 0009).
+ * Only the CPU's own thread and its signal handlers use it.
+ */
+struct linoxs_cpu {
+	int cpu;			/* the kernel's CPU number */
+	int irqs_on;			/* UML's signals_enabled */
+	unsigned int irqs_pending;	/* came while off; replayed by unblock_signals */
+	int pad;
+	unsigned long pcpu_offset;	/* the kernel's: __my_cpu_offset */
+};
 
 struct linoxs_downcalls {
 	long version;
@@ -167,6 +180,10 @@ struct linoxs_downcalls {
 	int (*__add_sigio_fd)(int fd);
 	int (*__ignore_sigio_fd)(int fd);
 	int (*get_pty)(void);
+	void (*os_init_smp)(void);
+	int (*os_start_cpu_thread)(int cpu);
+	void (*os_start_secondary)(void *arg, void *switch_buf);
+	int (*os_send_ipi)(int cpu, int vector);
 	int (*os_isatty)(int fd);
 	int (*os_window_size)(int fd, int *rows_out, int *cols_out);
 	int (*os_tty_save)(int fd, void *buf, int len);
@@ -180,6 +197,7 @@ struct linoxs_downcalls {
 	int (*os_vm_as_create)(void);
 	int (*os_vm_map)(int id, unsigned long virt, unsigned long len, int prot, unsigned long long phys);
 	int (*os_vm_unmap)(int id, unsigned long virt, unsigned long len);
+	int (*os_vm_flush)(int id, int others);
 	int (*os_vm_run)(int id, struct uml_pt_regs *regs);
 	int (*stat_file)(const char *path, struct hostfs_stat *p, int fd);
 	int (*access_file)(char *path, int r, int w, int x);
@@ -212,6 +230,9 @@ struct linoxs_downcalls {
 	unsigned long (*os_cpu_hwcap)(void);
 	unsigned long long (*os_counter)(void);
 	unsigned long long (*os_counter_hz)(void);
+	unsigned long (*os_cpu_tsd_offset)(void);
+	void (*os_cpu_park)(void);
+	void (*os_icache_sync)(void *addr, unsigned long len);
 };
 
 struct linoxs_upcalls {
@@ -249,10 +270,12 @@ struct linoxs_upcalls {
 	void (*uml_cleanup)(void);
 	int *uml_exitcode;
 	void (*uml_finishsetup)(void);
+	void (*uml_ipi_handler)(int vector);
 	void * (*uml_kmalloc)(int size, int flags);
 	int (*uml_need_resched)(void);
 	unsigned long *uml_physmem;
 	void (*uml_pm_wake)(void);
+	void (*uml_start_secondary)(void *opaque);
 	void (*unblock_signals_trace)(void);
 	void (*vfree)(const void *p);
 	void * (*vmalloc_noprof)(unsigned long size);
@@ -260,9 +283,9 @@ struct linoxs_upcalls {
 };
 
 /* Both sides must agree on layout: every member is pointer-sized. */
-_Static_assert(sizeof(struct linoxs_downcalls) == 1328,
+_Static_assert(sizeof(struct linoxs_downcalls) == 1392,
 	       "linoxs_downcalls layout");
-_Static_assert(sizeof(struct linoxs_upcalls) == 336,
+_Static_assert(sizeof(struct linoxs_upcalls) == 352,
 	       "linoxs_upcalls layout");
 _Static_assert(sizeof(struct linoxs_sigctx) == 288, "linoxs_sigctx layout");
 

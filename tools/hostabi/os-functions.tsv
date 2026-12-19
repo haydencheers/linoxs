@@ -143,9 +143,9 @@ unblock_signals_trace	kernel	arch/um/kernel/signal.c		extern void unblock_signal
 um_trace_signals_on	kernel	arch/um/kernel/signal.c		extern void um_trace_signals_on(void);
 um_trace_signals_off	kernel	arch/um/kernel/signal.c		extern void um_trace_signals_off(void);
 deliver_time_travel_irqs	kernel	arch/um/kernel/time.c		extern void deliver_time_travel_irqs(void);
-os_init_smp	smp	arch/um/os-Linux/smp.c		void os_init_smp(void);
-os_start_cpu_thread	smp	arch/um/os-Linux/smp.c		int os_start_cpu_thread(int cpu);
-os_start_secondary	smp	arch/um/os-Linux/smp.c		void os_start_secondary(void *arg, jmp_buf *switch_buf);
-os_send_ipi	smp	arch/um/os-Linux/smp.c		int os_send_ipi(int cpu, int vector);
+os_init_smp	host	arch/um/os-Linux/smp.c		void os_init_smp(void);
+os_start_cpu_thread	host	arch/um/os-Linux/smp.c		int os_start_cpu_thread(int cpu);
+os_start_secondary	host	arch/um/os-Linux/smp.c		void os_start_secondary(void *arg, jmp_buf *switch_buf);
+os_send_ipi	host	arch/um/os-Linux/smp.c		int os_send_ipi(int cpu, int vector);
 os_local_ipi_enable	smp	arch/um/os-Linux/smp.c		void os_local_ipi_enable(void);
 os_local_ipi_disable	smp	arch/um/os-Linux/smp.c		void os_local_ipi_disable(void);

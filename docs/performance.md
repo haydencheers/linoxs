@@ -16,8 +16,8 @@
 - **linoxs is faster** at starting (0.42 s against 0.61 s), at handing work
   between two threads or processes, and with many small files in a shared
   Mac directory (1.5 to 4 times).
-- **linoxs has one CPU.** Against Apple container with four, anything
-  parallel loses by up to four times more (M7).
+- **linoxs had one CPU then.** It now has several, and parallel work gains
+  accordingly: see "With several CPUs" below, which has the current figures.
 
 ## Method
 
@@ -130,6 +130,52 @@ both with the copy fix (`results/perf/2026-12-19-clock/`):
 What remains is the cost of the other system calls. Apple container was not
 measured again in this session: against its figures above (one CPU), nginx
 would be at 0.38, Apache 0.63 and Redis SET 0.36 of its speed.
+
+## With several CPUs
+
+Measured 19 December 2026 after M7, linoxs and Apple container with one and
+with four CPUs, three rounds, medians; same Mac, image and method as above
+(load before a test 3.9 in the median, 7.0 at most). Full tables:
+`results/perf/2026-12-19-smp/report.md`.
+
+| | linoxs, 1 CPU | linoxs, 4 CPUs | Apple, 1 CPU | Apple, 4 CPUs |
+|---|---:|---:|---:|---:|
+| make -j4, 40 C files | 6.9 s | 1.9 s | 7.3 s | 1.9 s |
+| Java: javac | 548 ms | 287 ms | 535 ms | 286 ms |
+| Java: garbage collection | 866 ms | 283 ms | 855 ms | 271 ms |
+| Java: HTTP server and client | 4,427/s | 10,652/s | 4,608/s | 10,725/s |
+| PostgreSQL, read only | 44,867/s | 137,318/s | 63,060/s | 79,263/s |
+| PostgreSQL, read and write (linoxs: in memory) | 7,053/s | 19,508/s | 7,075/s | 9,369/s |
+| nginx, 1 KB page | 59,191/s | 143,631/s | 160,178/s | 327,355/s |
+| nginx, 1 KB page, from the Mac | 38,151/s | 79,860/s | 41,867/s | 51,937/s |
+| Apache, 1 KB page | 35,854/s | 82,358/s | 64,567/s | 158,751/s |
+| Node: HTTP server and client | 24,991/s | 35,680/s | 27,010/s | 42,160/s |
+| Redis SET | 91,533/s | 125,392/s | 253,165/s | 366,972/s |
+| Loopback TCP | 152 Gbit/s | 268 Gbit/s | 67.9 Gbit/s | 133 Gbit/s |
+| Hand-over between threads, there and back | 5.3 us | 3.9 us | 20.2 us | 20.2 us |
+| One system call (getppid) | 773 ns | 796 ns | 74 ns | 73 ns |
+| From guest to Mac through a published port | 2.1 Gbit/s | 2.0 Gbit/s | 24.3 Gbit/s | 25.3 Gbit/s |
+
+So: building, Java and databases are level or ahead; servers that make many
+small system calls (nginx, Apache, Redis) reach 0.3 to 0.6 of Apple
+container's speed whatever the number of CPUs, because each call still costs
+ten times as much. Published ports carry a tenth of the data (P.5).
+
+**What several CPUs cost with one CPU.** The kernel before M7 against this
+one with `--cpus 1`, three alternating rounds (`old-new.txt` in the same
+directory). Level: system calls, hand-overs, Redis, nginx, builds. Slower:
+PostgreSQL queries 13%, 64 KiB reads 22%, map and unmap 21%, fork and exec
+6%, `clock_gettime` 11.3 to 12.7 ns. The PostgreSQL loss comes from giving
+the scheduler an exact clock (tested: 51,389/s without it, 45,388/s with
+it, same host). We take it that the scheduler now switches between client
+and server more often; that was not measured. It was kept, since without it
+CPU time is counted wrongly with several CPUs.
+
+**Starting.** More CPUs made starting and stopping slower (297 ms with one,
+397 ms with eight; 15 runs each). With `rcupdate.rcu_expedited=1`, which the
+CLI now passes, eight take 309 ms. No other figure moved beyond its noise.
+One of those 15 runs took 727 ms; not explained. The table in `report.md` is
+from before this change (441 ms with four CPUs).
 
 ## Carrick
 

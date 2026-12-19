@@ -601,6 +601,26 @@ int get_pty(void)
 	return linoxs_down->get_pty();
 }
 
+void os_init_smp(void)
+{
+	linoxs_down->os_init_smp();
+}
+
+int os_start_cpu_thread(int cpu)
+{
+	return linoxs_down->os_start_cpu_thread(cpu);
+}
+
+void os_start_secondary(void *arg, jmp_buf *switch_buf)
+{
+	linoxs_down->os_start_secondary(arg, switch_buf);
+}
+
+int os_send_ipi(int cpu, int vector)
+{
+	return linoxs_down->os_send_ipi(cpu, vector);
+}
+
 int os_isatty(int fd)
 {
 	return linoxs_down->os_isatty(fd);
@@ -665,6 +685,11 @@ int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned 
 int os_vm_unmap(int id, unsigned long virt, unsigned long len)
 {
 	return linoxs_down->os_vm_unmap(id, virt, len);
+}
+
+int os_vm_flush(int id, int others)
+{
+	return linoxs_down->os_vm_flush(id, others);
 }
 
 int os_vm_run(int id, struct uml_pt_regs *regs)
@@ -825,6 +850,22 @@ unsigned long long os_counter(void)
 unsigned long long os_counter_hz(void)
 {
 	return linoxs_down->os_counter_hz();
+}
+
+unsigned long os_cpu_tsd_offset(void)
+{
+	return linoxs_down->os_cpu_tsd_offset();
+}
+
+void os_cpu_park(void)
+{
+	linoxs_down->os_cpu_park();
+	__builtin_unreachable();
+}
+
+void os_icache_sync(void *addr, unsigned long len)
+{
+	linoxs_down->os_icache_sync(addr, len);
 }
 
 void os_info(const char *fmt, ...)

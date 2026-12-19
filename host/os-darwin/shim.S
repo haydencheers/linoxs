@@ -31,6 +31,7 @@
  *
  * hvc immediates:
  *   #2          exception from EL0 (AArch64), synchronous: svc, aborts, ...
+ *   #3          shim_flush is done
  *   #0x10 + n   any other vector, n = vector index (offset / 0x80):
  *               0-3 current EL with SP_EL0, 4-7 current EL with SP_ELx
  *               (both mean the shim itself faulted), 9-11 EL0 irq/fiq/serror,
@@ -43,13 +44,41 @@
 	.p2align 12
 	.globl _shim_blob, _shim_blob_end, _shim_off_vectors_framed
 	.globl _shim_off_eret, _shim_off_tlbi, _shim_off_floor, _shim_off_mailbox
-	.globl _shim_off_resume
+	.globl _shim_off_resume, _shim_off_flush
 _shim_blob:
 
 .macro VEC imm, next
 	.p2align 7
 	hvc	#\imm
 	\next
+.endm
+
+/*
+ * Apply the TLB requests in the mailbox and clear it; uses x0-x3. All
+ * broadcast (is): when the dsb completes, no vCPU uses the old translations
+ * any more and every access made through them is done.
+ */
+.macro apply_tlb_requests
+	adr	x0, mailbox
+	ldr	x1, [x0]
+	cbz	x1, 5f
+	str	xzr, [x0], #8
+	dsb	ishst
+2:	ldp	x2, x3, [x0], #16
+	cmp	x2, #1
+	b.eq	3f
+	cmp	x2, #2
+	b.eq	4f
+	tlbi	vmalle1is
+	b	6f
+3:	tlbi	vae1is, x3
+	b	6f
+4:	tlbi	aside1is, x3
+6:	subs	x1, x1, #1
+	b.ne	2b
+	dsb	ish
+	isb
+5:
 .endm
 
 /* ---- page 0: code ---- */
@@ -137,6 +166,15 @@ vectors_framed:
 	VEC 0x1f, "b ."
 
 	.p2align 7
+/* Only the TLB requests, then back to the host: for a CPU that must not
+ * wait for its next entry to EL0 (decision 0009). The host keeps no EL0
+ * state in the vCPU between runs, so x0-x3 are free. */
+shim_flush:
+	apply_tlb_requests
+	hvc	#3
+	b	.
+
+	.p2align 7
 el0_sync_framed:			/* sp = frame base (SP_EL1) */
 	stp	x0, x1, [sp, #F_X(0)]
 	stp	x2, x3, [sp, #F_X(2)]
@@ -193,26 +231,8 @@ el0_sync_framed:			/* sp = frame base (SP_EL1) */
 	 * TLB requests the host left in the mailbox (x0-x3 are free here).
 	 */
 resume_framed:
-	adr	x0, mailbox
-	ldr	x1, [x0]
-	cbz	x1, 5f
-	str	xzr, [x0], #8
-	dsb	ishst
-2:	ldp	x2, x3, [x0], #16
-	cmp	x2, #1
-	b.eq	3f
-	cmp	x2, #2
-	b.eq	4f
-	tlbi	vmalle1is
-	b	6f
-3:	tlbi	vae1is, x3
-	b	6f
-4:	tlbi	aside1is, x3
-6:	subs	x1, x1, #1
-	b.ne	2b
-	dsb	ish
-	isb
-5:	ldr	x1, [sp, #F_SAVE_FP]
+	apply_tlb_requests
+	ldr	x1, [sp, #F_SAVE_FP]
 	cbz	x1, 7f
 	add	x0, sp, #F_Q(0)
 	ldp	q0, q1, [x0, #0x000]
@@ -275,4 +295,5 @@ _shim_off_tlbi:		.quad shim_tlbi - _shim_blob
 _shim_off_floor:	.quad shim_floor - _shim_blob
 _shim_off_mailbox:	.quad mailbox - _shim_blob
 _shim_off_vectors_framed: .quad vectors_framed - _shim_blob
+_shim_off_flush:	.quad shim_flush - _shim_blob
 _shim_off_resume:	.quad resume_framed - _shim_blob

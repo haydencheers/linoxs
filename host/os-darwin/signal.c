@@ -12,9 +12,10 @@
  *
  *  - Signal numbers differ (SIGIO is 23 on Darwin, 29 on Linux, ...). The
  *    kernel always speaks Linux numbers; this file translates at the edge.
- *  - Only one thread runs the kernel (CONFIG_SMP=n). Every other host thread
- *    blocks the IRQ signals, so process-directed signals land on it, and
- *    signals the host raises itself go to it with pthread_kill.
+ *  - Each CPU is a thread (smp.c). Signals the host raises itself go to one
+ *    CPU with pthread_kill: the timer (SIGALRM) and IPIs (SIGUSR2) to the CPU
+ *    they are for, I/O (SIGIO) to CPU 0. Threads that are no CPU block the
+ *    IRQ signals.
  *  - The kernel receives a struct linoxs_sigctx instead of an mcontext_t
  *    (decision 0003) and its pc is written back on return.
  *  - A kernel-mode SIGSEGV is fatal for now: segv_handler is part of the
@@ -33,8 +34,6 @@
 #include "internal.h"
 
 static void winch_poke(void);
-
-pthread_t linoxs_cpu_thread;
 
 /* ---- signal numbers ---- */
 
@@ -123,10 +122,24 @@ static void siginfo_from_darwin(struct linux_siginfo *l, int sig,
 #define SIGIO_MASK	(1 << 0)
 #define SIGALRM_MASK	(1 << 1)
 #define SIGCHLD_MASK	(1 << 2)
+#define SIGIPI_MASK	(1 << 3)
 
-static _Thread_local int signals_enabled;
-static _Thread_local unsigned int signals_pending;
+/* Shared with the kernel, which changes them itself (its asm/irqflags.h). */
+#define signals_enabled	(*(volatile int *)&linoxs_me()->irqs_on)
+#define signals_pending	(*(volatile unsigned int *)&linoxs_me()->irqs_pending)
 static _Thread_local unsigned int signals_active;
+
+/* Darwin allocates a thread's thread-locals on first use: not first in a
+ * signal handler. */
+void linoxs_signals_thread_init(void)
+{
+	signals_active = 0;
+}
+
+void linoxs_ipi_pending(void)
+{
+	signals_pending |= SIGIPI_MASK;
+}
 
 int linoxs_timer_alarm_pending(void)
 {
@@ -242,6 +255,19 @@ static void timer_alarm_handler(ucontext_t *uc)
 	um_set_signals_trace(enabled);
 }
 
+static void ipi_handler(void)
+{
+	int enabled = signals_enabled;
+
+	if (!enabled) {
+		signals_pending |= SIGIPI_MASK;
+		return;
+	}
+	linoxs_up->block_signals_trace();
+	linoxs_run_ipis();
+	um_set_signals_trace(enabled);
+}
+
 void deliver_alarm(void)
 {
 	timer_alarm_handler(NULL);
@@ -272,16 +298,16 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 	int sig = linoxs_sig_from_darwin(dsig);
 
 	/*
-	 * Interrupt signals belong to the kernel's thread, whose interrupt
+	 * Interrupt signals belong to the CPUs' threads, whose interrupt
 	 * state (signals_enabled, signals_pending) is thread-local. Threads
 	 * we create block them, but threads the system creates need not:
 	 * Hypervisor.framework's virtual-clock thread inherits the mask of
 	 * the thread that called hv_vm_create. A process-directed SIGALRM
 	 * that lands on such a thread is passed on, not lost.
 	 */
-	if (!pthread_equal(pthread_self(), linoxs_cpu_thread) &&
+	if (linoxs_this_cpu < 0 &&
 	    (sig == LINUX_SIGALRM || sig == LINUX_SIGIO || sig == LINUX_SIGWINCH)) {
-		pthread_kill(linoxs_cpu_thread, dsig);
+		pthread_kill(linoxs_cpu_threads[0], dsig);
 		errno = save_errno;
 		return;
 	}
@@ -293,7 +319,8 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 	 * vCPU: the handler runs here, inside hv_vcpu_run, but the guest
 	 * would keep running afterwards; make hv_vcpu_run return so
 	 * userspace() reaches interrupt_end (spikes/m3-probes). */
-	if (sig == LINUX_SIGALRM || sig == LINUX_SIGIO || sig == LINUX_SIGWINCH)
+	if (sig == LINUX_SIGALRM || sig == LINUX_SIGIO ||
+	    sig == LINUX_SIGWINCH || sig == LINUX_SIGUSR2)
 		linoxs_vm_kick();
 
 	switch (sig) {
@@ -305,6 +332,9 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 		break;
 	case LINUX_SIGALRM:
 		timer_alarm_handler(uc);
+		break;
+	case LINUX_SIGUSR2:
+		ipi_handler();
 		break;
 	case LINUX_SIGUSR1:
 		linoxs_up->uml_pm_wake();
@@ -322,6 +352,7 @@ static void irq_signal_set(sigset_t *set)
 	sigaddset(set, SIGIO);
 	sigaddset(set, SIGWINCH);
 	sigaddset(set, SIGALRM);
+	sigaddset(set, SIGUSR2);
 }
 
 void linoxs_block_irq_signals_this_thread(void)
@@ -402,10 +433,10 @@ void init_new_thread_signals(void)
 	signal(SIGWINCH, SIG_IGN);
 }
 
-/* I/O interrupts are raised by the host, at the kernel's thread. */
+/* I/O interrupts are raised by the host, at CPU 0. */
 void send_sigio_to_self(void)
 {
-	pthread_kill(linoxs_cpu_thread, SIGIO);
+	pthread_kill(linoxs_cpu_threads[0], SIGIO);
 }
 
 int change_sig(int signal, int on)
@@ -467,6 +498,9 @@ void unblock_signals(void)
 						   NULL);
 		}
 
+		if (save_pending & SIGIPI_MASK)
+			linoxs_run_ipis();
+
 		if ((save_pending & SIGALRM_MASK) &&
 		    !(signals_active & SIGALRM_MASK)) {
 			int user = pending_alarm_user;
@@ -475,8 +509,9 @@ void unblock_signals(void)
 			timer_real_alarm_handler(NULL, user);
 		}
 
-		/* Inside the timer handler: rerun only for a new SIGIO. */
-		if (!(signals_pending & SIGIO_MASK) &&
+		/* Inside the timer handler: rerun only for a new SIGIO or
+		 * IPI. */
+		if (!(signals_pending & (SIGIO_MASK | SIGIPI_MASK)) &&
 		    (signals_active & SIGALRM_MASK))
 			return;
 

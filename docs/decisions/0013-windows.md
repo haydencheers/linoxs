@@ -92,7 +92,8 @@ more, but stay, as one may be in the Dock.
 - **Which programs:** the relay goes through the `.desktop` files, a user's own
   before the system's. Left out are those that are hidden, for a terminal, for
   one desktop only (`OnlyShowIn`), or whose program is not there. Programs that
-  know only X11 cannot be told apart: they get an app, and it fails (plan G.8).
+  know only X11 cannot be told apart: they get an app, which needs Xwayland in
+  the environment (below).
 - **Options** given to `linoxs apps` (`-u`, `-e`) are kept for all its apps. A
   later `linoxs gui` with others does not change them.
 - **Which environment:** each app has a random key, and so has the
@@ -141,6 +142,41 @@ environment. GNOME's programs (Nautilus) share no menu bar, as they have none.
   is waited for, up to 100 turns of the relay's loop, as long as a process of
   its is there.
 
+## Programs that know only X11
+
+(Plan G.8, 20 Dec 2026.) The environment needs its distribution's `xwayland`;
+the rest comes by itself.
+
+- The relay makes the two sockets of a display and sets `DISPLAY`. Only when a
+  program connects does it ask the Mac for `x11.tar` (`W_X11`, 10 MB), and
+  starts the `xwayland-satellite` in it. That starts Xwayland, is its window
+  manager, and shows each X11 window as a Wayland window of ours. So titles,
+  pop-up menus, dialogs and the clipboard work as for other programs, and a
+  program for Wayland costs nothing more.
+- **Why this one:** tried in Fedora first, it needed nothing new of
+  `window/server.m`. But Debian 13, Ubuntu 26.04 and Debian's unstable version
+  do not have it (Fedora 43 and Alpine do). So `tools/guest/x11.sh` builds it
+  from Fedora's source package, with the loader and libraries that it needs to
+  run anywhere, and with a patch for a bug that ended all X11 programs
+  (docs/upstream-bugs.md, 20). It is under MPL-2.0 and a separate program; the
+  `PACKAGES` file in the archive lists all parts with their licences.
+- **Sizes:** the satellite shows X11 windows in real pixels, so they are sharp,
+  and says what the scale is (`Xft.dpi`). GTK 2 follows for text. Java is told
+  with `J2D_UISCALE`, from the last screen that linoxs-window saw (the store's
+  file `scale`). xterm gets a font that can be scaled, in a file of X resources
+  that the user's own `.Xresources` come after.
+- Java also needs `_JAVA_AWT_WM_NONREPARENTING=1`, or it does not hear of a new
+  size.
+- Surfaces are now told their screen before their first picture. Before, some
+  windows opened at twice their size and then shrank.
+- Without Xwayland a program that ends with an error and without a window gets
+  a line that names the package.
+- `LINOXS_X11_LOG=1` (with `-e`) shows what the satellite and Xwayland say.
+
+From the command to xterm's window, Xwayland's start included: 144 ms (140 to
+161); a small Swing program: 245 ms (234 to 536). Median of seven runs on the M4
+Pro with macOS 26.7.3, environment running, files read before.
+
 ## Not chosen
 
 - **X11 over the network, XQuartz, VNC**: a first version with VNC was written
@@ -153,7 +189,9 @@ environment. GNOME's programs (Nautilus) share no menu bar, as they have none.
 ## Limits
 
 - Programs draw with the CPU; no OpenGL or Vulkan on the GPU (plan B.3c).
-- Programs that know only X11 do not work yet (Xwayland would be the way).
+- X11 programs draw with the CPU: Xwayland wants a `/dev/dri` for the GPU. Those
+  that know nothing of scaling (xclock, xeyes) are sharp but half as large on a
+  Retina screen.
 - No input methods (Chinese, Japanese), no touch, no sound, no drags between
   Linux windows and the Mac's. A window
   cannot be wider or higher than 16384 pixels (Metal's limit).

@@ -489,6 +489,27 @@ Metal does not have in that form. Metal then ends the whole process.
 Programs that read in a shader what is already in their window would see wrong
 colours; none was met.
 
+## 20. A click as a menu closes ends all X11 programs
+
+**Project:** xwayland-satellite, 0.8.3 and before, `src/server/event.rs`.
+**Found:** 20 Dec 2026, with GPeriodic (GTK 2) and Alpine's package. **Confirmed
+upstream:** the abort was seen with Alpine's unchanged build; in 0.8.3 the same
+code is there by reading.
+
+**What goes wrong.** xwayland-satellite stands between X11 programs and the
+window system. If the mouse button goes down in the moment in which a menu
+closes, it looks for the window under the pointer, finds none, and ends itself
+with an error. Every X11 program that it serves ends too.
+
+**Why it matters.** Unsaved work is lost. It needs a fast hand: in our tests it
+came in 2 of some 35 tries made for it.
+
+**Our fix.** We build it ourselves with a small patch
+(`tools/guest/xwayland-satellite.patch`): such a click is left out.
+
+**How to see it.** `window-test.py` clicks this way. With `LINOXS_X11_LOG=1` the
+patched version says "could not click on surface: stale surface".
+
 ---
 
 ## Ours, not upstream

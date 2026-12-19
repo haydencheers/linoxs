@@ -287,6 +287,100 @@ def spotlight():
     linoxs('start', NAME)
 
 
+def x11():
+    """Programs that know only X11, through Xwayland, which starts by itself"""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Demo.java')) as f:
+        subprocess.run([LINOXS, 'exec', '-i', NAME, 'sh', '-c', 'mkdir -p /opt/x && cd /opt/x && cat >Demo.java.new && '
+                        '{ cmp -s Demo.java Demo.java.new || { mv Demo.java.new Demo.java && javac Demo.java; }; }'], stdin=f)
+
+    g = Gui('foot')
+    g.until('window')
+    check('a Wayland program does not start Xwayland', sh('pgrep -c Xwayland') == '0')
+    g.do('close 0')
+    g.end()
+
+    sh('rm -f /home/user/clip /home/user/typed')
+    t = time.time()
+    g = Gui('sh', '-c', 'xterm -e sh -c "$0"; exit 3', 'until [ "$(timeout 1 xclip -o -selection clipboard)" = "from the Mac é" ]; do sleep 0.1; done 2>/dev/null; '
+            'printf "from X11 ü" | xclip -i -selection clipboard; read l; echo "$l" >typed')
+    first = g.until('window')
+    ms = (time.time() - t) * 1000
+    time.sleep(0.5)
+    a = g.do('windows')
+    size = lambda a: tuple(map(int, (re.findall(r'(\d+)x(\d+)', a) or [(0, 0)])[0]))
+    check('xterm opens (%.0f ms), and at once in its size, text as large as on the Mac' % ms,
+          ' bar ' in a and size(a) == size(first) and 550 < size(a)[0] < 800, (first, a))
+    g.do('copy from the Mac é')
+    a = g.until('X11', cmd='text')
+    check("the clipboard is the Mac's, both ways", a == 'from X11 ü', a)
+    g.keys('hello\n')
+    check('it gets the keyboard, and its exit status is passed on', g.end() == 3 and sh('cat /home/user/typed') == 'hello', (g.p.returncode, sh('cat /home/user/typed')))
+
+    g = Gui('java', '-cp', '/opt/x', 'Demo')
+    a = g.until('Swing demo')
+    g.do('size 0 600 400')
+    end = time.time() + 8
+    while time.time() < end:		# the text's white reaches as far as the window does
+        p = g.picture()
+        if p[:2] == (1200, 800) and p[2][600][1100 * 4:1100 * 4 + 3] == b'\xff\xff\xff':
+            break
+        time.sleep(0.05)
+    else:
+        a += ', drawn for another size'
+    check('a Java (Swing) program opens and takes another size', 'Swing demo' in a and 'drawn' not in a, (a, p[:2]))
+    g.do('move 0 20 10', 'move 0 21 10', 'down', 'up')
+    end = time.time() + 5			# this menu is inside the window
+    while time.time() < end and g.picture()[2][40][20 * 4:20 * 4 + 3] != b'\xee\xee\xee' and g.picture()[2][60][8:11] == b'\xff\xff\xff':
+        time.sleep(0.05)
+    g.do('move 0 21 32', 'move 0 22 33', 'down', 'up')
+    a = g.until('Message', 8)
+    check('its menu works, and opens a dialog', 'window' in a and 'Message' in a, a)
+    g.do('key 36')
+    a = g.until(r'^[^;]*$', 5)
+    check('Return closes the dialog', 'Message' not in a, a)
+    g.do('close 0')
+    check('and it ends with its window', g.end() == 0, g.p.returncode)
+
+    for i in range(4):		# a click as a menu closes ended them all: docs/upstream-bugs.md, 20
+        g = Gui('gperiodic')
+        g.until('GPeriodic')
+        g.do('move 0 14 9', 'move 0 15 10', 'down', 'up')
+        a = g.until('popup')
+        g.do('key 53', 'move 0 46 9', 'move 0 47 10', 'down', 'up')
+        g.until('popup')
+        g.do('move 1 20 12', 'move 1 21 13', 'down', 'up')
+        time.sleep(0.2)
+        b = g.do('windows')
+        g.do('close 0')
+        g.end(5)
+        said = open(g.err.name).read()
+        if 'popup' not in a or 'has ended' in said:
+            break
+    check('a GTK 2 program: its menus are windows of their own, and quick clicks do no harm', 'popup' in a and 'has ended' not in said, (a, b, said[-300:]))
+
+    g, h = Gui('xterm'), Gui('xterm')
+    a, b = g.until('window'), h.until('window')
+    n = sh('pgrep -c Xwayland')
+    check('two at once have an Xwayland each', 'window' in a and 'window' in b and n == '2', (a, b, n))
+    for k in g, h:
+        k.do('close 0')
+        k.end()
+    a = sh('pgrep -a Xwayland; ls /tmp/.X11-unix; ls -d /tmp/linoxs-gui.*')
+    check('nothing of it stays', re.fullmatch(r"ls: cannot access '/tmp/linoxs-gui.*", a) is not None, a)
+
+    g = Gui('sh', '-c', 'xterm & sleep 0.3')
+    a = g.until('window')
+    time.sleep(1)
+    a = g.do('windows')
+    check('a program in the background keeps its window', 'window' in a, a)
+    g.do('close 0')
+    g.end()
+
+    sh('mkdir -p /opt/without && ln -sf /usr/bin/xterm /opt/without/')
+    r = linoxs('gui', '-u', 'user', '-e', 'PATH=/opt/without', NAME, 'xterm', env=dict(os.environ, LINOXS_WINDOW_TEST='/dev/null'))
+    check('without Xwayland it says what is missing', 'the package xwayland' in r.stderr and r.returncode == 1, (r.returncode, r.stderr))
+
+
 def menus():
     """Programs' own menus in the Mac's menu bar: shared by Qt, by GTK itself, and by GTK's module"""
     for prog, name, bar, way in (
@@ -383,6 +477,9 @@ def setup():
     if sh('command -v kate mousepad; ls /usr/lib/*/gtk-3.0/modules/libappmenu-gtk-module.so').count('/') < 8:	# made before the menus
         sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
            'mousepad kate appmenu-gtk3-module')
+    if sh('command -v Xwayland xterm xclip gperiodic java javac').count('/') < 6:	# before X11
+        sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
+           'xwayland xterm xclip gperiodic default-jre default-jdk-headless')
     sh('pkill -u user; rm -rf /home/user/demo /home/user/.config /home/user/.local /tmp/linoxs-gui.*; '
        'mkdir -p /home/user/demo/Documents /home/user/demo/Music; cd /home/user/demo; '
        'cp /usr/share/common-licenses/GPL-2 licence.txt; echo hi >notes.txt; chown -R user:user /home/user')
@@ -454,6 +551,7 @@ def main():
 
     apps()
     spotlight()
+    x11()
     menus()
 
     g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')

@@ -35,6 +35,18 @@ NSDictionary *app_info(void)
 	return i[@"LinoxsProgram"] ? i : nil;
 }
 
+/* Where linoxs and its other programs are */
+NSString *linoxs_dir(void)
+{
+	char self[PATH_MAX];
+	uint32_t size = sizeof(self);
+	NSString *cmd = app_info()[@"LinoxsCommand"];
+
+	if (!cmd && !_NSGetExecutablePath(self, &size))
+		cmd = @(self);
+	return cmd.stringByDeletingLastPathComponent;
+}
+
 static NSString *stamp(NSString *file)
 {
 	struct stat s;

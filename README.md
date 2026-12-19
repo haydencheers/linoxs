@@ -18,7 +18,7 @@ libslirp (`brew install libslirp`); without it `linoxs` runs with no
 network.
 
 ```
-make -C host && tools/guest/build.sh && tools/uml-build/linoxs-kernel.sh
+make -C host && tools/guest/build.sh && tools/guest/x11.sh && tools/uml-build/linoxs-kernel.sh
 build/host/linoxs run ./some-linux-arm64-program args
 ```
 
@@ -59,6 +59,9 @@ A program run this way gets a small Mac app, in `~/.linoxs/envs/NAME/apps/`,
 with its own name and icon. "Keep in Dock" works: a click later starts the
 environment and the program. Its actions ("New Window" and others) are in the
 Dock's menu. `linoxs rm` removes the apps with the environment.
+
+Programs that know only X11 work too, as windows like the others, if the
+environment has Xwayland (Debian: `apt-get install xwayland`).
 
 To have all of an environment's programs in Spotlight and the Apps view, in
 `~/Applications/Linux`:

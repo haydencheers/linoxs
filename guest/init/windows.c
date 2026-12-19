@@ -12,6 +12,7 @@
 #include <ftw.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,16 @@ static uint32_t next_id = 1;
 static char dir[64];
 static int gpu_fd = -1;		/* the listening socket for Venus */
 
+/* X11, for programs that know nothing else: two sockets, as X has them, and on
+ * the first connection xwayland-satellite, which starts the environment's
+ * Xwayland and makes its windows Wayland's. It comes from the Mac. */
+static int x_fd[2] = { -1, -1 }, x_num;
+static enum { X_NONE, X_WAITS, X_ASKED, X_RUNS } x_is;
+static char **run_env;			/* the program's environment */
+static pid_t x_pid;
+static char *x_tar;
+static size_t x_len;
+
 static void put(const void *p, size_t n)
 {
 	while (n) {
@@ -115,6 +126,11 @@ static void leave(int status)
 	/* Sockets and the like, as a login's: gone with it. Not into a file
 	 * system that something has mounted there (gvfs does). */
 	nftw(dir, remove_one, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
+	if (x_is != X_NONE) {
+		char path[64];
+		snprintf(path, sizeof(path), "/tmp/.X11-unix/X%d", x_num);
+		unlink(path);
+	}
 	_exit(status);
 }
 
@@ -453,8 +469,6 @@ static struct entry {
 	int n;				/* of a; 0: there is no entry */
 	int elsewhere;			/* for a terminal, for one desktop, or its program is not there */
 } mine_is;
-
-static char **run_env;			/* the program's environment */
 
 /* Exec's words: "..." with \ in it, %f and the like left out as we open
  * nothing, and flatpak's @@ around them too */
@@ -934,7 +948,7 @@ static int others(void)
 	while (d && !found && (e = readdir(d))) {
 		char path[300], b[512], *p;
 		int pid = atoi(e->d_name), up;
-		if (pid <= 0 || pid == bus_pid)
+		if (pid <= 0 || pid == bus_pid || pid == x_pid)
 			continue;
 		snprintf(path, sizeof(path), "/proc/%d/stat", pid);
 		FILE *f = fopen(path, "re");
@@ -949,6 +963,187 @@ static int others(void)
 	if (d)
 		closedir(d);
 	return found;
+}
+
+/* ---- X11 ---- */
+
+static int x_socket(const struct sockaddr_un *a, socklen_t len)
+{
+	int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
+	if (s >= 0 && (bind(s, (const struct sockaddr *)a, len) || listen(s, 128))) {
+		close(s);
+		s = -1;
+	}
+	return s;
+}
+
+/* Settings for programs with Xt's resources. The user's own come after ours.
+ * Without a font that can be scaled xterm is tiny on a Retina screen. */
+static void x_resources(char **env, char *path, size_t size)
+{
+	static const char *const own[] = { ".Xdefaults", ".Xresources" };
+	const char *home = "";
+	int scale = 1;
+	char b[4096];
+	FILE *f;
+
+	snprintf(path, size, "%s/xresources", dir);
+	if (!(f = fopen(path, "we")))
+		return;
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "J2D_UISCALE=", 12) && atoi(*v + 12) > 0)
+			scale = atoi(*v + 12);	/* from linoxs gui */
+	/* The satellite says this too, but maybe after the program asks */
+	fprintf(f, "Xft.dpi: %d\n", 96 * scale);
+	fputs("XTerm*faceName: Monospace\nXTerm*faceSize: 10\n"
+	      "UXTerm*faceName: Monospace\nUXTerm*faceSize: 10\n", f);
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "HOME=", 5))
+			home = *v + 5;
+	for (int i = 0; i < 2; i++) {
+		size_t n;
+		snprintf(b, sizeof(b), "%s/%s", home, own[i]);
+		FILE *u = fopen(b, "re");
+		while (u && (n = fread(b, 1, sizeof(b), u)))
+			fwrite(b, 1, n, f);
+		if (u)
+			fclose(u);
+		fputc('\n', f);
+	}
+	fclose(f);
+}
+
+static char **start_x(char **env)
+{
+	char path[128];
+
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "DISPLAY=", 8))
+			return env;		/* the user has one */
+	if (!in_path("Xwayland", env))
+		return env;
+	if (!mkdir("/tmp/.X11-unix", 01777))
+		chmod("/tmp/.X11-unix", 01777);
+	for (x_num = 0; x_num < 100; x_num++) {
+		struct sockaddr_un a = { .sun_family = AF_UNIX };
+		int n = snprintf(a.sun_path + 1, sizeof(a.sun_path) - 1, "/tmp/.X11-unix/X%d", x_num);
+		/* This one goes with its process: free means that a file of
+		 * the other kind is left over */
+		x_fd[0] = x_socket(&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n));
+		if (x_fd[0] < 0)
+			continue;
+		memmove(a.sun_path, a.sun_path + 1, (size_t)n + 1);
+		unlink(a.sun_path);
+		x_fd[1] = x_socket(&a, sizeof(a));
+		if (x_fd[1] >= 0)
+			break;
+		close(x_fd[0]);
+		x_fd[0] = -1;
+	}
+	if (x_fd[0] < 0)
+		return env;
+	x_is = X_WAITS;
+	snprintf(path, sizeof(path), ":%d", x_num);
+	env = with(env, "DISPLAY", path, 1);
+	/* Wayland first, but these can do both */
+	env = with(env, "GDK_BACKEND", "wayland,x11", 0);
+	env = with(env, "QT_QPA_PLATFORM", "wayland;xcb", 0);
+	env = with(env, "SDL_VIDEODRIVER", "wayland,x11", 0);
+	/* Else Java waits for a frame around its windows, and does not hear
+	 * of their new sizes */
+	env = with(env, "_JAVA_AWT_WM_NONREPARENTING", "1", 0);
+	x_resources(env, path, sizeof(path));
+	return with(env, "XENVIRONMENT", path, 0);
+}
+
+static void x_stop(const char *why)
+{
+	fprintf(stderr, "linoxs: X11: %s\n", why);
+	for (int i = 0; i < 2; i++) {
+		close(x_fd[i]);
+		x_fd[i] = -1;
+	}
+	x_pid = 0;
+}
+
+static uint64_t octal(const char *p, int n)
+{
+	uint64_t v = 0;
+
+	for (; n-- && *p >= '0' && *p <= '7'; p++)
+		v = v * 8 + (uint64_t)(*p - '0');
+	return v;
+}
+
+/* All of x11.tar is here: plain files, without directories */
+static void x_run(void)
+{
+	char at[80], path[256], lib[128], num[16], a[2][8];
+
+	if (!x_len) {
+		x_stop("build/guest/x11.tar is not there (tools/guest/x11.sh makes it)");
+		return;
+	}
+	snprintf(at, sizeof(at), "%s/x11", dir);
+	mkdir(at, 0700);
+	for (size_t i = 0; i + 512 <= x_len && x_tar[i]; ) {
+		const char *h = x_tar + i;
+		uint64_t size = octal(h + 124, 12);
+		i += 512;
+		if (size > x_len - i || strnlen(h, 100) == 100 || *h == '.' || strchr(h, '/')) {
+			x_stop("x11.tar is damaged");
+			return;
+		}
+		snprintf(path, sizeof(path), "%s/%s", at, h);
+		int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+		int ok = fd >= 0 && write(fd, h + 512, size) == (ssize_t)size;
+		if (fd >= 0)
+			close(fd);
+		if (!ok) {
+			x_stop(strerror(errno));
+			return;
+		}
+		i += (size + 511) / 512 * 512;
+	}
+	free(x_tar);
+	x_tar = NULL;
+	x_pid = fork();
+	if (x_pid < 0) {
+		x_stop(strerror(errno));
+		return;
+	}
+	if (!x_pid) {
+		int null = open("/dev/null", O_RDWR), in[2] = { dup(x_fd[0]), dup(x_fd[1]) };
+		for (int i = 0; i < 1024; i++)	/* dup() has no FD_CLOEXEC */
+			if (i > 2 && i != in[0] && i != in[1] && i != null)
+				close(i);
+		dup2(null, 0);
+		dup2(null, 1);
+		int log = 0;
+		for (char **v = run_env; *v; v++)
+			log |= !strncmp(*v, "LINOXS_X11_LOG=", 15);
+		if (!log)
+			dup2(null, 2);
+		close(null);
+		signal(SIGPIPE, SIG_DFL);	/* SIGINT stays ignored: it is for the program */
+		signal(SIGCHLD, SIG_DFL);
+		environ = run_env;
+		unsetenv("LD_PRELOAD");		/* not for these libraries */
+		unsetenv("LD_LIBRARY_PATH");
+		snprintf(path, sizeof(path), "%s/ld.so", at);
+		snprintf(lib, sizeof(lib), "%s/xwayland-satellite", at);
+		snprintf(num, sizeof(num), ":%d", x_num);
+		for (int i = 0; i < 2; i++)
+			snprintf(a[i], sizeof(a[i]), "%d", in[i]);
+		execl(path, path, "--inhibit-cache", "--library-path", at, lib, num, "-listenfd", a[0], "-listenfd", a[1], (char *)NULL);
+		_exit(127);
+	}
+	x_is = X_RUNS;
+	for (int i = 0; i < 2; i++) {
+		close(x_fd[i]);
+		x_fd[i] = -1;
+	}
 }
 
 static void handle(struct win_frame *f, char *p)
@@ -1097,6 +1292,21 @@ static void handle(struct win_frame *f, char *p)
 		return;
 	case W_END:
 		leave(0);
+	case W_X11: {
+		if (x_is != X_ASKED)
+			return;
+		if (!f->len) {
+			x_run();
+			return;
+		}
+		char *more = realloc(x_tar, x_len + f->len);
+		if (!more)
+			leave(1);
+		x_tar = more;
+		memcpy(x_tar + x_len, p, f->len);
+		x_len += f->len;
+		return;
+	}
 	}
 }
 
@@ -1147,7 +1357,7 @@ static void serve(int listener, pid_t prog)
 	}
 	static char in[sizeof(struct win_frame) + WIN_MAX];
 	size_t len = 0;
-	int status = -1, n_clients = 0, had = 0, waits = 0;
+	int status = -1, n_clients = 0, had = 0, waits = 0, any = 0;
 	uint32_t next_client = 1;
 	struct sigaction sa = { .sa_handler = on_signal };
 
@@ -1157,7 +1367,7 @@ static void serve(int listener, pid_t prog)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	while (1) {
-		struct pollfd pf[4 + MAX_CLIENTS + 64];
+		struct pollfd pf[6 + MAX_CLIENTS + 64];
 		struct thing *at[64];
 		int n = 2, nt = 0, st;
 		pid_t p;
@@ -1167,9 +1377,15 @@ static void serve(int listener, pid_t prog)
 		while ((p = waitpid(-1, &st, WNOHANG)) > 0)
 			if (p == prog)
 				status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+			else if (p == x_pid)
+				x_stop("xwayland-satellite has ended");
 		/* Some programs start another and end: their windows stay */
-		if (status >= 0 && !n_clients && (had || status || waits++ > 100 || !others()))
+		if (status >= 0 && !n_clients && ((had && !x_pid) || status || waits++ > 100 || !others())) {
+			if (status && status < 126 && !any && x_is == X_NONE)
+				fprintf(stderr, "linoxs: it has opened no window. A program that knows only X11 needs "
+					"Xwayland in the environment (the package xwayland)\n");
 			leave(status);
+		}
 
 		pf[0] = (struct pollfd){ .fd = 0, .events = POLLIN };
 		pf[1] = (struct pollfd){ .fd = listener, .events = POLLIN };
@@ -1183,9 +1399,15 @@ static void serve(int listener, pid_t prog)
 		int ib = n + nt;
 		pf[ib] = (struct pollfd){ .fd = bus_fd, .events = POLLIN };
 		pf[ib + 1] = (struct pollfd){ .fd = gpu_fd, .events = POLLIN };
+		for (int i = 0; i < 2; i++)
+			pf[ib + 2 + i] = (struct pollfd){ .fd = x_is == X_WAITS ? x_fd[i] : -1, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(ib + 2), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 4), status < 0 ? 1000 : 100) < 0)
 			continue;
+		if (pf[ib + 2].revents || pf[ib + 3].revents) {
+			x_is = X_ASKED;
+			frame(W_X11, 0, 0, NULL, 0);
+		}
 
 		if (pf[ib].revents) {
 			static char b[65536];
@@ -1239,6 +1461,7 @@ static void serve(int listener, pid_t prog)
 				socklen_t wl = sizeof(who);
 				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
 				clients[i].pid = who.pid;
+				any = 1;
 				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, NULL, 0);
 			}
 		}
@@ -1262,9 +1485,9 @@ static void serve(int listener, pid_t prog)
 			len -= done;
 			memmove(in, in + done, len);
 		}
-		n_clients = 0;
+		n_clients = 0;		/* without the satellite, which stays */
 		for (int i = 0; i < MAX_CLIENTS; i++)
-			n_clients += clients[i].fd >= 0;
+			n_clients += clients[i].fd >= 0 && !(x_pid && clients[i].pid == x_pid);
 	}
 }
 
@@ -1385,6 +1608,7 @@ char **start_windows(char **env, char **argv, int bus)
 	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
 	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
 	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
+	env = start_x(env);
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
 		if (strcmp(defaults[i][0], "GTK_MODULES") || has_module())
 			env = with(env, defaults[i][0], defaults[i][1], 0);
@@ -1400,7 +1624,7 @@ char **start_windows(char **env, char **argv, int bus)
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd && i != gpu_fd)
+			if (i != s && i != bus_fd && i != gpu_fd && i != x_fd[0] && i != x_fd[1])
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

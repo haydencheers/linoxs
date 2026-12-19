@@ -227,6 +227,7 @@ void press(int mac, NSEventModifierFlags f);
 extern int had_window;		/* one has been shown */
 /* app.m: each program's Mac app. app_info: of the one that we are, or nil */
 NSDictionary *app_info(void);
+NSString *linoxs_dir(void);
 void app_become(const char *p, size_t len, NSData *icon, char **argv);
 void app_launch(int fd[3]);
 /* linoxs apps: make all of LIST, (W_APP's payload, icon) each */

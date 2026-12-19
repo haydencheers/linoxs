@@ -1204,6 +1204,16 @@ static uint32_t gpu_flag(void)
 	return have ? SES_GPU : 0;
 }
 
+static struct list with_first(const struct list *l, const char *word)
+{
+	struct list r = { 0 };
+
+	add(&r, word);
+	for (int i = 0; i < l->n; i++)
+		add(&r, l->v[i]);
+	return r;
+}
+
 int env_gui(int argc, char **argv)
 {
 	struct opts given = { 0 }, o = { 0 };
@@ -1218,6 +1228,12 @@ int env_gui(int argc, char **argv)
 	need(name);
 	saved_options(name, &o);
 	parse(&o, n, argv);
+	/* Java asks nobody how large things are to be. linoxs-window has noted
+	 * the last screen's scale. */
+	const char *scale = read_line(xasprintf("%s/scale", home()));
+	setenv("LINOXS_HOME", home(), 1);
+	char *java = xasprintf("J2D_UISCALE=%d", scale && atoi(scale) > 0 ? atoi(scale) : 2);
+	o.env = with_first(&o.env, java);
 	build_request(name, &o, 0, argc - n - 1, argv + n + 1, &req);
 	int s = reach(name, &o, &started);
 

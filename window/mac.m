@@ -1218,6 +1218,16 @@ void dock_icon(NSData *file)
 /* ---- frames ---- */
 
 @interface Ticker : NSObject @end
+/* For the next linoxs gui (cli/env.c), which tells Java */
+static void scale_file(void)
+{
+	const char *home = getenv("LINOXS_HOME");
+
+	if (home && !test_mode)
+		[[NSString stringWithFormat:@"%d\n", out_scale] writeToFile:[@(home) stringByAppendingString:@"/scale"]
+			atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 @implementation Ticker
 - (void)tick:(id)sender
 {
@@ -1263,6 +1273,7 @@ void dock_icon(NSData *file)
 		s = MAX(s, (int)ceil(k.backingScaleFactor));
 	if (s != out_scale) {
 		out_scale = s;
+		scale_file();
 		output_changed();
 		flush();
 	}

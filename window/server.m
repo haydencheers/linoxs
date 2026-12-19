@@ -365,6 +365,11 @@ static void commit(Surface *s)
 	Xdg *x = r->xdg;
 	if (x && x->role && !x->configured && !s->tex) {
 		x->configured = YES;
+		/* Its screen, and so its scale, before it draws: not a first
+		 * picture of the wrong size */
+		Obj *out = [objects(s->client, OUTPUT) firstObject];
+		if (out)
+			event(r, 0, "o", out);
 		if (x->role->kind == TOPLEVEL)
 			[x configure:NSZeroSize];
 		else {
@@ -375,9 +380,6 @@ static void commit(Surface *s)
 	} else if (x && x->role) {
 		if (r->tex && !x->win) {
 			x->win = [[Win alloc] initWith:x];
-			Obj *out = [objects(s->client, OUTPUT) firstObject];
-			if (out)
-				event(r, 0, "o", out);
 		} else if (!r->tex && x->win) {
 			[x->win gone];
 			x->win = nil;
@@ -1295,6 +1297,15 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_BUS:
 		bus_in(p, f->len);
 		break;
+	case W_X11: {
+		NSData *d = [NSData dataWithContentsOfFile:[linoxs_dir() stringByAppendingString:@"/../guest/x11.tar"]];
+		for (NSUInteger at = 0, n; at < d.length; at += n) {
+			n = MIN(d.length - at, (NSUInteger)1 << 20);
+			channel_send(W_X11, 0, 0, (const char *)d.bytes + at, n);
+		}
+		channel_send(W_X11, 0, 0, NULL, 0);
+		break;
+	}
 	case W_ICON:
 		if (!app_info())	/* it has its own */
 			dock_icon(f->len ? [NSData dataWithBytes:p length:f->len] : nil);

@@ -1,0 +1,23 @@
+linoxs: a click as a menu closes must not end every X11 program.
+
+The compositor says that the pointer enters a surface while the satellite is
+destroying it. The satellite rightly leaves that out ("stale surface"), so the
+pointer has no current surface, and the button that follows hit an unwrap().
+See docs/upstream-bugs.md, 20. The file is under MPL-2.0, and so is this patch.
+
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -769,7 +769,12 @@
+                     return;
+                 };
+ 
+-                let (server, seat, current_surface) = query.get().unwrap();
++                // query_one() only says that the pointer is there. It has no
++                // CurrentSurface if its enter was for one that had just gone.
++                let Some((server, seat, current_surface)) = query.get() else {
++                    warn!("could not click on surface: stale surface");
++                    return;
++                };
+ 
+                 // from linux/input-event-codes.h
+                 mod button_codes {

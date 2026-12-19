@@ -67,6 +67,10 @@ enum {
 	W_GIVE,		/* `id` for client `arg`, with its next W_DATA; it stays */
 	W_EVENT,	/* a new eventfd for client `arg`, likewise */
 	W_SIGNAL,	/* make that readable, and forget it */
+
+	/* Both ways */
+	W_X11,		/* from the machine: a program wants X11. Back: pieces of
+			 * x11.tar (tools/guest/x11.sh); an empty one is the end */
 };
 
 #define W_GPU_IDS 0xc0000000u

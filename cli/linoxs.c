@@ -57,6 +57,7 @@ static const char *usage_text =
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"       linoxs rmi IMAGE...      remove images from the store\n"
+	"       linoxs volume create [--size SIZE] NAME | ls [-q] | rm NAME...\n"
 	"       linoxs login [-u USER] [--password-stdin] [REGISTRY]\n"
 	"                                for private images; saved in the macOS keychain\n"
 	"       linoxs logout [REGISTRY] (default for both: Docker Hub)\n"
@@ -69,6 +70,8 @@ static const char *usage_text =
 	"runs without the image's entrypoint (as docker exec).\n"
 	"\n"
 	"  -v, --volume HOST:GUEST[:ro]  make a directory or file of the Mac visible\n"
+	"  -v, --volume NAME:GUEST[:ro]  a named volume, made if it is new: keeps its\n"
+	"                                data, and Linux owners (linoxs volume ls)\n"
 	"                                inside; also --mount type=bind,source=HOST,\n"
 	"                                target=GUEST[,readonly]\n"
 	"      --tmpfs GUEST[:OPTIONS]   an empty directory in memory\n"
@@ -552,6 +555,10 @@ static int brings_programs(const struct list *vols)
 
 	for (int i = 0; i < vols->n; i++) {
 		const char *g = strchr(vols->v[i], ':');
+		/* Only the Mac's directories: a new named volume is empty
+		 * unless an image fills it. */
+		if (g && !memchr(vols->v[i], '/', (size_t)(g - vols->v[i])))
+			continue;
 		for (size_t k = 0; g && k < sizeof(path) / sizeof(*path); k++) {
 			size_t n = strlen(path[k]);
 			if (!strncmp(g + 1, path[k], n) && (!g[1 + n] || g[1 + n] == ':'))
@@ -740,6 +747,8 @@ static int run(int argc, char **argv)
 	puts_(&cmd, o.debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
 	put_list(&cmd, "LINOXS_ARGV", &args);
 	put_list(&cmd, "LINOXS_ENV", &envv);
+	struct locks locks;	/* open until linoxs-vm, which we become, ends */
+	attach_volumes(&vabs, &cmd, &locks);
 	put_list(&cmd, "LINOXS_VOL", &vabs);
 	put_list(&cmd, "LINOXS_HOSTS", &o.hosts);
 	if (o.hostname) {
@@ -781,6 +790,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "start", env_start },
 		{ "stop", env_stop }, { "ls", env_ls }, { "rm", env_rm },
+		{ "volume", volume_cmd },
 	};
 	for (size_t i = 0; argc >= 2 && i < sizeof(cmds) / sizeof(*cmds); i++)
 		if (!strcmp(argv[1], cmds[i].name)) {

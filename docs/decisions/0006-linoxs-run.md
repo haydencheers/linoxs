@@ -77,7 +77,7 @@ image, which is pulled if it is missing.
 |---|---|
 | `--opt=value`, `-it`, `-eA=1`, `-p8080:80` | the same |
 | `-v HOST:GUEST[:ro]`, a directory or one file; `--mount type=bind`, `type=tmpfs`; `--tmpfs` | the same. `z`, `Z`, `cached`, `delegated`, `consistent` have no effect |
-| `-v NAME:GUEST`, `--mount type=volume` | refused: there are no named volumes. The reason: a directory of the Mac cannot keep Linux owners, which databases need. An environment keeps its data |
+| `-v NAME:GUEST`, `--mount type=volume` | as docker, but one environment or run at a time can have a volume (decision 0010) |
 | `-v GUEST` | accepted; the data goes where all changes go |
 | `-p [[ADDR:]HOST:]GUEST[/udp]`, ranges, `[::1]:` | the same, but without ADDR only this Mac can connect (127.0.0.1 and ::1); docker listens on all interfaces. UDP: IPv4 only, HOST needed. At most 64 TCP ports. A free port that was chosen is printed |
 | `-e`, `--env-file`, `-w`, `-u`, `--entrypoint`, `-h`, `--add-host`, `-m` | the same |

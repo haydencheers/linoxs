@@ -191,6 +191,7 @@ static void make_dirs(const char *path)
  *   HOST:GUEST[:ro]        a directory
  *   HOST:GUEST:[ro,]file   one file
  *   tmpfs:GUEST[:OPTIONS]  memory
+ *   NAME:GUEST[:ro][,nocopy]  a named volume (volume.c); NAME has no '/'
  * which is accepted here too, as environments save it.
  */
 void volumes(const struct list *vols, struct list *out)
@@ -198,7 +199,7 @@ void volumes(const struct list *vols, struct list *out)
 	for (int v = 0; v < vols->n; v++) {
 		const char *all = vols->v[v];
 		char *spec = strdup(all), *guest = strchr(spec, ':'), *opt, *w;
-		int ro = 0;
+		int ro = 0, named, nocopy = 0;
 		struct stat st;
 
 		/* -v GUEST: in docker a new volume, to keep the data out of
@@ -217,20 +218,30 @@ void volumes(const struct list *vols, struct list *out)
 			add(out, xasprintf("tmpfs:%s%s%s", guest, opt ? ":" : "", opt ? opt : ""));
 			continue;
 		}
+		named = !strchr(spec, '/');
 		while ((w = strsep(&opt, ","))) {
 			if (!strcmp(w, "ro") || !strcmp(w, "readonly"))
 				ro = 1;
+			else if (named && !strcmp(w, "nocopy"))
+				nocopy = 1;
 			/* the others say what is so here in any case */
 			else if (strcmp(w, "rw") && strcmp(w, "z") && strcmp(w, "Z") &&
 				 strcmp(w, "cached") && strcmp(w, "delegated") &&
 				 strcmp(w, "consistent") && strcmp(w, "file"))
 				fail("--volume %s: option must be ro or rw", all);
 		}
-		if (stat(spec, &st)) {
-			if (!strchr(spec, '/'))
-				fail("--volume %s: there is no directory %s here, and volumes with "
-				     "a name are not supported; for a directory, write ./%s",
+		if (named) {
+			if (!good_name(spec))
+				fail("--volume %s: %s is not a volume's name; for a directory, write ./%s",
 				     all, spec, spec);
+			if (!stat(spec, &st))
+				fprintf(stderr, "linoxs: %s is a named volume, not the one here on the Mac; "
+					"for that, write ./%s\n", spec, spec);
+			add(out, xasprintf("%s:%s%s%s%s", spec, guest, ro || nocopy ? ":" : "",
+					   ro ? "ro" : "", nocopy ? ro ? ",nocopy" : "nocopy" : ""));
+			continue;
+		}
+		if (stat(spec, &st)) {
 			make_dirs(spec);	/* as docker does */
 			if (stat(spec, &st))
 				fail("--volume %s: %s: %s", all, spec, strerror(errno));
@@ -245,12 +256,13 @@ void volumes(const struct list *vols, struct list *out)
 	}
 }
 
-/* --mount type=bind,source=HOST,target=GUEST[,readonly], or type=tmpfs */
+/* --mount type=bind,source=HOST,target=GUEST[,readonly], type=tmpfs, or
+ * type=volume,source=NAME,target=GUEST[,readonly][,volume-nocopy] */
 static void mount_option(struct opts *o, const char *all)
 {
 	char *spec = strdup(all), *w;
 	const char *type = "volume", *src = NULL, *dst = NULL, *size = NULL;
-	int ro = 0;
+	int ro = 0, nocopy = 0;
 	struct stat st;
 
 	while ((w = strsep(&spec, ","))) {
@@ -266,6 +278,8 @@ static void mount_option(struct opts *o, const char *all)
 			dst = v;
 		else if (!strcmp(w, "readonly") || !strcmp(w, "ro"))
 			ro = !v || !strcmp(v, "true") || !strcmp(v, "1");
+		else if (!strcmp(w, "volume-nocopy"))
+			nocopy = !v || !strcmp(v, "true") || !strcmp(v, "1");
 		else if (v && !strcmp(w, "tmpfs-size"))
 			size = v;
 		else if (strcmp(w, "consistency") && strcmp(w, "bind-propagation"))
@@ -281,8 +295,12 @@ static void mount_option(struct opts *o, const char *all)
 		if (stat(src, &st))		/* here docker makes nothing */
 			fail("--mount %s: %s: %s", all, src, strerror(errno));
 		add(&o->vols, xasprintf("%s:%s%s", absolute(src), dst, ro ? ":ro" : ""));
-	} else if (strcmp(type, "volume") || src) {
-		fail("--mount %s: only type=bind with source=, or type=tmpfs", all);
+	} else if (strcmp(type, "volume")) {
+		fail("--mount %s: only type=bind, volume or tmpfs", all);
+	} else if (src) {		/* without: as -v GUEST */
+		if (strchr(src, '/'))
+			fail("--mount %s: %s is not a volume's name; a directory needs type=bind", all, src);
+		add(&o->vols, xasprintf("%s:%s:%s%s", src, dst, ro ? "ro" : "rw", nocopy ? ",nocopy" : ""));
 	}
 }
 

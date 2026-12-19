@@ -42,7 +42,7 @@ check "-v one file, written" "$(tr '\n' ' ' <"$tmp/file")" "hello more "
 check "-v directory, docker's options" "$(D -v "$tmp/dir:/d:ro,z" -v "$tmp/dir:/e:cached" debian:13 cat /d/f /e/f | tr '\n' ' ')" "inside inside "
 D -v "$tmp/new/one:/d" debian:13 touch /d/x >/dev/null
 check "-v makes a missing directory" "$(ls "$tmp/new/one")" x
-has "-v with a volume name is refused" "$(D -v data:/d debian:13 true)" "volumes with a name are not supported"
+has "-v with a bad volume name is refused" "$(D -v _data:/d debian:13 true)" "not a volume's name"
 check "--mount bind" "$(D --mount "type=bind,source=$tmp/dir,target=/d,readonly" debian:13 sh -c 'cat /d/f; touch /d/y 2>/dev/null || echo read-only' | tr '\n' ' ')" "inside read-only "
 has "--mount of a missing source fails" "$(D --mount "type=bind,src=$tmp/no,dst=/d" debian:13 true)" "No such file"
 check "--tmpfs, --mount type=tmpfs" "$(D --tmpfs /a:rw,noexec,size=8m --mount type=tmpfs,dst=/b debian:13 sh -c 'grep -c " /[ab] tmpfs" /proc/mounts; df -m /a | tail -1 | tr -s " " | cut -d" " -f2' | tr '\n' ' ')" "2 8 "

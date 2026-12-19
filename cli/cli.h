@@ -61,5 +61,21 @@ int env_start(int argc, char **argv);
 int env_stop(int argc, char **argv);
 int env_ls(int argc, char **argv);
 int env_rm(int argc, char **argv);
+const char *home(void);		/* LINOXS_HOME or ~/.linoxs */
+int good_name(const char *name);
+const char *size_text(long long n);
+long long own_bytes(const char *path);
+long long size_option(const char *s, long long min);	/* "100G" */
+/* Run linoxs-unpack MODE in a guest on the disk file DISK. */
+void prepare_disk(const char *mode, const char *disk);
+/* The environments whose saved options name this volume: "a, b", or "" */
+const char *volume_users(const char *volume);
+
+/* volume.c */
+struct locks { int fd[16], n; };
+int is_named(const char *vol);
+void volume_make(const char *name, const char *size);
+void attach_volumes(struct list *vols, struct buf *cmd, struct locks *locks);
+int volume_cmd(int argc, char **argv);
 
 #endif

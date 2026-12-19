@@ -4,7 +4,7 @@
 #                               static), /dev/console
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-out="$root/build/guest"
+out="${OUT:-$root/build/guest}"	# OUT: build elsewhere
 mkdir -p "$out"
 container run --rm -v "$out:/out" -v "$root/guest:/guest:ro" debian:13 /bin/sh -c '
 set -e

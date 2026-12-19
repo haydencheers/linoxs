@@ -49,7 +49,7 @@
 
 /* ---- where things are ---- */
 
-static const char *home(void)
+const char *home(void)
 {
 	static char *h;
 
@@ -67,7 +67,7 @@ static const char *home(void)
 	return h;
 }
 
-static int good_name(const char *n)
+int good_name(const char *n)
 {
 	if (!isalnum((unsigned char)*n) || strlen(n) > 63)
 		return 0;
@@ -457,7 +457,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 }
 
 /* The kernel command line of an environment's VM. */
-static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o)
+static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o, struct locks *locks)
 {
 	struct list vabs = { 0 }, host = { 0 };
 
@@ -471,6 +471,7 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o)
 			     file_of(name, "disk.ext4")));
 	add(&host, o->hostname ? o->hostname : name);
 	put_list(cmd, "LINOXS_NAME", &host);
+	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
 	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
 }
@@ -479,8 +480,9 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o)
 static void launch(const char *name, const struct opts *o, int lock_fd)
 {
 	struct buf cmd = { 0 };
+	struct locks vol;
 
-	env_cmdline(&cmd, name, o);	/* may fail: while we have the terminal */
+	env_cmdline(&cmd, name, o, &vol);	/* may fail: while we have the terminal */
 	int listener = sock(name, 1);
 	if (listener < 0)
 		fail("%s: %s", file_of(name, "sock"), strerror(errno));
@@ -499,15 +501,21 @@ static void launch(const char *name, const struct opts *o, int lock_fd)
 		dup2(null, 0);
 		dup2(log >= 0 ? log : null, 1);
 		dup2(log >= 0 ? log : null, 2);
-		for (int fd = 3; fd < 256; fd++)
-			if (fd != lock_fd && fd != listener)
+		for (int fd = 3; fd < 256; fd++) {
+			int keep = fd == lock_fd || fd == listener;
+			for (int i = 0; i < vol.n; i++)
+				keep |= fd == vol.fd[i];
+			if (!keep)
 				close(fd);
+		}
 		if (chdir("/"))
 			_exit(1);
 		keeper(name, listener, o, &cmd);
 	}
 	close(listener);
 	close(lock_fd);
+	for (int i = 0; i < vol.n; i++)
+		close(vol.fd[i]);
 	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
 		;
 }
@@ -840,6 +848,45 @@ static void unmake(void)
 	}
 }
 
+/* A SIZE such as 100G, in bytes. */
+long long size_option(const char *s, long long min)
+{
+	char *end;
+	double v = strtod(s, &end);
+
+	switch (toupper((unsigned char)*end)) {
+	case 'T': v *= 1024;	/* fall through */
+	case 'G': v *= 1 << 30; break;
+	case 'M': v *= 1 << 20; break;
+	default: fail("--size %s: want e.g. 100G", s);
+	}
+	if (end[1] || v < (double)min || v > 1e13)
+		fail("--size %s: want %lldM to 9T", s, (min + (1 << 20) - 1) >> 20);
+	return (long long)v & ~0xfffffLL;
+}
+
+void prepare_disk(const char *mode, const char *disk)
+{
+	char *self = xasprintf("%s/linoxs", exe_dir());
+	pid_t pid = fork();
+	if (pid < 0)
+		fail("fork: %s", strerror(errno));
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDONLY);
+		dup2(null, 0);
+		dup2(2, 1);
+		execl(self, self, "run", "--no-net", "--no-cwd", "--root",
+		      xasprintf("%s/../guest/unpack-root", exe_dir()), "--disk", disk,
+		      "linoxs-unpack", mode, "/dev/ubda", (char *)NULL);
+		_exit(125);
+	}
+	int status;
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	if (status)
+		fail("preparing the disk failed");
+}
+
 static void save(FILE *f, const char *opt, const char *v)
 {
 	if (strchr(v, '\n'))
@@ -887,8 +934,11 @@ int env_create(int argc, char **argv)
 	f = fopen(xasprintf("%s/options", tmp), "w");
 	if (!f)
 		fail("%s: %s", tmp, strerror(errno));
-	for (int i = 0; i < vabs.n; i++)
+	for (int i = 0; i < vabs.n; i++) {
+		if (is_named(vabs.v[i]))
+			volume_make(strndup(vabs.v[i], strcspn(vabs.v[i], ":")), NULL);
 		save(f, "-v", vabs.v[i]);
+	}
 	for (int i = 0; i < o.ports.n; i++)
 		save(f, "-p", o.ports.v[i]);
 	for (int i = 0; i < envv.n; i++)
@@ -918,42 +968,15 @@ int env_create(int argc, char **argv)
 	 * does not need: a journal, so that a killed VM leaves it consistent,
 	 * and room (linoxs-unpack --writable).
 	 */
-	char *disk = xasprintf("%s/disk.ext4", tmp), *end;
+	char *disk = xasprintf("%s/disk.ext4", tmp);
 	struct stat st;
 	if (clonefile(xasprintf("%s/rootfs.ext4", img), disk, 0) || chmod(disk, 0600) || stat(disk, &st))
 		fail("%s: %s", disk, strerror(errno));
 	if (o.size) {
-		double v = strtod(o.size, &end);
-		switch (toupper((unsigned char)*end)) {
-		case 'T': v *= 1024;	/* fall through */
-		case 'G': v *= 1 << 30; break;
-		case 'M': v *= 1 << 20; break;
-		default: fail("--size %s: want e.g. 100G", o.size);
-		}
-		if (end[1] || v < (double)st.st_size || v > 1e13)
-			fail("--size %s: want %lldG (the image's size) to 9T", o.size,
-			     (long long)((st.st_size + (1 << 30) - 1) >> 30));
-		if (truncate(disk, (off_t)v & ~(off_t)0xfffff))
+		if (truncate(disk, (off_t)size_option(o.size, (long long)st.st_size)))
 			fail("%s: %s", disk, strerror(errno));
 	}
-	char *self = xasprintf("%s/linoxs", exe_dir());
-	pid_t pid = fork();
-	if (pid < 0)
-		fail("fork: %s", strerror(errno));
-	if (pid == 0) {
-		int null = open("/dev/null", O_RDONLY);
-		dup2(null, 0);
-		dup2(2, 1);
-		execl(self, self, "run", "--no-net", "--no-cwd", "--root",
-		      xasprintf("%s/../guest/unpack-root", exe_dir()), "--disk", disk,
-		      "linoxs-unpack", "--writable", "/dev/ubda", (char *)NULL);
-		_exit(125);
-	}
-	int status;
-	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
-		;
-	if (status)
-		fail("preparing the disk failed");
+	prepare_disk("--writable", disk);
 	if (renamex_np(tmp, dir_of(name), RENAME_EXCL))
 		fail("%s: %s", name, errno == EEXIST ? "already exists" : strerror(errno));
 	making = NULL;
@@ -1032,7 +1055,7 @@ int env_stop(int argc, char **argv)
 }
 
 /* Bytes that FILE does not share with a clone (macOS 10.15+), else all. */
-static long long own_bytes(const char *file)
+long long own_bytes(const char *file)
 {
 	struct attrlist al = { .bitmapcount = ATTR_BIT_MAP_COUNT, .forkattr = ATTR_CMNEXT_PRIVATESIZE };
 	struct __attribute__((packed)) { uint32_t len; off_t size; } r = { 0 };
@@ -1043,7 +1066,7 @@ static long long own_bytes(const char *file)
 	return stat(file, &st) ? 0 : (long long)st.st_blocks * 512;
 }
 
-static const char *size_text(long long n)
+const char *size_text(long long n)
 {
 	return n >= 1LL << 30 ? xasprintf("%.1fG", (double)n / (1LL << 30)) :
 		xasprintf("%lldM", (n + (1 << 19)) >> 20);
@@ -1097,6 +1120,32 @@ int env_ls(int argc, char **argv)
 		       size_text(own_bytes(file_of(n, "disk.ext4"))));
 	}
 	return 0;
+}
+
+const char *volume_users(const char *volume)
+{
+	struct dirent *e;
+	const char *users = "";
+	size_t len = strlen(volume);
+	DIR *d = opendir(xasprintf("%s/envs", home()));
+
+	while (d && (e = readdir(d))) {
+		char line[8192];
+		int value = 0, found = 0;
+		FILE *f = env_exists(e->d_name) ? fopen(file_of(e->d_name, "options"), "r") : NULL;
+
+		while (f && fgets(line, sizeof(line), f)) {
+			found |= value && !strncmp(line, volume, len) && line[len] == ':';
+			value = !strcmp(line, "-v\n");
+		}
+		if (f)
+			fclose(f);
+		if (found)
+			users = xasprintf("%s%s%s", users, *users ? ", " : "", e->d_name);
+	}
+	if (d)
+		closedir(d);
+	return users;
 }
 
 int env_rm(int argc, char **argv)

@@ -298,6 +298,20 @@ static int make_writable(char *dev)
 	return 0;
 }
 
+/* linoxs-unpack --volume DEVICE: an empty filesystem with a journal, for a
+ * named volume (decision 0010). lost+found goes: databases want an empty
+ * directory, and e2fsck makes it again when it needs one. */
+static int make_volume(char *dev)
+{
+	tool("/usr/sbin/mke2fs", (char *[]){ "mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096",
+		"-m", "0", "-J", "size=64", "-E",
+		"lazy_itable_init=1,lazy_journal_init=1,nodiscard", dev, NULL });
+	mkdir("/mnt", 0755);
+	if (mount(dev, "/mnt", "ext4", 0, "noinit_itable") || rmdir("/mnt/lost+found") || umount("/mnt"))
+		die("%s: %s", dev, strerror(errno));
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	char line[512], *names[512];
@@ -305,6 +319,8 @@ int main(int argc, char **argv)
 
 	if (argc == 3 && !strcmp(argv[1], "--writable"))
 		return make_writable(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "--volume"))
+		return make_volume(argv[2]);
 	if (argc != 4)
 		die("usage: linoxs-unpack DEVICE LIST BLOBDIR");
 	FILE *f = fopen(argv[2], "r");

@@ -9,7 +9,8 @@
  *   LINOXS_ARGV  program and arguments           (required)
  *   LINOXS_ENV   environment for the program
  *   LINOXS_VOL   host directories: HOST:GUEST[:ro], one file:
- *                HOST:GUEST:[ro,]file, memory: tmpfs:GUEST[:OPTIONS]
+ *                HOST:GUEST:[ro,]file, memory: tmpfs:GUEST[:OPTIONS],
+ *                named volumes: @DEVICE:GUEST[:ro][,nocopy]
  *   LINOXS_HOSTS lines for /etc/hosts: NAME:ADDRESS (or host-gateway)
  *   LINOXS_ROOT  host directory to use as / (overlaid on tmpfs, so writes
  *                stay in the guest); none: an empty tmpfs root
@@ -89,6 +90,7 @@ void finish(int status)
 	for (fd = 0; fd <= 2; fd++)
 		if (isatty(fd))
 			tcdrain(fd);
+	volumes_down();
 	sync();
 	fd = open("/proc/exitcode", O_WRONLY);
 	if (fd >= 0) {
@@ -100,7 +102,7 @@ void finish(int status)
 	_exit(status);
 }
 
-static void die(const char *fmt, ...)
+void die(const char *fmt, ...)
 {
 	va_list ap;
 
@@ -155,6 +157,58 @@ static char **decode_list(const char *s)
 	return v;
 }
 
+/*
+ * Where PATH is under /newroot, with the links on the way followed as the
+ * program will see them: /var/run/x is /newroot/run/x, not our own /run/x.
+ * What does not exist is taken as it is written.
+ */
+static void in_root(const char *path, char *out, size_t size)
+{
+	char todo[8192], link[4096], next[4096];
+	int hops = 0;
+
+	snprintf(todo, sizeof(todo), "%s", path);
+	snprintf(out, size, "/newroot");
+	for (char *p = todo; *p;) {
+		char *e;
+		ssize_t n;
+
+		while (*p == '/')
+			p++;
+		e = p + strcspn(p, "/");
+		if (e == p)
+			break;
+		if (e - p == 1 && *p == '.') {
+			p = e;
+			continue;
+		}
+		if (e - p == 2 && !strncmp(p, "..", 2)) {
+			if (strcmp(out, "/newroot"))
+				*strrchr(out, '/') = 0;
+			p = e;
+			continue;
+		}
+		if (snprintf(next, sizeof(next), "%s/%.*s", out, (int)(e - p), p) >= (int)sizeof(next))
+			die("%s: too long", path);
+		n = readlink(next, link, sizeof(link) - 1);
+		if (n < 0) {
+			snprintf(out, size, "%s", next);
+			p = e;
+			continue;
+		}
+		link[n] = 0;
+		if (++hops > 40)
+			die("%s: too many links", path);
+		if (link[0] == '/')
+			snprintf(out, size, "/newroot");
+		char *rest = strdup(e);
+		if (snprintf(todo, sizeof(todo), "%s/%s", link, rest) >= (int)sizeof(todo))
+			die("%s: too long", path);
+		free(rest);
+		p = todo;
+	}
+}
+
 static void mkdirs(const char *path, mode_t mode)
 {
 	char buf[4096];
@@ -170,8 +224,8 @@ static void mkdirs(const char *path, mode_t mode)
 	mkdir(buf, mode);
 }
 
-static void must_mount(const char *src, const char *dst, const char *type,
-		       unsigned long flags, const char *data)
+void must_mount(const char *src, const char *dst, const char *type,
+		unsigned long flags, const char *data)
 {
 	say("mount %s %s on %s%s%s", type, src, dst, data ? " -o " : "", data ? data : "");
 	if (mount(src, dst, type, flags, data))
@@ -639,18 +693,19 @@ static void add_tmpfs(char *guest)
 		else if (*w)
 			snprintf(data + n, sizeof(data) - n, ",%s", w);
 	}
-	snprintf(dst, sizeof(dst), "/newroot%s", guest);
+	in_root(guest, dst, sizeof(dst));
 	mkdirs(dst, 0755);
 	must_mount("tmpfs", dst, "tmpfs", flags, data);
 }
 
-/* HOST:GUEST[:ro], HOST:GUEST:[ro,]file, or tmpfs:GUEST[:OPTIONS] */
+/* HOST:GUEST[:ro], HOST:GUEST:[ro,]file, tmpfs:GUEST[:OPTIONS], or
+ * @DEVICE:GUEST[:ro][,nocopy] */
 static void add_volume(const char *all, int number)
 {
 	char *spec = strdup(all), *guest = strchr(spec, ':'), *opt, *w;
 	unsigned long flags = 0;
 	char dst[4096], dir[64], src[4096];
-	int file = 0, fd;
+	int file = 0, nocopy = 0, fd;
 
 	if (!guest)
 		die("bad volume %s (want HOST:GUEST[:ro])", all);
@@ -667,12 +722,18 @@ static void add_volume(const char *all, int number)
 			flags |= MS_RDONLY;
 		else if (!strcmp(w, "file"))
 			file = 1;
+		else if (!strcmp(w, "nocopy"))
+			nocopy = 1;
 		else if (strcmp(w, "rw"))
 			die("bad volume option %s", w);
 	}
-	snprintf(dst, sizeof(dst), "/newroot%s", guest);
+	in_root(guest, dst, sizeof(dst));
 	if (!file) {
 		mkdirs(dst, 0755);
+		if (*spec == '@') {
+			mount_volume(spec + 1, dst, flags != 0, nocopy);
+			return;
+		}
 		must_mount("none", dst, "hostfs", flags, spec);
 		return;
 	}

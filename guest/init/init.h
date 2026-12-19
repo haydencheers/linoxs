@@ -12,6 +12,10 @@ extern int report_fd;
 void become(char **argv, char **env, const char *user, const char *cwd)
 	__attribute__((noreturn));
 
+/* windows.c */
+extern int serve_windows;
+char **start_windows(char **env);
+
 /* Power off; STATUS becomes linoxs-vm's exit status. */
 void finish(int status) __attribute__((noreturn));
 

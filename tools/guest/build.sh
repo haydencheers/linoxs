@@ -6,7 +6,7 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out="${OUT:-$root/build/guest}"	# OUT: build elsewhere
 mkdir -p "$out"
-container run --rm -v "$out:/out" -v "$root/guest:/guest:ro" debian:13 /bin/sh -c '
+container run --rm -v "$out:/out" -v "$root/guest:/guest:ro" -v "$root/kernel/overlay:/kernel/overlay:ro" debian:13 /bin/sh -c '
 set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

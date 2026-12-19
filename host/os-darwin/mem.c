@@ -23,9 +23,30 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
 #include "internal.h"
+
+/* LINOXS_MEM_TO=FD: a socket of whoever started us, who gets a descriptor of
+ * the machine's memory too: `linoxs gui` draws windows from it. */
+static void pass_on(int fd)
+{
+	const char *e = getenv("LINOXS_MEM_TO");
+	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c = { 0 };
+	char one = 'M';
+	struct iovec v = { &one, 1 };
+	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = &c, .msg_controllen = sizeof(c) };
+
+	if (!e || !*e)
+		return;
+	c.h.cmsg_len = CMSG_LEN(sizeof(int));
+	c.h.cmsg_level = SOL_SOCKET;
+	c.h.cmsg_type = SCM_RIGHTS;
+	memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
+	sendmsg(atoi(e), &m, 0);
+	close(atoi(e));
+}
 
 int create_mem_file(unsigned long long len)
 {
@@ -50,6 +71,7 @@ int create_mem_file(unsigned long long len)
 		close(fd);
 		return err;
 	}
+	pass_on(fd);
 	return fd;
 }
 

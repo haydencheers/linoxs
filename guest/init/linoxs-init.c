@@ -773,6 +773,26 @@ static void give_up(int status)
 	_exit(status);
 }
 
+/* Would exec_prog find PROG? */
+static int in_path(const char *prog, char **env)
+{
+	const char *p = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+	char buf[4096];
+
+	if (strchr(prog, '/'))
+		return !access(prog, X_OK);
+	for (char **e = env; *e; e++)
+		if (!strncmp(*e, "PATH=", 5))
+			p = *e + 5;
+	for (; p; p = strchr(p, ':') ? strchr(p, ':') + 1 : NULL) {
+		int n = (int)strcspn(p, ":");
+		snprintf(buf, sizeof(buf), "%.*s%s%s", n, p, n ? "/" : "", prog);
+		if (!access(buf, X_OK))
+			return 1;
+	}
+	return 0;
+}
+
 void become(char **argv, char **env, const char *user, const char *cwd)
 {
 	static struct ident id;
@@ -816,6 +836,24 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		fprintf(stderr, "linoxs: user %d:%d: %s\n", id.uid, id.gid,
 			strerror(errno));
 		give_up(126);
+	}
+	if (serve_windows) {
+		env = start_windows(env);
+		/* Desktop programs talk to each other over D-Bus, and wait for
+		 * it if it is not there. */
+		static char *run[] = { "dbus-run-session", "--" };
+		int n = 0, have = 0;
+		while (argv[n])
+			n++;
+		for (char **v = env; *v; v++)
+			have |= !strncmp(*v, "DBUS_SESSION_BUS_ADDRESS=", 25);
+		/* Without a PROGRAM to run, its own error is the better one */
+		if (!have && in_path(argv[0], env) && !access("/usr/bin/dbus-run-session", X_OK)) {
+			char **a = calloc((size_t)n + 3, sizeof(*a));
+			memcpy(a, run, sizeof(run));
+			memcpy(a + 2, argv, (size_t)n * sizeof(*a));
+			argv = a;
+		}
 	}
 	say("exec %s as %d:%d", argv[0], id.uid, id.gid);
 	exec_prog(argv, env);

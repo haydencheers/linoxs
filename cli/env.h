@@ -25,6 +25,8 @@ void saved_options(const char *name, struct opts *o);
 void build_request(const char *name, const struct opts *o, int tty, int argc, char **argv, struct buf *req);
 int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int input);
 void sweep(void);
+int receive_fd(int s, int flags);
+void pass_fd(int s, int fd);
 void remove_env(const char *name);	/* we hold its lock, or are its keeper */
 void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
 	      const struct list *cmd);

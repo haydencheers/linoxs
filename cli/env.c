@@ -346,9 +346,44 @@ static struct client *client_of(uint32_t id)
 
 static void keeper(const char *name, int listener, const struct opts *o, struct buf *cmd)
 	__attribute__((noreturn));
+/* A descriptor that came over, or -1 */
+int receive_fd(int s, int flags)
+{
+	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c;
+	char one;
+	struct iovec v = { &one, 1 };
+	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = &c, .msg_controllen = sizeof(c) };
+	int fd = -1;
+
+	if (recvmsg(s, &m, flags) == 1 && CMSG_FIRSTHDR(&m) && c.h.cmsg_type == SCM_RIGHTS)
+		memcpy(&fd, CMSG_DATA(&c.h), sizeof(fd));
+	if (fd >= 0)
+		fcntl(fd, F_SETFD, FD_CLOEXEC);
+	return fd;
+}
+
+/* One byte, with FD if it is one */
+void pass_fd(int s, int fd)
+{
+	union { struct cmsghdr h; char b[CMSG_SPACE(sizeof(int))]; } c = { 0 };
+	char one = 'M';
+	struct iovec v = { &one, 1 };
+	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1 };
+
+	if (fd >= 0) {
+		m.msg_control = &c;
+		m.msg_controllen = sizeof(c);
+		c.h.cmsg_len = CMSG_LEN(sizeof(int));
+		c.h.cmsg_level = SOL_SOCKET;
+		c.h.cmsg_type = SCM_RIGHTS;
+		memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
+	}
+	sendmsg(s, &m, 0);
+}
+
 static void keeper(const char *name, int listener, const struct opts *o, struct buf *cmd)
 {
-	int to[2], from[2], big = SES_WINDOW;
+	int to[2], from[2], mem[2], memory = -1, big = SES_WINDOW;
 	struct buf in = { 0 }, out = { 0 };
 
 	signal(SIGPIPE, SIG_IGN);
@@ -363,10 +398,14 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			setsockopt(f[k], SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
 		}
 	}
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, mem))
+		fail("socketpair: %s", strerror(errno));
+	fcntl(mem[0], F_SETFD, FD_CLOEXEC);
 	pid_t vm = fork();
 	if (vm < 0)
 		fail("fork: %s", strerror(errno));
 	if (vm == 0) {
+		setenv("LINOXS_MEM_TO", xasprintf("%d", mem[1]), 1);
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGINT, SIG_DFL);
 		dup2(to[1], 0);
@@ -375,6 +414,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	}
 	close(to[1]);
 	close(from[1]);
+	close(mem[1]);
 	nonblock(to[0]);
 	nonblock(from[0]);
 	nonblock(listener);
@@ -567,6 +607,16 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					}
 					break;
 				}
+				case S_MEMORY:
+					if (memory < 0) {	/* it may only just be starting */
+						struct pollfd w = { .fd = mem[0], .events = POLLIN };
+						if (poll(&w, 1, 5000) > 0)
+							memory = receive_fd(mem[0], MSG_DONTWAIT);
+					}
+					/* the first thing it hears from us after S_HELLO */
+					flush_some(c->fd, &c->out);
+					pass_fd(c->fd, memory);
+					break;
 				case S_INFO: {
 					struct ses_info inf = { vm, programs, keep };
 					put_frame(&c->out, 0, S_INFO, 0, &inf, sizeof(inf));
@@ -1129,6 +1179,67 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	int status = attend(s, &req, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0, 1);
+	warn_if_full();
+	return status;
+}
+
+/* linoxs gui [OPTIONS] NAME [PROGRAM [ARGS...]]: PROGRAM's windows on the Mac
+ * (decision 0013). linoxs-window gets the session's stdin and stdout, over
+ * which the program's Wayland connections come, and the machine's memory,
+ * where its pictures are. */
+int env_gui(int argc, char **argv)
+{
+	struct opts given = { 0 }, o = { 0 };
+	struct buf req = { 0 }, ask = { 0 };
+	int started, to[2], from[2], n = parse(&given, argc, argv);
+
+	if (n >= argc)
+		fail("usage: linoxs gui [OPTIONS] NAME PROGRAM [ARGS...]");
+	const char *name = argv[n];
+	need(name);
+	saved_options(name, &o);
+	parse(&o, n, argv);
+	build_request(name, &o, 0, argc - n - 1, argv + n + 1, &req);
+	int s = reach(name, &o, &started);
+
+	/* Its answer is the first that comes: served() has read S_HELLO */
+	put_frame(&ask, 0, S_MEMORY, 0, NULL, 0);
+	send_all(s, &ask);
+	struct pollfd w = { .fd = s, .events = POLLIN };
+	int mem = poll(&w, 1, 8000) > 0 ? receive_fd(s, 0) : -1;
+	if (mem < 0)	/* an older keeper does not know the question */
+		fail("%s was started by an older linoxs: linoxs stop %s, then try again", name, name);
+	if (pipe(to) || pipe(from))
+		fail("pipe: %s", strerror(errno));
+	const char *prog = argc > n + 1 ? argv[n + 1] : name, *base = strrchr(prog, '/');
+	pid_t pid = fork();
+	if (pid < 0)
+		fail("fork: %s", strerror(errno));
+	if (pid == 0) {
+		char *exe = xasprintf("%s/linoxs-window", exe_dir());
+		close(s);
+		close(to[0]);
+		close(from[1]);
+		fcntl(mem, F_SETFD, 0);
+		hold_signals(0);
+		execl(exe, exe, base ? base + 1 : prog, xasprintf("%d", from[0]), xasprintf("%d", to[1]),
+		      xasprintf("%d", mem), (char *)NULL);
+		fprintf(stderr, "linoxs: %s: %s\n", exe, strerror(errno));
+		_exit(125);
+	}
+	close(to[1]);
+	close(from[0]);
+	close(mem);
+	/* attend() is between our descriptors 0 and 1 and the program */
+	dup2(to[0], 0);
+	dup2(from[1], 1);
+	close(to[0]);
+	close(from[1]);
+	signal(SIGPIPE, SIG_IGN);
+	int status = attend(s, &req, S_OPEN, SES_WINDOWS, 1), st;
+	close(0);
+	close(1);
+	waitpid(pid, &st, 0);
 	warn_if_full();
 	return status;
 }

@@ -65,6 +65,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	    int argc, char **argv);
 int env_create(int argc, char **argv);
 int env_shell(int argc, char **argv);
+int env_gui(int argc, char **argv);
 int is_container(const char *name);
 int env_ls(int argc, char **argv);
 int env_copy(int argc, char **argv);	/* backup.c */

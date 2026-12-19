@@ -1,0 +1,202 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * linoxs-window: a Wayland compositor whose windows are the Mac's (decision
+ * 0013). server.m speaks Wayland; mac.m has the windows, Metal and the input;
+ * keymap.m gives Linux programs the Mac's keyboard layout.
+ * All of it runs on the main thread.
+ */
+#import <Cocoa/Cocoa.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include "../guest/init/windows.h"
+
+@class Client, Surface, Xdg, Win, Source;
+
+enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEAT, OUTPUT, DATA_MANAGER,
+	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION,
+	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
+	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN };
+
+@interface Obj : NSObject { @public
+	uint32_t oid;
+	int kind, version;
+	__weak Client *client;
+	__weak id link;		/* what it is about: a surface, an offer's source... */
+}
+@end
+
+/* A program's connection */
+@interface Client : NSObject { @public
+	uint32_t cid, next_server_id;
+	NSMutableDictionary<NSNumber *, Obj *> *objs;
+	NSMutableData *in, *out;
+	NSMutableArray *fds;	/* Memory, or NSNumber: a pipe */
+	id waits;		/* Memory that is to come first */
+	BOOL dead;
+}
+@end
+
+@interface Memory : NSObject { @public
+	uint32_t mid;
+	uint8_t *at;
+	size_t size;
+}
+@end
+
+@interface Buffer : Obj { @public
+	Memory *mem;
+	size_t offset;
+	int w, h, stride;
+	BOOL opaque;
+}
+@end
+
+@interface Region : Obj { @public
+	NSMutableArray *rects;	/* NSValue, with the sign of its effect in signs */
+	NSMutableArray<NSNumber *> *signs;
+}
+- (BOOL)has:(NSPoint)p;
+@end
+
+/* What wl_surface.commit applies at once */
+@interface State : NSObject { @public
+	BOOL attached, has_scale, has_input, has_source, has_dest, all;
+	Buffer *buffer;
+	NSRect damage, bdamage;	/* in the surface's and the buffer's units */
+	NSMutableArray<Obj *> *frames;
+	int scale;
+	Region *input;
+	NSRect source;
+	NSSize dest;
+}
+@end
+
+@interface Surface : Obj { @public
+	State *pending, *cached;
+	id<MTLTexture> tex;
+	id<MTLCommandBuffer> used;	/* the last drawing with tex */
+	int bw, bh, scale;
+	BOOL opaque;
+	NSRect source;			/* empty: all of it */
+	NSSize dest;
+	Region *input;
+	NSMutableArray<Obj *> *frames;
+	NSMutableArray<Surface *> *stack;	/* itself and what is on and below it */
+	__weak Surface *parent;
+	NSPoint sub, next_sub;
+	BOOL sync;
+	__weak Xdg *xdg;
+	BOOL is_cursor, is_icon;
+	NSPoint hot;
+}
+- (NSSize)size;			/* in points */
+- (Surface *)root;
+- (NSPoint)offset;		/* in its root */
+- (Surface *)at:(NSPoint)p;	/* the topmost with input there, or nil */
+@end
+
+@interface Positioner : Obj { @public
+	NSSize size;
+	NSRect anchor_rect;
+	int anchor, gravity, adjust;
+	NSPoint offset;
+}
+@end
+
+/* xdg_surface with its role */
+@interface Xdg : Obj { @public
+	Surface *surface;
+	NSRect geometry;
+	BOOL has_geometry, configured;
+	uint32_t serial, acked, size_serial;
+	Win *win;
+	Obj *role;
+	/* toplevel */
+	NSString *title;
+	__weak Xdg *parent;	/* and a popup's */
+	NSSize min, max;
+	BOOL server_deco;
+	Obj *deco, *kde;
+	/* popup */
+	NSRect place;		/* in the parent's geometry */
+	BOOL grab;
+}
+- (NSRect)geo;
+- (void)configure:(NSSize)s;
+- (void)close;
+@end
+
+@interface Source : Obj { @public
+	NSMutableArray<NSString *> *mimes;
+	int actions;
+}
+@end
+
+/* One window of the Mac: a toplevel's or a popup's */
+@interface Win : NSObject <NSWindowDelegate> { @public
+	__weak Xdg *xdg;
+	NSWindow *window;
+	NSView *view;
+	CAMetalLayer *layer;
+	BOOL dirty, resizing_ourselves, centred;
+	NSSize sent, want;	/* toplevel: the size it was told, and is to be told */
+	double drawn;
+}
+- (instancetype)initWith:(Xdg *)x;
+- (void)committed;
+- (void)retitle;
+- (void)gone;
+- (BOOL)decorated;
+- (void)draw;
+- (id<MTLTexture>)paper:(MTLStorageMode)mode;
+- (void)render:(id<MTLTexture>)to with:(id<MTLCommandBuffer>)cb;
+- (NSPoint)origin;		/* of the geometry: on the screen, y down */
+@end
+
+/* server.m */
+extern NSMutableArray<Client *> *clients;
+extern double now(void);
+extern uint32_t next_serial(void);
+void frame_in(const struct win_frame *f, const uint8_t *p);
+void event(Obj *o, int opcode, const char *fmt, ...);	/* u i f s o a, as in the protocol */
+NSArray *objects(Client *c, int kind);
+void flush(void);
+void fire_frames(Surface *s);
+void output_changed(void);
+NSRect place_popup(Positioner *p, Xdg *parent);
+Obj *offer_for(Obj *device, Source *src, BOOL drag);
+void source_gone(Source *s);
+
+/* main.m's end of the channel */
+void channel_send(uint32_t type, uint32_t id, uint32_t arg, const void *p, size_t len);
+extern int memory_fd;
+
+/* mac.m */
+extern NSMutableArray<Win *> *wins;
+extern int test_mode, out_scale;
+void mac_start(void);
+void upload(Surface *s, Buffer *b, NSRect damage);
+void need_tick(void);
+void read_source(Source *src, NSString *mime, void (^then)(NSData *));
+void toplevel_do(Xdg *x, const char *what);
+void popup_grab(Xdg *x);
+void surface_gone(Surface *s);
+void focus_check(void);
+void cursor_surface(Surface *s);
+void cursor_shape(uint32_t shape);
+void cursor_hidden(void);
+void drag_start(Client *c, Source *s, Surface *icon);
+void drag_negotiate(Obj *offer);
+void drag_finish(Obj *offer);
+void set_selection(Source *s);
+void send_selection(Client *c);
+void mac_receive(NSString *mime, uint32_t pipe);
+void send_keyboard(Obj *k);
+void client_focus(Obj *o);	/* a new pointer or keyboard of a client in focus */
+BOOL test_command(NSString *line);
+extern NSPasteboard *board;
+
+/* keymap.m */
+NSData *keymap(void);
+int linux_key(int mac);
+int is_text_key(int mac);	/* does Option make characters of it? */

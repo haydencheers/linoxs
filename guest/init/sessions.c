@@ -171,6 +171,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		sigprocmask(SIG_SETMASK, &before, NULL);
 	if (pid == 0) {
 		report_fd = rep[1];
+		serve_windows = !!(flags & SES_WINDOWS);
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);

@@ -47,6 +47,14 @@ build/host/linoxs backup dev dev.tar.gz   # when stopped; linoxs restore dev.tar
 build/host/linoxs ls
 ```
 
+Programs with windows open as windows of the Mac, drawn by Metal (decision
+0013); menus, the clipboard and the keyboard layout are the Mac's:
+
+```sh
+build/host/linoxs run dev sh -c 'apt-get update && apt-get install -y thunar adwaita-icon-theme && useradd -m me'
+build/host/linoxs gui -u me dev thunar
+```
+
 - [Example](examples/compose/README.md): an application, PostgreSQL and Redis with Docker Compose
 - [Docker's commands and options](docs/docker-cli.md), and which of them linoxs has
 - [Design](docs/DESIGN.md): architecture, risks, milestones, verification log

@@ -29,7 +29,7 @@ SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libs
 GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
 NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
 
-all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(NET) $(TESTS)
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-window $(NET) $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
@@ -47,6 +47,13 @@ $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/se
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 	@mkdir -p $(dir $@)
 	swiftc -O -parse-as-library -swift-version 5 $< -o $@
+
+# Linux windows as the Mac's (decision 0013): a separate program, system
+# frameworks only. Metal compiles its few shaders when it starts.
+$(OUT)/linoxs-window: $(wildcard $(ROOT)/window/*) $(ROOT)/guest/init/windows.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter -fobjc-arc $(filter %.m,$^) \
+		-framework Cocoa -framework Metal -framework QuartzCore -framework Carbon -o $@
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.

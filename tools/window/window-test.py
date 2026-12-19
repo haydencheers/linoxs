@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""linoxs gui: real Linux programs in windows, without showing any.
+
+The window program (LINOXS_WINDOW_TEST) takes commands in place of the Mac's
+mouse and keyboard, runs them through the same functions, and uses a clipboard
+of its own. The environment "windows" is made the first time (it needs the
+network) and kept in the test store.
+
+  LINOXS_HOME=STORE tools/window/window-test.py
+"""
+import os, re, struct, subprocess, sys, tempfile, time, zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LINOXS = os.environ.get('LINOXS', ROOT + '/build/host/linoxs')
+NAME = 'windows'
+tmp = tempfile.mkdtemp(prefix='linoxs-window-')
+failed = 0
+
+
+def check(what, ok, detail=''):
+    global failed
+    failed += not ok
+    print('%-4s %s%s' % ('ok' if ok else 'FAIL', what, '' if ok else ': ' + str(detail)), flush=True)
+
+
+def linoxs(*a, **k):
+    return subprocess.run([LINOXS, *a], stdin=subprocess.DEVNULL, capture_output=True, text=True, **k)
+
+
+def sh(script):
+    r = linoxs('exec', NAME, 'sh', '-c', script)
+    return (r.stdout + r.stderr).strip()
+
+
+class Gui:
+    n = 0
+
+    def __init__(self, *prog, user='user'):
+        Gui.n += 1
+        fifo = '%s/%d' % (tmp, Gui.n)
+        os.mkfifo(fifo)
+        self.err = open(fifo + '.err', 'w+')
+        self.p = subprocess.Popen([LINOXS, 'gui', '-u', user, NAME, *prog], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=self.err, text=True,
+                                  env=dict(os.environ, LINOXS_WINDOW_TEST=fifo, LINOXS_WINDOW_SCALE='2'))
+        self.f = open(fifo, 'w')
+
+    def do(self, *cmds):
+        a = ''
+        for c in cmds:
+            try:
+                self.f.write(c + '\n')
+                self.f.flush()
+            except BrokenPipeError:
+                return 'gone'
+            a = self.p.stdout.readline().strip()
+        return a
+
+    def until(self, pattern, seconds=15, cmd='windows'):
+        """Ask until the answer matches."""
+        end = time.time() + seconds
+        while True:
+            a = self.do(cmd)
+            if re.search(pattern, a) or time.time() > end or self.p.poll() is not None:
+                return a
+            time.sleep(0.02)
+
+    def keys(self, text):
+        """With the codes of an ANSI keyboard."""
+        codes = dict(zip('asdfhgzxcv', range(10)))
+        codes.update({'b': 11, 'q': 12, 'w': 13, 'e': 14, 'r': 15, 'y': 16, 't': 17, 'o': 31, 'u': 32, 'i': 34,
+                      'p': 35, 'l': 37, 'j': 38, 'k': 40, 'n': 45, 'm': 46, ' ': 49, '/': 44, '.': 47, '\n': 36})
+        for c in text:
+            self.do('key %d' % codes[c])
+
+    def picture(self, n=0):
+        path = '%s/shot.png' % tmp
+        self.do('shot %d %s' % (n, path))
+        return png(path)
+
+    def end(self, seconds=15):
+        try:
+            return self.p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            self.p.terminate()
+            return 'still running'
+
+
+def png(path):
+    """(width, height, rows of RGBA); the filters that PNG has"""
+    b = open(path, 'rb').read()
+    at, data = 8, b''
+    while at < len(b):
+        n, kind = struct.unpack('>I4s', b[at:at + 8])
+        if kind == b'IHDR':
+            w, h = struct.unpack('>II', b[at + 8:at + 16])
+        elif kind == b'IDAT':
+            data += b[at + 8:at + 8 + n]
+        at += n + 12
+    raw, rows, last = zlib.decompress(data), [], bytes(w * 4)
+    for y in range(h):
+        f, r = raw[y * (w * 4 + 1)], bytearray(raw[y * (w * 4 + 1) + 1:(y + 1) * (w * 4 + 1)])
+        for i in range(w * 4) if f else ():
+            a, u, c = r[i - 4] if i > 3 else 0, last[i], last[i - 4] if i > 3 else 0
+            p = a + u - c
+            q = min((abs(p - a), 0, a), (abs(p - u), 1, u), (abs(p - c), 2, c))[2]
+            r[i] = (r[i] + (a, u, (a + u) // 2, q)[f - 1]) & 255
+        rows.append(bytes(r))
+        last = rows[-1]
+    return w, h, rows
+
+
+def colours(pic):
+    s = set()
+    for r in pic[2][::4]:
+        s.update(r[i:i + 3] for i in range(0, len(r), 16))
+    return len(s)
+
+
+def leftovers():
+    """What is still there of the user's programs, and how long it took to go"""
+    t = time.time()
+    while True:
+        left = sh('pgrep -u user -l; ls -d /tmp/linoxs-gui.* 2>/dev/null')
+        ms = (time.time() - t) * 1000
+        if not left or ms > 5000:
+            return left, ms
+        time.sleep(0.02)
+
+
+def setup():
+    if NAME not in linoxs('ls').stdout.split():
+        print('making the environment (once)', flush=True)
+        r = linoxs('create', NAME, '--image', 'debian:13', '--size', '20G')
+        r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
+                                   'install -y -qq --no-install-recommends thunar nautilus pcmanfm-qt qt6-wayland foot '
+                                   'wl-clipboard dbus adwaita-icon-theme librsvg2-common shared-mime-info gvfs '
+                                   'fonts-dejavu-core wayland-utils && useradd -m -s /bin/bash user').returncode
+        if r:
+            sys.exit('cannot make the environment')
+    linoxs('start', NAME)
+    sh('pkill -u user; rm -rf /home/user/demo /home/user/.config /home/user/.local /tmp/linoxs-gui.*; '
+       'mkdir -p /home/user/demo/Documents /home/user/demo/Music; cd /home/user/demo; '
+       'cp /usr/share/common-licenses/GPL-2 licence.txt; echo hi >notes.txt; chown -R user:user /home/user')
+
+
+def main():
+    setup()
+
+    for prog, title, bar in (('thunar', 'demo', True), ('nautilus', 'demo', False), ('pcmanfm-qt', 'demo', True)):
+        t = time.time()
+        g = Gui(prog, '/home/user/demo')
+        a = g.until(title)
+        ms = (time.time() - t) * 1000
+        check('%s opens (%.0f ms), %s title bar' % (prog, ms, "the Mac's" if bar else 'its own'),
+              title in a and (' bar ' in a) == bar, a)
+        time.sleep(0.5)
+        p = g.picture()
+        check('%s: a picture with content, at twice the size' % prog, colours(p) > 20 and p[0] > 1000, (p[0], colours(p)))
+        g.do('size 0 900 650')
+        a = g.until(r'900x650')
+        time.sleep(0.3)
+        p = g.picture()
+        edge = {r[-400:-396] for r in p[2][200:1200:50]}
+        check('%s takes another size' % prog, '900x650' in a and p[:2] == (1800, 1300) and len(edge) < 4 and
+              b'\0\0\0\0' not in edge and b'\x80\x80\x80\xff' not in edge, (a, p[:2], edge))
+        g.do('close 0')
+        check('%s ends when its window is closed' % prog, g.end() == 0, g.p.returncode)
+
+    g = Gui('thunar', '/home/user/demo')
+    g.until('demo')
+    g.do('size 0 800 600')
+    time.sleep(0.8)
+    g.do('move 0 500 450', 'move 0 501 450', 'down right', 'up right')
+    a = g.until('popup')
+    check('a right click opens a menu, a window of its own', 'popup' in a, a)
+    time.sleep(0.3)
+    g.do('key 53')
+    a = g.until(r'^[^;]*$')
+    check('Escape closes it', 'popup' not in a, a)
+    g.do('move 0 510 110', 'move 0 511 110', 'down')
+    for x in range(500, 239, -20):
+        g.do('move 0 %d 112' % x)
+        time.sleep(0.01)
+    time.sleep(0.2)
+    g.do('move 0 239 110', 'up')
+    for _ in range(50):
+        files = sh('cd /home/user/demo; ls Documents')
+        if files:
+            break
+        time.sleep(0.1)
+    check('a file dragged onto a folder moves there', files == 'licence.txt', files)
+    time.sleep(0.5)
+    g.do('move 0 240 110', 'move 0 239 110', 'down', 'up', 'down', 'up')
+    a = g.until('Documents')
+    check('a double click opens a folder', 'Documents' in a, a)
+    g.do('close 0')
+    g.end()
+
+    g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')
+    g.until('window')
+    time.sleep(0.3)
+    g.keys('hello world.')
+    g.do('key 4 shift')
+    g.do('copy café from the Mac', 'key 8 shift cmd')	# foot: Ctrl-Shift-C, nothing selected
+    time.sleep(0.2)
+    g.do('key 9 shift cmd')				# Ctrl-Shift-V
+    time.sleep(0.3)
+    g.keys('\n')
+    g.do('key 2 cmd')					# Ctrl-D
+    check('a terminal ends with its program', g.end() == 0, g.p.returncode)
+    got = sh('cat /home/user/typed')
+    check("typing, capitals and the Mac's clipboard", got == 'hello world.Hcafé from the Mac', repr(got))
+
+    g = Gui('foot', 'sh', '-c', 'printf "from Linux ✓" | wl-copy; sleep 30')
+    g.until('window')
+    a = g.until('Linux', 5, 'text')
+    check("copied in Linux, on the Mac's clipboard", a == 'from Linux ✓', repr(a))
+
+    # Either side dies
+    before = sh('ls -d /tmp/linoxs-gui.* | wc -l')
+    subprocess.run(['pkill', '-P', str(g.p.pid)])
+    check('the window program dies: the Linux program ends', g.end() is not None and
+          g.p.returncode != 'still running', g.p.returncode)
+    left, ms = leftovers()
+    check('and nothing is left (there was %s), after %d ms' % (before, ms), not left, left)
+
+    g = Gui('thunar', '/home/user/demo')
+    g.until('demo')
+    kid = subprocess.run(['pgrep', '-P', str(g.p.pid)], capture_output=True, text=True).stdout.split()
+    g.p.kill()
+    g.p.wait()
+    end = time.time() + 5
+    while time.time() < end and any(subprocess.run(['ps', '-p', k], capture_output=True).returncode == 0 for k in kid):
+        time.sleep(0.05)
+    check('linoxs is killed: its window goes', time.time() < end)
+    left, ms = leftovers()
+    check('and its Linux program, after %d ms' % ms, not left, left)
+
+    g = Gui('no-such-program')
+    check('a program that is not there: 127', g.end() == 127, g.p.returncode)
+
+    g = Gui('wayland-info')
+    check('a program without windows gives its status', g.end() == 0, g.p.returncode)
+
+    # Memory: what programs shared is let go
+    def shm():
+        return int(sh("awk '/^Shmem:/ { print $2 }' /proc/meminfo"))
+    a = shm()
+    for _ in range(5):
+        g = Gui('thunar', '/home/user/demo')
+        g.until('demo')
+        g.do('close 0')
+        g.end()
+    b = shm()
+    check('five more windows later, shared memory is the same (%d, %d KB)' % (a, b), b - a < 3000)
+
+    linoxs('stop', NAME)
+    print('%d failed' % failed)
+    return failed != 0
+
+
+sys.exit(main())

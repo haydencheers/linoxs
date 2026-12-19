@@ -357,7 +357,8 @@ popular images pass a short test (`docs/m5-16k-compat.md`).
 Cross-vCPU TLB shootdown, parallel threads, trivial-syscall fast paths.
 
 Several CPUs: done 19 Dec 2026 (decision 0009, `docs/plan.md` M7). Fast
-paths: the clock only.
+paths: the clock only; other calls simple enough for one are under 3% of what
+real programs make, so none is planned (plan 7.6).
 
 ## Repository layout
 

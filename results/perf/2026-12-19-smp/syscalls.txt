@@ -1,0 +1,16 @@
+System calls by program, counted with strace -f -c in Apple container (2 CPUs), 19 Dec 2026.
+Includes each test's own load generator, set-up and servers. Counts, not times.
+"Simple" = calls the shim could answer without the kernel (getpid, gettid, uids, clock, sched_yield, rt_sigprocmask, umask).
+
+nginx: 144347 calls, simple ones 0.5%: rt_sigprocmask 0.35%
+   top: epoll_ctl 17%, read 14%, setsockopt 10%, ioctl 9%, close 8%, fstat 5%, openat 5%, recvfrom 5%, write 5%
+redis: 1318006 calls, simple ones 0.0%: 
+   top: epoll_ctl 49%, epoll_pwait 11%, read 10%, write 10%, sendto 10%, recvfrom 10%, close 0%, openat 0%, setsockopt 0%
+postgres: 246729 calls, simple ones 0.4%: getpid 0.09%, rt_sigprocmask 0.24%
+   top: recvfrom 25%, sendto 13%, lseek 12%, pwrite64 9%, write 8%, epoll_pwait 6%, ioctl 4%, close 3%, pread64 3%
+apache: 210527 calls, simple ones 0.4%: rt_sigprocmask 0.33%
+   top: futex 21%, epoll_ctl 17%, read 12%, write 7%, close 5%, epoll_pwait 5%, mmap 4%, munmap 4%, newfstatat 4%
+java: 376832 calls, simple ones 2.9%: gettid 0.34%, rt_sigprocmask 2.49%
+   top: futex 52%, read 14%, fcntl 9%, write 6%, epoll_ctl 4%, rt_sigprocmask 2%, writev 2%, epoll_pwait 1%, mprotect 1%
+build: 179824 calls, simple ones 0.9%: rt_sigprocmask 0.75%
+   top: readlinkat 24%, newfstatat 15%, openat 11%, brk 10%, close 8%, read 7%, fstat 5%, write 4%, lseek 3%

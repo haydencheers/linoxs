@@ -81,5 +81,7 @@ again.
 
 - How Linux gives such pages to programs. They are not part of its memory
   (no `struct page`), which is what its DAX support is for.
+  In 7.2 DAX needs ZONE_DEVICE, and that memory hotplug (with removal) and
+  SPARSEMEM_VMEMMAP; UML has none of them. That is the main work.
 - Writing, and shared writable mappings.
 - The gain for real programs, against today's shared folders and images.

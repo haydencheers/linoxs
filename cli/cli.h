@@ -22,6 +22,7 @@ struct opts {
 	const char *mem, *cpus, *root, *workdir, *user, *entrypoint, *image, *disk, *size, *hostname;
 	const char *name, *cidfile, *stop_signal, *stop_timeout;
 	int no_cwd, debug, no_net, rm, detach, interactive, tty;
+	int desktop;		/* for gui: the environment's ordinary user */
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */
@@ -76,6 +77,7 @@ extern const char *const env_files[];
 char *env_new_dir(void);
 void env_named(char *dir, const char *name);
 void env_free_name(const char *name);	/* or fail */
+int nearly_full(char **left);		/* the Mac's disk; LEFT: how much there is */
 int env_lock(const char *name);
 const char *home(void);		/* LINOXS_HOME or ~/.linoxs */
 int good_name(const char *name);

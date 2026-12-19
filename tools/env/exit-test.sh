@@ -42,7 +42,7 @@ L create $E --image debian:13 </dev/null 2>"$tmp/err"
 check "a name is used once" "$? $(cat "$tmp/err")" "125 linoxs: $E already exists"
 
 # E.2
-L run $E sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends perl-doc figlet python3' </dev/null >"$tmp/apt" 2>&1
+L run $E sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends perl-doc figlet python3 sudo' </dev/null >"$tmp/apt" 2>&1
 check "install packages" "$?" 0
 check "the disk is clean after a normal exit" "$(fsck $E)" 0
 check "they are there in the next run" "$(L run $E figlet -f term hello </dev/null 2>&1)" "hello"
@@ -51,6 +51,22 @@ check "create's options are kept; run's come after" \
 check "exit status" "$(L run $E sh -c 'exit 42' </dev/null; echo $?) $(L run $E sh -c 'kill -9 $$' </dev/null; echo $?) $(L run $E nosuch </dev/null 2>/dev/null; echo $?)" "42 137 127"
 check "stdin, stdout and stderr are separate pipes" "$(printf 'one\ntwo\n' | L run $E sh -c 'cat; echo err >&2' 2>"$tmp/e2") $(cat "$tmp/e2")" "one
 two err"
+
+# An ordinary user for programs with windows, called and numbered as on the Mac
+me=$(sed 's/:.*//' "$LINOXS_HOME/envs/$E/person")
+check "the ordinary user is the Mac's" "$(cat "$LINOXS_HOME/envs/$E/person")" "$(id -un | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-'):$(id -u)"
+G() { LINOXS_WINDOW_TEST=/dev/null L gui "$@" </dev/null 2>&1; }
+(for i in 1 2 3 4; do G $E sh -c 'id -un >&2' & done; wait) >"$tmp/me"
+check "gui runs as them, made once by four at a time" \
+	"$(sort "$tmp/me" | uniq -c | tr -s ' ') $(L run $E grep -c "^$me:" /etc/passwd </dev/null)" " 4 $me 1"
+check "at home, with the files of a new one" "$(G $E sh -c 'echo $(pwd) $(stat -c %u .bashrc) >&2')" "/home/$me $(id -u)"
+check "shared folders are theirs on both sides" \
+	"$(G $E sh -c 'echo hi >/mac/mine; stat -c %U /mac/mine >&2') $(cat "$tmp/mine") $(stat -f %u "$tmp/mine")" "$me hi $(id -u)"
+check "sudo asks for no password" "$(G $E sh -c 'sudo -n id -un >&2')" root
+check "it knows its own name" "$(L run $E sh -c 'getent hosts $(hostname)' </dev/null | tr -s ' ')" "10.0.2.15 $E"
+check "the user database is in order" "$(L run $E sh -c "pwck -r | grep -c $me; grpck -r; echo \$?" </dev/null 2>&1 | tr '\n' ' ')" "0 0 "
+check "run and shell are root's as before; -u chooses" \
+	"$(L run $E id -un </dev/null) $(L run -u $me $E id -un </dev/null) $(G -u nobody $E sh -c 'id -un >&2')" "root $me nobody"
 head -c 30000000 /dev/urandom >"$tmp/big"
 check "30 MB through, unchanged" "$(L run $E cat <"$tmp/big" | shasum | cut -c1-40)" "$(shasum <"$tmp/big" | cut -c1-40)"
 

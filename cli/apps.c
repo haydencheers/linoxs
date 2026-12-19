@@ -202,6 +202,7 @@ static int renew(const char *name, struct apps *a)
 
 	saved_options(name, &o);
 	parse(&o, a->opts.n, (char **)a->opts.v);
+	o.desktop = 1;
 	build_request(name, &o, 0, 1, prog, &req);
 	int s = reach(name, &o, &started);
 	if (pipe(p))

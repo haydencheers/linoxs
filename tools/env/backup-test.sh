@@ -25,7 +25,7 @@ check() { # NAME GOT WANT
 has() { # NAME GOT PART
 	case $2 in *"$3"*) echo "PASS  $1";; *) echo "FAIL  $1"; echo "  got:  $2"; echo "  want: ...$3..."; fails=$((fails + 1));; esac
 }
-sums='cd / && find usr etc root data -xdev -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum'
+sums='cd / && find usr etc root data -xdev -type f ! -path etc/hosts -print0 | sort -z | xargs -0 sha256sum | sha256sum'
 left() { ls -A "$LINOXS_HOME/envs" | grep -c -e "-$1\$"; }	# of process $1
 
 mkdir "$tmp/mac"
@@ -47,6 +47,7 @@ has "restore names the folder it uses" "$(cat "$tmp/err")" "$tmp/mac:/mac"
 L run $P-b sh -c "$sums" </dev/null >"$tmp/b" & L run $P-c sh -c "$sums" </dev/null >"$tmp/c" & wait
 check "restored: the same files" "$(cat "$tmp/b")" "$want"
 check "copied: the same files" "$(cat "$tmp/c")" "$want"
+check "each knows its own name only" "$(L run $P-c grep -o "$P-." /etc/hosts </dev/null | xargs)" "$P-c"
 check "owner, link, options" "$(L run $P-b sh -c 'stat -c %u:%g /data/big; readlink /data/link; echo $SAVED; touch /mac/here' </dev/null | xargs) $(ls "$tmp/mac")" "7:8 big yes here"
 L run $P-c sh -c 'rm -r /data; echo new >/root/new' </dev/null
 check "a copy's changes are its own" "$(L run $P-a sh -c 'ls /data /root | xargs' </dev/null)" "/data: big link /root:"
@@ -57,6 +58,7 @@ check "e2fsck finds nothing in the restored disk" "$?" 0
 out=$(L restore "$tmp/a.tar.gz" $P-b 2>&1); check "an environment is not overwritten" "$? ${out##*: }" "125 $P-b already exists"
 L stop $P-a >/dev/null 2>&1
 L backup $P-a - 2>/dev/null | L restore - $P-d 2>/dev/null
+check "its ordinary user goes with it" "$(cat "$LINOXS_HOME/envs/$P-d/person")" "$(cat "$LINOXS_HOME/envs/$P-a/person")"
 check "through a pipe" "$(L run $P-d sh -c "$sums" </dev/null)" "$want"
 
 # Damaged and foreign files: refused, and nothing is left.

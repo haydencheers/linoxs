@@ -624,7 +624,7 @@ static void write_file(const char *path, const char *text, int replace)
 }
 
 /* Give /etc/hosts a line for NAME, unless it has one; another for ADDR2. */
-static void host_line(const char *addr, const char *addr2, const char *name)
+static void host_line(const char *addr, const char *addr2, const char *name, const char *mark)
 {
 	static const char path[] = "/newroot/etc/hosts";
 	char line[1024], last = '\n';
@@ -647,10 +647,46 @@ static void host_line(const char *addr, const char *addr2, const char *name)
 		say("%s: %s", path, strerror(errno));
 		return;
 	}
-	fprintf(f, "%s%s\t%s\n", last == '\n' ? "" : "\n", addr, name);
+	fprintf(f, "%s%s\t%s%s\n", last == '\n' ? "" : "\n", addr, name, mark);
 	if (addr2)
 		fprintf(f, "%s\t%s\n", addr2, name);
 	fclose(f);
+}
+
+#define OWN_NAME "\t# this system, by linoxs"
+
+/* Its own name: sudo, Java and others look it up. A copy or a renamed
+ * environment has a line with the old one, which goes. */
+static void own_name(const char *addr, const char *name)
+{
+	static const char path[] = "/newroot/etc/hosts", next[] = "/newroot/etc/.hosts.linoxs";
+	char line[1024], want[300], *keep = NULL;
+	size_t len = 0;
+	int old = 0, there = 0;
+	FILE *f = fopen(path, "re"), *k = open_memstream(&keep, &len);
+
+	snprintf(want, sizeof(want), "%s\t%s%s\n", addr, name, OWN_NAME);
+	while (f && k && fgets(line, sizeof(line), f)) {
+		if (!strcmp(line, want))
+			there = 1;
+		else if (strstr(line, OWN_NAME "\n")) {
+			old = 1;
+			continue;
+		}
+		fputs(line, k);
+	}
+	if (f)
+		fclose(f);
+	if (!k || fclose(k))
+		return;
+	if (old && (f = fopen(next, "we"))) {	/* on a full disk the old one stays */
+		int bad = fwrite(keep, 1, len, f) != len;
+		if (fclose(f) || bad || rename(next, path))
+			unlink(next);
+	}
+	free(keep);
+	if (!there)
+		host_line(addr, NULL, name, OWN_NAME);	/* not if the owner has one */
 }
 
 /* /etc/hosts: --add-host's lines, and what a program may expect. */
@@ -662,11 +698,14 @@ static void hosts_file(void)
 		char *addr = strpbrk(*h, ":=");
 
 		*addr++ = 0;
-		host_line(strcmp(addr, "host-gateway") ? addr : "10.0.2.2", NULL, *h);
+		host_line(strcmp(addr, "host-gateway") ? addr : "10.0.2.2", NULL, *h, "");
 	}
-	host_line("127.0.0.1", "::1", "localhost");
+	host_line("127.0.0.1", "::1", "localhost", "");
 	if (net && !strcmp(net, "1"))
-		host_line("10.0.2.2", NULL, "host.docker.internal");
+		host_line("10.0.2.2", NULL, "host.docker.internal", "");
+
+	char *name = decode_list(getenv("LINOXS_NAME"))[0];
+	own_name(net && !strcmp(net, "1") ? "10.0.2.15" : "127.0.1.1", name && *name ? name : "linoxs");
 }
 
 /* tmpfs:GUEST[:OPTIONS], with mount(8)'s options as docker's --tmpfs has */

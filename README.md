@@ -51,9 +51,15 @@ Programs with windows open as windows of the Mac, drawn by Metal (decision
 0013); menus, the clipboard and the keyboard layout are the Mac's:
 
 ```sh
-build/host/linoxs run dev sh -c 'apt-get update && apt-get install -y thunar adwaita-icon-theme && useradd -m me'
-build/host/linoxs gui -u me dev thunar
+build/host/linoxs run dev sh -c 'apt-get update && apt-get install -y thunar adwaita-icon-theme'
+build/host/linoxs gui dev thunar
 ```
+
+They run as an ordinary user with your name on the Mac and a home of their own,
+made when first needed; files in shared folders are yours on both sides. `run`
+and `shell` stay root's (`-u NAME` chooses). `sudo`, once installed, asks for no
+password. An environment made before 20 Dec 2026 has no such user: there `gui`
+runs as root unless told `-u`.
 
 A program run this way gets a small Mac app, in `~/.linoxs/envs/NAME/apps/`,
 with its own name and icon. "Keep in Dock" works: a click later starts the
@@ -67,7 +73,7 @@ To have all of an environment's programs in Spotlight and the Apps view, in
 `~/Applications/Linux`:
 
 ```sh
-build/host/linoxs apps -u me dev
+build/host/linoxs apps dev
 ```
 
 They follow what is installed and removed later, `linoxs rename` and `linoxs
@@ -83,7 +89,7 @@ much faster.
 ```sh
 brew install mesa
 build/host/linoxs run dev apt-get install -y mesa-vulkan-drivers vulkan-tools
-build/host/linoxs gui -u me dev vkcube --wsi wayland
+build/host/linoxs gui dev vkcube --wsi wayland
 ```
 
 Programs' own menus are in the Mac's menu bar: those of Qt programs by

@@ -32,7 +32,7 @@ struct ses_frame {
 enum {
 	/* client -> init */
 	S_OPEN = 1,	/* start a program. Payload: strings, each ending in NUL:
-			 * "A" argument, "E" NAME=VALUE, "U" user, "W" directory.
+			 * "A" argument, "E" NAME=VALUE, "U" user, "W" directory, "P" see person.c.
 			 * arg: SES_TTY, SES_TTY_ERR */
 	S_EOF,		/* end of the program's stdin */
 	S_SIGNAL,	/* arg: Linux signal number, to the program's group */

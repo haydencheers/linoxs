@@ -221,7 +221,8 @@ Nautilus warns that it finds no UDisks, UPower or Avahi.
 | S.4 | Logins: `systemd-logind` and PAM, so that `shell`, `run` and `gui` are sessions of a real user, with one `/run/user/UID`, one D-Bus and `systemd --user` for all of them. Then programs in different windows find each other (one Nautilus, not one for each command). An ordinary user, with `sudo`, made by `linoxs create`, as desktop programs do not want root. Exit: `loginctl` lists the sessions; two `linoxs gui` share a D-Bus; a user service runs. | Claude | S.2; `gui` (decision 0013) | not started |
 | S.5 | What desktops expect on top, as far as it means something here: portals (a file chooser, opening a link in the Mac's browser), notifications as the Mac's, the keyring, polkit. Exit: a list of what each does here, and opening a link and notifications working. | Claude | S.4 | not started |
 
-S.4's ordinary user does not need systemd, and could come first.
+S.4's ordinary user is done (20 Dec 2026, decision 0008), without systemd: `gui`
+and `apps` use it. Whether `shell` and `run` should too is open.
 
 ## M7: several CPUs, then performance
 

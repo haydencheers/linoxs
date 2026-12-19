@@ -111,7 +111,7 @@ static char **push(char **v, int *n, char *s)
 
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
-	char **argv = NULL, **env = NULL, *user = "", *cwd = "";
+	char **argv = NULL, **env = NULL, *user = "", *cwd = "", *person = NULL;
 	int na = 0, ne = 0, slot, rep[2] = { -1, -1 }, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
 	const char *why = NULL;
 
@@ -128,6 +128,8 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 			user = s + 1;
 		else if (*s == 'W')
 			cwd = s + 1;
+		else if (*s == 'P')
+			person = s + 1;
 	}
 	for (slot = 0; slot < MAX_SESSIONS && ses[slot]; slot++)
 		;
@@ -177,6 +179,8 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);
+		if (person)
+			make_person(person);
 		become(argv, env, user, cwd);
 	}
 	if (pid < 0 && !why)

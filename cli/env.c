@@ -8,6 +8,8 @@
  *   image        the image's name
  *   env workdir user entrypoint cmd    copied from the image
  *   options      create's options, one word per line
+ *   person       its ordinary user, NAME:UID, whom the guest makes when first
+ *                needed (guest/init/person.c); gui's default
  *   lock         held (flock) by everything that belongs to a running VM
  *   sock         the keeper's socket, while it runs
  *   log          the keeper's, kernel's and init's messages from this start
@@ -36,6 +38,7 @@
 #include <ftw.h>
 #include <libproc.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1107,14 +1110,24 @@ static void field(struct buf *b, char kind, const char *s)
 }
 
 /* Inside, a full Mac disk is only an I/O error, and then a read-only disk. */
-static void warn_if_full(void)
+int nearly_full(char **left)
 {
 	struct statfs st;
 
-	if (!statfs(home(), &st) && (long long)st.f_bavail * st.f_bsize < 256LL << 20)
+	if (statfs(home(), &st) || (long long)st.f_bavail * st.f_bsize >= 256LL << 20)
+		return 0;
+	*left = strdup(size_text((long long)st.f_bavail * st.f_bsize));
+	return 1;
+}
+
+static void warn_if_full(void)
+{
+	char *left;
+
+	if (nearly_full(&left))
 		fprintf(stderr, "linoxs: the Mac's disk is full (%s left): programs may get I/O errors or a "
 			"read-only disk. Make room, then linoxs stop the environment and start it again.\n",
-			size_text((long long)st.f_bavail * st.f_bsize));
+			left);
 }
 
 /* What S_OPEN and S_MAIN carry: the program (ARGV, or the environment's own
@@ -1155,6 +1168,17 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 
 	const char *user = o->user ? o->user : read_line(file_of(name, "user"));
 	const char *dir = o->workdir ? o->workdir : read_line(file_of(name, "workdir"));
+	const char *person = read_line(file_of(name, "person"));
+	if (person) {
+		char *who = strndup(person, strcspn(person, ":"));
+		if (o->desktop && !o->user && (!user || !*user || !strcmp(user, "root") || !strcmp(user, "0"))) {
+			user = who;
+			if (dir && !o->workdir && !strcmp(dir, "/"))	/* an image that says nothing */
+				dir = "";		/* their home */
+		}
+		if (user && !strcmp(user, who))
+			field(req, 'P', person);
+	}
 	for (int i = 0; i < args.n; i++)
 		field(req, 'A', args.v[i]);
 	for (int i = 0; i < envv.n; i++)
@@ -1234,6 +1258,7 @@ int env_gui(int argc, char **argv)
 	setenv("LINOXS_HOME", home(), 1);
 	char *java = xasprintf("J2D_UISCALE=%d", scale && atoi(scale) > 0 ? atoi(scale) : 2);
 	o.env = with_first(&o.env, java);
+	o.desktop = 1;
 	build_request(name, &o, 0, argc - n - 1, argv + n + 1, &req);
 	int s = reach(name, &o, &started);
 
@@ -1325,7 +1350,7 @@ static void copy_file(const char *from, const char *to)
 /* What belongs to an environment that does not run. The image's name is last
  * in a backup: with it, all of it is there. */
 const char *const env_files[] = { "disk.ext4", "env", "workdir", "user", "entrypoint",
-	"cmd", "options", "id", "stopsignal", "image", NULL };
+	"cmd", "options", "person", "id", "stopsignal", "image", NULL };
 
 static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
 {
@@ -1538,6 +1563,27 @@ static void write_args(const char *path, const struct list *l)
 		fail("%s: %s", path, strerror(errno));
 }
 
+/* The ordinary user: called as on the Mac, and with the same number, so that
+ * files in shared folders are theirs on both sides. */
+static void note_person(const char *path)
+{
+	struct passwd *pw = getuid() ? getpwuid(getuid()) : NULL;
+	char name[33];
+	size_t n = 0;
+
+	for (const char *p = pw ? pw->pw_name : ""; *p && n < sizeof(name) - 1; p++) {
+		char c = (char)tolower((unsigned char)*p);
+		if ((c >= 'a' && c <= 'z') || c == '_' || (n && ((c >= '0' && c <= '9') || c == '-')))
+			name[n++] = c;
+	}
+	name[n] = 0;
+	if (!pw)
+		return;
+	FILE *f = fopen(path, "w");
+	if (!f || fprintf(f, "%s:%u\n", n ? name : "me", (unsigned)getuid()) < 0 || fclose(f))
+		fail("%s: %s", path, strerror(errno));
+}
+
 /* Make an environment, or a CONTAINER. ENTRYPOINT, CMD: instead of the
  * image's, or NULL. */
 void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
@@ -1620,6 +1666,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 	}
 	if (fclose(f))
 		fail("%s: %s", tmp, strerror(errno));
+	if (!container)
+		note_person(xasprintf("%s/person", tmp));
 
 	/*
 	 * The disk: a clone of the image's, which shares its blocks with it on

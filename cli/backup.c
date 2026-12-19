@@ -229,6 +229,11 @@ int env_copy(int argc, char **argv)
 	if (argc != 2)
 		fail("usage: linoxs copy NAME NEWNAME");
 	env_free_name(argv[1]);
+	/* A clone takes no room, but after it neither can change a block
+	 * without: the first one might not even start. */
+	char *left;
+	if (nearly_full(&left))
+		fail("copying %s: %s (%s left)", argv[0], strerror(ENOSPC), left);
 	env_named(clone_env(argv[0]), argv[1]);
 	fprintf(stderr, "linoxs: copied %s to %s\n", argv[0], argv[1]);
 	return 0;

@@ -61,6 +61,29 @@ directory is private to the user.
 given to `run`. `-v`, `-p`, `-m` and `--no-net` belong to the VM, so `run`
 refuses them when the environment is already running.
 
+**An ordinary user** (20 Dec 2026, part of plan S.4). Desktop programs do not want
+to be root. So `create` notes a user in the file `person`, and `gui` and `apps`
+use it unless `-u`, or the image, says another.
+
+- It is called as on the Mac, and **has the same number** (501 for the Mac's
+  first user). Shared folders show the Mac's numbers, so the usual 1000 could
+  read there but not write.
+- The guest makes it just before the first program that runs as it
+  (`guest/init/person.c`): the entries in `/etc`, a home from `/etc/skel`, and a
+  rule for `sudo` without password. So `create` takes no longer, and images
+  without `useradd` (Alpine) have it too. `sudo` itself is for the owner to
+  install. It is no barrier: whoever may run `linoxs` is root inside anyway.
+- `run` and `shell` stay root's, as with Docker. Containers and environments
+  made earlier have no such user, and nothing changes for them.
+
+Each guest can also look up its own host name now (a line in `/etc/hosts`, as
+Docker's): `sudo` complained, and Java asks for it. A copy or a renamed
+environment gets its new name there in place of the old one.
+
+`linoxs copy` refuses when the Mac has less than 256 MB left. The copy itself
+takes almost no room, but after it neither of the two can change a shared block
+without: in a test the first one did not start until there was room again.
+
 ## Limits
 
 - `fsync` reaches macOS, not necessarily the SSD's cells: a killed

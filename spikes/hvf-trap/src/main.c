@@ -928,9 +928,110 @@ static void native_bench(uint64_t n)
 	report_dist("native macOS getppid", v, n);
 }
 
+/*
+ * A request passed to a thread on another core and answered, without a VM
+ * exit (plan P.6a). The caller writes six arguments and a number, then its
+ * sequence number, into one 128-byte line and spins on another line until the
+ * answer carries the same number. Position-independent: runs at EL0 in the
+ * VM (copied there) and as a function here.
+ * x0: request line, x1: answer line, x2: rounds
+ */
+extern const uint32_t queue_loop[], queue_loop_end[];
+__asm__(".text\n.p2align 2\n_queue_loop:\n"
+	"	mov	x3, #0\n"
+	"1:	add	x3, x3, #1\n"
+	"	stp	x3, x3, [x0, #8]\n"
+	"	stp	x3, x3, [x0, #24]\n"
+	"	stp	x3, x3, [x0, #40]\n"
+	"	str	x3, [x0, #56]\n"
+	"	stlr	x3, [x0]\n"
+	"2:	ldar	x4, [x1]\n"
+	"	cmp	x4, x3\n"
+	"	b.ne	2b\n"
+	"	ldr	x5, [x1, #8]\n"
+	"	cmp	x3, x2\n"
+	"	b.ne	1b\n"
+	"	ret\n"
+	"	svc	#0\n"
+	"_queue_loop_end:\n");
+
+static struct { uint64_t *line, n; int background; } server;
+
+static void *queue_server(void *unused)
+{
+	uint64_t *q = server.line, *a = q + 16, sum;
+
+	pthread_set_qos_class_self_np(server.background ? QOS_CLASS_BACKGROUND :
+				      QOS_CLASS_USER_INTERACTIVE, 0);
+	__atomic_store_n(&q[32], 1, __ATOMIC_RELEASE);	/* ready */
+	for (uint64_t i = 1; i <= server.n; i++) {
+		while (__atomic_load_n(&q[0], __ATOMIC_ACQUIRE) != i)
+			;
+		sum = q[1] + q[2] + q[3] + q[4] + q[5] + q[6] + q[7];
+		a[1] = sum;
+		__atomic_store_n(&a[0], i, __ATOMIC_RELEASE);
+	}
+	if (a[1] != 7 * server.n)
+		die("queue: wrong answer");
+	return unused;
+}
+
+static void queue_bench(uint64_t n, bool in_vm, int background)
+{
+	const uint64_t code_va = 0x10000, data_va = 0x20000;
+	size_t len = (size_t)((const char *)queue_loop_end - (const char *)queue_loop);
+	uint64_t code = 0, data = 0, *line;
+	pthread_t th;
+
+	if (in_vm) {
+		if (s1pt_init(&proc.pt, &ram_ops, 48) || !(code = page_alloc()) || !(data = page_alloc()) ||
+		    s1pt_map(&proc.pt, code_va, code, PAGE, S1_USER_RX) ||
+		    s1pt_map(&proc.pt, data_va, data, PAGE, S1_USER_RW))
+			die("queue: set-up");
+		memcpy(gpa_ptr(code), queue_loop, len);
+		sys_icache_invalidate(gpa_ptr(code), len);
+		line = gpa_ptr(data);
+		set_sysreg(HV_SYS_REG_TTBR0_EL1, proc.pt.root | ASID << 48);
+		set_sysreg(HV_SYS_REG_ELR_EL1, code_va);
+		set_sysreg(HV_SYS_REG_SPSR_EL1, 0);
+		set_reg(HV_REG_CPSR, 0x3c5);
+		set_reg(HV_REG_PC, SHIM_VA + shim_off_eret);
+		set_reg(HV_REG_X0, data_va);
+		set_reg(HV_REG_X1, data_va + 128);
+		set_reg(HV_REG_X2, n);
+		set_reg(HV_REG_LR, code_va + len - 4);	/* ret to the svc */
+	} else {
+		line = aligned_alloc(PAGE, PAGE);
+		memset(line, 0, PAGE);
+	}
+	server.line = line;
+	server.n = n;
+	server.background = background;
+	pthread_create(&th, NULL, queue_server, NULL);
+	while (!__atomic_load_n(&line[32], __ATOMIC_ACQUIRE))
+		;
+	uint64_t t0 = mach_absolute_time(), exits = 0;
+	if (in_vm) {
+		do {	/* other exits: macOS's own interrupts */
+			HV(hv_vcpu_run(vcpu));
+			exits++;
+		} while (vexit->reason != HV_EXIT_REASON_EXCEPTION);
+		if (sysreg(HV_SYS_REG_ESR_EL1) >> 26 != 0x15)
+			die("queue: ESR_EL1 0x%llx", sysreg(HV_SYS_REG_ESR_EL1));
+	} else {
+		((void (*)(uint64_t *, uint64_t *, uint64_t))queue_loop)(line, line + 16, n);
+	}
+	uint64_t t = mach_absolute_time() - t0;
+	pthread_join(th, NULL);
+	printf("queue %s, %s server: %llu round trips, mean %.1f ns, %llu exits\n",
+	       in_vm ? "VM to Mac" : "Mac to Mac", background ? "background" : "interactive",
+	       n, ticks_ns((double)t / n), exits);
+}
+
 int main(int argc, char **argv)
 {
-	uint64_t ram_mb = 256, floor_n = 0, native_n = 0;
+	uint64_t ram_mb = 256, floor_n = 0, native_n = 0, queue_n = 0;
+	bool queue_mac = false, queue_bg = false;
 	int i = 1;
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if (!strcmp(argv[i], "--stats"))
@@ -955,6 +1056,12 @@ int main(int argc, char **argv)
 			ram_mb = strtoull(argv[++i], NULL, 0);
 		else if (!strcmp(argv[i], "--floor") && i + 1 < argc)
 			floor_n = strtoull(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--queue") && i + 1 < argc)
+			queue_n = strtoull(argv[++i], NULL, 0);
+		else if (!strcmp(argv[i], "--mac"))		/* both threads outside the VM */
+			queue_mac = true;
+		else if (!strcmp(argv[i], "--background"))	/* the answering thread */
+			queue_bg = true;
 		else if (!strcmp(argv[i], "--native") && i + 1 < argc)
 			native_n = strtoull(argv[++i], NULL, 0);
 		else
@@ -967,7 +1074,11 @@ int main(int argc, char **argv)
 		native_bench(native_n);
 		return 0;
 	}
-	if (!floor_n && i >= argc)
+	if (queue_n && queue_mac) {
+		queue_bench(queue_n, false, queue_bg);
+		return 0;
+	}
+	if (!floor_n && !queue_n && i >= argc)
 		die("usage: hvf-trap [--stats] [--bench] [--trace] [--ram MiB] prog [args...]\n"
 		    "       hvf-trap --floor N | --native N");
 
@@ -983,6 +1094,10 @@ int main(int argc, char **argv)
 	} else {
 		set_sysreg(HV_SYS_REG_VBAR_EL1, SHIM_VA);
 		set_sysreg(HV_SYS_REG_SP_EL1, SHIM_VA + SHIM_PAGES * PAGE);
+	}
+	if (queue_n) {
+		queue_bench(queue_n, true, queue_bg);
+		return 0;
 	}
 	if (floor_n) {
 		floor_bench(floor_n);

@@ -379,3 +379,10 @@ M4 Pro, 4 CPUs in the guest, 40,000 of each, median of 7, old and new in turn:
 records, so that this does not come back. `tools/memory/wired.py COMMAND` shows
 wired memory before and after any command; differences up to about 120 MB come
 and go by themselves.
+
+Checked again that evening, as 16.6 GB were wired: 13.8 GB of it were those
+records, 25 million. The Mac had started at 18:13 and the fix came at 19:08,
+so the likely source is the old kernel, used in the hour between to find the
+fault. The test sets run one at a time after the fix, `linoxs gui` included,
+left none (19 sets; the number fell slightly during each). macOS gives the
+old ones back only when it restarts.

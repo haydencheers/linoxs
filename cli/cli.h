@@ -66,6 +66,14 @@ int env_start(int argc, char **argv);
 int env_stop(int argc, char **argv);
 int env_ls(int argc, char **argv);
 int env_rm(int argc, char **argv);
+int env_copy(int argc, char **argv);	/* backup.c */
+int env_backup(int argc, char **argv);
+int env_restore(int argc, char **argv);
+extern const char *const env_files[];
+char *env_new_dir(void);
+void env_named(char *dir, const char *name);
+void env_free_name(const char *name);	/* or fail */
+int env_lock(const char *name);
 const char *home(void);		/* LINOXS_HOME or ~/.linoxs */
 int good_name(const char *name);
 const char *size_text(long long n);

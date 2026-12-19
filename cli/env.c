@@ -24,6 +24,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <libproc.h>
 #include <poll.h>
 #include <signal.h>
@@ -34,6 +35,7 @@
 #include <sys/clonefile.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -745,6 +747,17 @@ static void field(struct buf *b, char kind, const char *s)
 	put(b, s, strlen(s) + 1);
 }
 
+/* Inside, a full Mac disk is only an I/O error, and then a read-only disk. */
+static void warn_if_full(void)
+{
+	struct statfs st;
+
+	if (!statfs(home(), &st) && (long long)st.f_bavail * st.f_bsize < 256LL << 20)
+		fprintf(stderr, "linoxs: the Mac's disk is full (%s left): programs may get I/O errors or a "
+			"read-only disk. Make room, then linoxs stop the environment and start it again.\n",
+			size_text((long long)st.f_bavail * st.f_bsize));
+}
+
 int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	    int argc, char **argv)
 {
@@ -802,7 +815,9 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	if (!started && (given->vols.n || given->ports.n || given->mem || given->no_net || given->set.n))
 		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
-	return attend(s, &req);
+	int status = attend(s, &req);
+	warn_if_full();
+	return status;
 }
 
 /* NAME, with options before or after it. */
@@ -826,15 +841,21 @@ static void copy_file(const char *from, const char *to)
 		fail("%s: %s", to, strerror(errno));
 }
 
-/* Remove an environment's directory: the files we make, and nothing else. */
+/* What belongs to an environment that does not run. The image's name is last
+ * in a backup: with it, all of it is there. */
+const char *const env_files[] = { "disk.ext4", "env", "workdir", "user", "entrypoint",
+	"cmd", "options", "image", NULL };
+
+static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
+{
+	(void)st; (void)type; (void)ftw;
+	return remove(path);
+}
+
+/* Remove an environment's directory, without following links. */
 static void remove_dir(const char *dir)
 {
-	static const char *const files[] = { "disk.ext4", "image", "env", "workdir", "user",
-		"entrypoint", "cmd", "options", "sock", "log", "lock" };
-
-	for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++)
-		unlink(xasprintf("%s/%s", dir, files[i]));
-	if (rmdir(dir))
+	if (nftw(dir, remove_one, 16, FTW_DEPTH | FTW_PHYS))
 		fail("%s: %s", dir, strerror(errno));
 }
 
@@ -847,6 +868,61 @@ static void unmake(void)
 		making = NULL;
 		remove_dir(d);
 	}
+}
+
+/* Remove what commands that were killed have left: .new-PID, .old-PID-N. */
+static void sweep(void)
+{
+	struct dirent *e;
+	DIR *d = opendir(xasprintf("%s/envs", home()));
+
+	while (d && (e = readdir(d))) {
+		int pid = 0;
+
+		if ((sscanf(e->d_name, ".new-%d", &pid) == 1 || sscanf(e->d_name, ".old-%d", &pid) == 1) &&
+		    pid > 0 && kill(pid, 0) && errno == ESRCH)
+			remove_dir(dir_of(e->d_name));
+	}
+	if (d)
+		closedir(d);
+}
+
+/* A new directory for an environment; it goes if we fail before env_named. */
+char *env_new_dir(void)
+{
+	mkdir(xasprintf("%s/envs", home()), 0755);
+	sweep();
+	char *tmp = xasprintf("%s/envs/.new-%d", home(), (int)getpid());
+	if (mkdir(tmp, 0700))
+		fail("%s: %s", tmp, strerror(errno));
+	making = tmp;
+	atexit(unmake);
+	return tmp;
+}
+
+/* The directory is complete: it becomes the environment NAME. */
+void env_named(char *tmp, const char *name)
+{
+	if (renamex_np(tmp, dir_of(name), RENAME_EXCL))
+		fail("%s: %s", name, errno == EEXIST ? "already exists" : strerror(errno));
+	making = NULL;
+}
+
+void env_free_name(const char *name)
+{
+	if (!good_name(name))
+		fail("%s: a name has letters, digits, '_', '.' and '-', and starts with a letter or digit", name);
+	if (env_exists(name))
+		fail("%s already exists", name);
+}
+
+int env_lock(const char *name)
+{
+	need(name);
+	int l = lock(name, 1000);
+	if (l < 0)
+		fail("%s is running (linoxs stop %s first)", name, name);
+	return l;
 }
 
 /* A SIZE such as 100G, in bytes. */
@@ -882,8 +958,10 @@ void prepare_disk(const char *mode, const char *disk)
 		_exit(125);
 	}
 	int status;
+	void (*old)(int) = signal(SIGINT, SIG_IGN);	/* ends the child, and we clean up */
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
+	signal(SIGINT, old);
 	if (status)
 		fail("preparing the disk failed");
 }
@@ -901,14 +979,11 @@ int env_create(int argc, char **argv)
 	const char *name = name_and_options(argc, argv, &o,
 		"create NAME --image IMAGE [--size SIZE] [OPTIONS]");
 
-	if (!good_name(name))
-		fail("%s: a name has letters, digits, '_', '.' and '-', and starts with a letter or digit", name);
+	env_free_name(name);
 	if (!o.image)
 		fail("create needs --image IMAGE");
 	if (o.root || o.disk || o.rm)
 		fail("--root, --disk and --rm are not for create");
-	if (env_exists(name))
-		fail("%s already exists", name);
 
 	/* Check everything before the long part. */
 	struct list vabs = { 0 }, envv = { 0 };
@@ -919,12 +994,7 @@ int env_create(int argc, char **argv)
 		env_set(&envv, o.env.v[i], "--env");
 	char *img = image_dir(o.image);
 
-	mkdir(xasprintf("%s/envs", home()), 0755);
-	char *tmp = xasprintf("%s/envs/.new-%d", home(), (int)getpid());
-	if (mkdir(tmp, 0700))
-		fail("%s: %s", tmp, strerror(errno));
-	making = tmp;
-	atexit(unmake);
+	char *tmp = env_new_dir();
 	static const char *const conf[] = { "env", "workdir", "user", "entrypoint", "cmd" };
 	for (size_t i = 0; i < sizeof(conf) / sizeof(*conf); i++)
 		copy_file(xasprintf("%s/%s", img, conf[i]), xasprintf("%s/%s", tmp, conf[i]));
@@ -987,9 +1057,7 @@ int env_create(int argc, char **argv)
 			fail("%s: %s", disk, strerror(errno));
 	}
 	prepare_disk("--writable", disk);
-	if (renamex_np(tmp, dir_of(name), RENAME_EXCL))
-		fail("%s: %s", name, errno == EEXIST ? "already exists" : strerror(errno));
-	making = NULL;
+	env_named(tmp, name);
 	fprintf(stderr, "linoxs: created %s from %s\n", name, o.image);
 	return 0;
 }
@@ -1165,9 +1233,7 @@ int env_rm(int argc, char **argv)
 	for (int i = 0; i < argc; i++)
 		need(argv[i]);
 	for (int i = 0; i < argc; i++) {
-		int l = lock(argv[i], 1000);
-		if (l < 0)
-			fail("%s is running (linoxs stop %s first)", argv[i], argv[i]);
+		int l = env_lock(argv[i]);
 		/* Out of sight first, so that no run can find half of it. */
 		char *old = xasprintf("%s/envs/.old-%d-%d", home(), (int)getpid(), i);
 		if (rename(dir_of(argv[i]), old))

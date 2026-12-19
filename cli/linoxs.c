@@ -51,6 +51,10 @@ static const char *usage_text =
 	"       linoxs start NAME        keep it running until linoxs stop\n"
 	"       linoxs stop NAME...      end its programs and shut it down\n"
 	"       linoxs rm NAME...        delete it and everything in it\n"
+	"       linoxs copy NAME NEWNAME      the same again under another name\n"
+	"       linoxs backup NAME FILE       save it in a .tar.gz file (- for\n"
+	"                                     standard output)\n"
+	"       linoxs restore FILE NAME      make an environment from one\n"
 	"\n"
 	"Images\n"
 	"       linoxs pull IMAGE        fetch an image again\n"
@@ -795,6 +799,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "start", env_start },
 		{ "stop", env_stop }, { "ls", env_ls }, { "rm", env_rm },
+		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd },
 	};
 	for (size_t i = 0; argc >= 2 && i < sizeof(cmds) / sizeof(*cmds); i++)

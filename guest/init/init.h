@@ -21,6 +21,7 @@ void say(const char *fmt, ...);
 void die(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void must_mount(const char *src, const char *dst, const char *type,
 		unsigned long flags, const char *data);
+void mount_disk(const char *dev, const char *at);	/* volume.c */
 
 char **decode_list(const char *s);
 

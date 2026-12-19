@@ -481,17 +481,25 @@ static int write_zeroes(int fd, unsigned long long offset, int len)
 }
 
 /* FALLOC_FL_PUNCH_HOLE|KEEP_SIZE. F_PUNCHHOLE wants the range aligned to
- * the file system's block size; anything else falls back to writing zeroes,
- * which reads back the same. */
+ * the file system's block size (4 KiB on APFS); the rest at either end is
+ * written with zeroes, which reads back the same, and so is all of it where
+ * there are no holes. */
 int os_falloc_punch(int fd, unsigned long long offset, int len)
 {
-	fpunchhole_t ph = { .fp_offset = (off_t)offset, .fp_length = len };
+	const unsigned long long block = 4096, end = offset + (unsigned int)len;
+	unsigned long long from = (offset + block - 1) & ~(block - 1), to = end & ~(block - 1);
+	fpunchhole_t ph = { .fp_offset = (off_t)from, .fp_length = (off_t)(to - from) };
+	int err;
 
-	if (fcntl(fd, F_PUNCHHOLE, &ph) == 0)
-		return 0;
-	if (errno != EINVAL && errno != ENOTSUP)
-		return NEG_ERRNO();
-	return write_zeroes(fd, offset, len);
+	if (from >= to)
+		return write_zeroes(fd, offset, len);
+	if (fcntl(fd, F_PUNCHHOLE, &ph)) {
+		if (errno != EINVAL && errno != ENOTSUP)
+			return NEG_ERRNO();
+		return write_zeroes(fd, offset, len);
+	}
+	err = write_zeroes(fd, offset, (int)(from - offset));
+	return err ? err : write_zeroes(fd, to, (int)(end - to));
 }
 
 /* FALLOC_FL_ZERO_RANGE|KEEP_SIZE: a hole reads as zeroes too. */

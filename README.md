@@ -41,6 +41,7 @@ build/host/linoxs create dev --image debian:13 -v ~/src:/src
 build/host/linoxs run dev apt-get install -y git
 build/host/linoxs shell dev      # in as many terminals as you like
 build/host/linoxs start dev      # keep it running; linoxs stop dev
+build/host/linoxs backup dev dev.tar.gz   # when stopped; linoxs restore dev.tar.gz dev2
 build/host/linoxs ls
 ```
 

@@ -5,6 +5,8 @@
  * directory with its owner. A copy that was cut short is made again.
  */
 #define _GNU_SOURCE
+#include <sys/ioctl.h>
+#include <linux/fs.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -29,6 +31,33 @@ static struct {
 	int fd;			/* its root, for the end: paths are gone then */
 } vols[MAX_VOLUMES];
 static int nvols;
+
+/*
+ * Mount a disk that keeps its changes. noinit_itable: do not fill the Mac's
+ * sparse file with zeros; discard: give deleted files' space back to it.
+ * What was being written when a VM was killed, or when the Mac's disk was
+ * full, belongs to no file afterwards, so deleting never gives it back: after
+ * such an end, all unused space goes back once.
+ */
+void mount_disk(const char *dev, const char *at)
+{
+	unsigned char sb[104] = { 0 };
+	int fd = open(dev, O_RDONLY | O_CLOEXEC);
+	int unclean = fd >= 0 && pread(fd, sb, sizeof(sb), 1024) == sizeof(sb) &&
+		      (sb[96] & 4);	/* s_feature_incompat: needs recovery */
+
+	if (fd >= 0)
+		close(fd);
+	must_mount(dev, at, "ext4", 0, "noinit_itable,discard");
+	if (!unclean)
+		return;
+	struct fstrim_range all = { .len = ~0ULL };
+	fd = open(at, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd >= 0) {
+		ioctl(fd, FITRIM, &all);	/* without it the space only stays used */
+		close(fd);
+	}
+}
 
 /* Files with several names, so that a copy has them as one file too. */
 static struct link { dev_t dev; ino_t ino; char *path; } *links;
@@ -200,7 +229,7 @@ static const char *attach(const char *dev)
 	snprintf(vols[i].at, sizeof(vols[i].at), "/volumes/%d", i);
 	mkdir("/volumes", 0700);
 	mkdir(vols[i].at, 0700);
-	must_mount(dev, vols[i].at, "ext4", 0, "noinit_itable,discard");
+	mount_disk(dev, vols[i].at);
 	vols[i].fd = open(vols[i].at, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (vols[i].fd < 0)
 		die("%s: %s", vols[i].at, strerror(errno));

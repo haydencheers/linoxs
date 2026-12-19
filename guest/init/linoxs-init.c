@@ -870,9 +870,7 @@ int main(void)
 	/* The new root */
 	mkdir("/newroot", 0755);
 	if (rootdev && getenv("LINOXS_ROOTRW")) {
-		/* noinit_itable: do not fill the Mac's sparse file with zeros;
-		 * discard: give deleted files' space back to it */
-		must_mount(rootdev, "/newroot", "ext4", 0, "noinit_itable,discard");
+		mount_disk(rootdev, "/newroot");
 	} else if ((root && *root) || rootdev) {
 		mkdir("/lower", 0755);
 		mkdir("/rw", 0755);

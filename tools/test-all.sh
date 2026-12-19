@@ -13,6 +13,7 @@ t m4 env -u LINOXS_HOME tools/m4/exit-test.sh
 t m6 tools/m6/exit-test.sh
 t env env LINOXS_HOME="$S" tools/env/exit-test.sh
 t ssh env LINOXS_HOME="$S" tools/env/ssh-test.sh
+t project env LINOXS_HOME="$S" tools/env/project-test.sh
 t docker env -u LINOXS_HOME tools/m6/docker-test.sh
 t containers env LINOXS_HOME="$S" tools/m6/container-test.sh
 t host make -s -C host test

@@ -47,6 +47,8 @@ static const char *usage_text =
 	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
 	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
 	"       linoxs shell NAME        a shell in it\n"
+	"       linoxs up [--yes] [PROGRAM...]    the environment that the file linoxs.conf\n"
+	"                                of this project describes: make it, then a shell\n"
 	"       linoxs gui [OPTIONS] NAME PROGRAM [ARGS...]\n"
 	"                                a program with windows, as windows of the Mac\n"
 	"       linoxs apps [OPTIONS] NAME    all its programs with windows as Mac apps,\n"
@@ -827,7 +829,7 @@ int main(int argc, char **argv)
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
-		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "ls", env_ls },
+		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd },
 	};

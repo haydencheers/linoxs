@@ -47,6 +47,14 @@ build/host/linoxs backup dev dev.tar.gz   # when stopped; linoxs restore dev.tar
 build/host/linoxs ls
 ```
 
+A project can describe its environment in a file `linoxs.conf` (decision 0017). The
+smallest one is `image debian:13`; `setup` lines are commands to run once:
+
+```sh
+cd my-project && linoxs up         # shows the file and asks, makes it, opens a shell
+linoxs up npm test                 # later: a program in it
+```
+
 Editors that work over SSH (VS Code's Remote-SSH and others), and `ssh` itself,
 reach an environment as `NAME.linoxs` (decision 0015). No port is opened:
 

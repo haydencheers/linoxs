@@ -22,6 +22,7 @@ int served(const char *name);		/* a connection to its keeper, or -1 */
 /* From when a container exists until someone looks after it, ^C waits. */
 void hold_signals(int on);
 void saved_options(const char *name, struct opts *o);
+char *person_here(void);
 void build_request(const char *name, const struct opts *o, int tty, int argc, char **argv, struct buf *req);
 int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int input);
 void sweep(void);

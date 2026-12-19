@@ -23,6 +23,7 @@ struct opts {
 	const char *name, *cidfile, *stop_signal, *stop_timeout;
 	int no_cwd, debug, no_net, rm, detach, interactive, tty;
 	int desktop;		/* for gui: the environment's ordinary user */
+	int with_person;	/* for ssh: make that user, if not there */
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */
@@ -68,6 +69,7 @@ int env_create(int argc, char **argv);
 int env_shell(int argc, char **argv);
 int env_gui(int argc, char **argv);
 int env_apps(int argc, char **argv);	/* apps.c */
+int env_ssh(int argc, char **argv);	/* ssh.c */
 int is_container(const char *name);
 int env_ls(int argc, char **argv);
 int env_copy(int argc, char **argv);	/* backup.c */

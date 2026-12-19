@@ -8,6 +8,7 @@
  *   image        the image's name
  *   env workdir user entrypoint cmd    copied from the image
  *   options      create's options, one word per line
+ *   ssh          there if it has an SSH server (ssh.c)
  *   person       its ordinary user, NAME:UID, whom the guest makes when first
  *                needed (guest/init/person.c); gui's default
  *   lock         held (flock) by everything that belongs to a running VM
@@ -1130,6 +1131,23 @@ static void warn_if_full(void)
 			left);
 }
 
+/* The ordinary user, NAME:UID: called as on the Mac, and with the same number,
+ * so that files in shared folders are theirs on both sides. NULL for root. */
+char *person_here(void)
+{
+	struct passwd *pw = getuid() ? getpwuid(getuid()) : NULL;
+	char name[33];
+	size_t n = 0;
+
+	for (const char *p = pw ? pw->pw_name : ""; *p && n < sizeof(name) - 1; p++) {
+		char c = (char)tolower((unsigned char)*p);
+		if ((c >= 'a' && c <= 'z') || c == '_' || (n && ((c >= '0' && c <= '9') || c == '-')))
+			name[n++] = c;
+	}
+	name[n] = 0;
+	return pw ? xasprintf("%s:%u", n ? name : "me", (unsigned)getuid()) : NULL;
+}
+
 /* What S_OPEN and S_MAIN carry: the program (ARGV, or the environment's own
  * if there is none), its variables, user and directory. */
 void build_request(const char *name, const struct opts *o, int tty, int argc, char **argv, struct buf *req)
@@ -1169,6 +1187,8 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 	const char *user = o->user ? o->user : read_line(file_of(name, "user"));
 	const char *dir = o->workdir ? o->workdir : read_line(file_of(name, "workdir"));
 	const char *person = read_line(file_of(name, "person"));
+	if (!person && o->with_person)
+		person = person_here();
 	if (person) {
 		char *who = strndup(person, strcspn(person, ":"));
 		if (o->desktop && !o->user && (!user || !*user || !strcmp(user, "root") || !strcmp(user, "0"))) {
@@ -1176,7 +1196,7 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 			if (dir && !o->workdir && !strcmp(dir, "/"))	/* an image that says nothing */
 				dir = "";		/* their home */
 		}
-		if (user && !strcmp(user, who))
+		if (o->with_person || (user && !strcmp(user, who)))
 			field(req, 'P', person);
 	}
 	for (int i = 0; i < args.n; i++)
@@ -1563,27 +1583,6 @@ static void write_args(const char *path, const struct list *l)
 		fail("%s: %s", path, strerror(errno));
 }
 
-/* The ordinary user: called as on the Mac, and with the same number, so that
- * files in shared folders are theirs on both sides. */
-static void note_person(const char *path)
-{
-	struct passwd *pw = getuid() ? getpwuid(getuid()) : NULL;
-	char name[33];
-	size_t n = 0;
-
-	for (const char *p = pw ? pw->pw_name : ""; *p && n < sizeof(name) - 1; p++) {
-		char c = (char)tolower((unsigned char)*p);
-		if ((c >= 'a' && c <= 'z') || c == '_' || (n && ((c >= '0' && c <= '9') || c == '-')))
-			name[n++] = c;
-	}
-	name[n] = 0;
-	if (!pw)
-		return;
-	FILE *f = fopen(path, "w");
-	if (!f || fprintf(f, "%s:%u\n", n ? name : "me", (unsigned)getuid()) < 0 || fclose(f))
-		fail("%s: %s", path, strerror(errno));
-}
-
 /* Make an environment, or a CONTAINER. ENTRYPOINT, CMD: instead of the
  * image's, or NULL. */
 void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
@@ -1666,8 +1665,9 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 	}
 	if (fclose(f))
 		fail("%s: %s", tmp, strerror(errno));
-	if (!container)
-		note_person(xasprintf("%s/person", tmp));
+	char *person = container ? NULL : person_here();
+	if (person && (!(f = fopen(xasprintf("%s/person", tmp), "w")) || fprintf(f, "%s\n", person) < 0 || fclose(f)))
+		fail("%s: %s", tmp, strerror(errno));
 
 	/*
 	 * The disk: a clone of the image's, which shares its blocks with it on

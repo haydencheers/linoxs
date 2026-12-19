@@ -47,6 +47,14 @@ build/host/linoxs backup dev dev.tar.gz   # when stopped; linoxs restore dev.tar
 build/host/linoxs ls
 ```
 
+Editors that work over SSH (VS Code's Remote-SSH and others), and `ssh` itself,
+reach an environment as `NAME.linoxs` (decision 0015). No port is opened:
+
+```sh
+build/host/linoxs ssh dev          # log in; the first time, installs an SSH server there
+build/host/linoxs ssh --config     # adds one line to ~/.ssh/config, for editors
+```
+
 Programs with windows open as windows of the Mac, drawn by Metal (decision
 0013); menus, the clipboard and the keyboard layout are the Mac's:
 

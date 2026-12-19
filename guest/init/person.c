@@ -148,9 +148,10 @@ void make_person(const char *spec)
 		snprintf(line, sizeof(line), "%s:!::", name);
 		append("/etc/gshadow", line, 0);
 	}
-	/* no password: root, or sudo, which asks for none */
+	/* no password: root, or sudo, which asks for none. Not "!", which also
+	 * shuts out SSH keys where sshd has no PAM (Alpine). */
 	if (!has("/etc/shadow", 0, name)) {
-		snprintf(line, sizeof(line), "%s:!:20000:0:99999:7:::", name);
+		snprintf(line, sizeof(line), "%s:*:20000:0:99999:7:::", name);
 		append("/etc/shadow", line, 0);
 	}
 	/* for containers inside, as useradd does */

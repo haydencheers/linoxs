@@ -81,10 +81,12 @@ int os_futex_wait(void *uaddr, unsigned int val)
 {
 	int r;
 
+	/* EFAULT: macOS had the page swapped out, and wants to be asked again
+	 * (os_sync_wait_on_address.h). */
 	do {
 		r = os_sync_wait_on_address(uaddr, val, sizeof(unsigned int),
 					    OS_SYNC_WAIT_ON_ADDRESS_NONE);
-	} while (r < 0 && errno == EINTR);
+	} while (r < 0 && (errno == EINTR || errno == EFAULT));
 	return r < 0 ? NEG_ERRNO() : 0;
 }
 

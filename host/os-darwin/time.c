@@ -73,7 +73,7 @@ static void *timer_thread(void *unused)
 			return NULL;
 		}
 		for (int i = 0; i < n; i++)
-			pthread_kill(linoxs_cpu_threads[ev[i].ident], SIGALRM);
+			linoxs_cpu_signal(ev[i].ident, SIGALRM);
 	}
 }
 

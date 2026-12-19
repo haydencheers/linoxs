@@ -13,7 +13,7 @@
  *  - Signal numbers differ (SIGIO is 23 on Darwin, 29 on Linux, ...). The
  *    kernel always speaks Linux numbers; this file translates at the edge.
  *  - Each CPU is a thread (smp.c). Signals the host raises itself go to one
- *    CPU with pthread_kill: the timer (SIGALRM) and IPIs (SIGUSR2) to the CPU
+ *    CPU with linoxs_cpu_signal: the timer (SIGALRM) and IPIs (SIGUSR2) to the CPU
  *    they are for, I/O (SIGIO) to CPU 0. Threads that are no CPU block the
  *    IRQ signals.
  *  - The kernel receives a struct linoxs_sigctx instead of an mcontext_t
@@ -307,7 +307,7 @@ static void hard_handler(int dsig, siginfo_t *si, void *p)
 	 */
 	if (linoxs_this_cpu < 0 &&
 	    (sig == LINUX_SIGALRM || sig == LINUX_SIGIO || sig == LINUX_SIGWINCH)) {
-		pthread_kill(linoxs_cpu_threads[0], dsig);
+		linoxs_cpu_signal(0, dsig);
 		errno = save_errno;
 		return;
 	}
@@ -436,7 +436,7 @@ void init_new_thread_signals(void)
 /* I/O interrupts are raised by the host, at CPU 0. */
 void send_sigio_to_self(void)
 {
-	pthread_kill(linoxs_cpu_threads[0], SIGIO);
+	linoxs_cpu_signal(0, SIGIO);
 }
 
 int change_sig(int signal, int on)

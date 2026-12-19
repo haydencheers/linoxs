@@ -17,7 +17,7 @@
 
 #include "internal.h"
 
-pthread_t linoxs_cpu_threads[LINOXS_MAX_CPUS];
+static mach_port_t cpu_ports[LINOXS_MAX_CPUS];
 _Thread_local int linoxs_this_cpu = -1;
 
 static struct {
@@ -45,7 +45,7 @@ unsigned long os_cpu_tsd_offset(void)
 static void set_this_cpu(int cpu)
 {
 	linoxs_this_cpu = cpu;	/* allocates this thread's thread-locals */
-	linoxs_cpu_threads[cpu] = pthread_self();
+	cpu_ports[cpu] = pthread_mach_thread_np(pthread_self());
 	cpus[cpu].cpu = cpu;
 	pthread_setspecific(linoxs_cpu_key, &cpus[cpu]);
 	linoxs_signals_thread_init();
@@ -144,6 +144,20 @@ void os_start_secondary(void *arg, void *switch_buf)
 	abort();
 }
 
+/*
+ * pthread_kill, safe in a signal handler. macOS's own is not, though POSIX
+ * says so: it takes a lock, and if a signal interrupts it there and the
+ * handler calls it too (an IPI from the timer tick), macOS kills the process.
+ * This is the system call below it, which takes none. Not in a header;
+ * libSystem exports it. (docs/upstream-bugs.md, 13.)
+ */
+extern int __pthread_kill(mach_port_t thread, int sig);
+
+void linoxs_cpu_signal(int cpu, int sig)
+{
+	__pthread_kill(cpu_ports[cpu], sig);
+}
+
 int os_send_ipi(int cpu, int vector)
 {
 	if (cpu < 0 || cpu >= LINOXS_MAX_CPUS)
@@ -151,7 +165,7 @@ int os_send_ipi(int cpu, int vector)
 	/* Already pending bits have a signal under way, or a CPU looking. */
 	if (atomic_fetch_or(&ipi[cpu].pending, 1u << vector) == 0 &&
 	    !atomic_load(&ipi[cpu].polling))
-		pthread_kill(linoxs_cpu_threads[cpu], SIGUSR2);
+		linoxs_cpu_signal(cpu, SIGUSR2);
 	return 0;
 }
 

@@ -44,7 +44,7 @@
 	.p2align 12
 	.globl _shim_blob, _shim_blob_end, _shim_off_vectors_framed
 	.globl _shim_off_eret, _shim_off_tlbi, _shim_off_floor, _shim_off_mailbox
-	.globl _shim_off_resume, _shim_off_flush
+	.globl _shim_off_resume, _shim_off_flush, _shim_off_flushed
 _shim_blob:
 
 .macro VEC imm, next
@@ -172,6 +172,7 @@ vectors_framed:
 shim_flush:
 	apply_tlb_requests
 	hvc	#3
+shim_flushed:
 	b	.
 
 	.p2align 7
@@ -296,4 +297,5 @@ _shim_off_floor:	.quad shim_floor - _shim_blob
 _shim_off_mailbox:	.quad mailbox - _shim_blob
 _shim_off_vectors_framed: .quad vectors_framed - _shim_blob
 _shim_off_flush:	.quad shim_flush - _shim_blob
+_shim_off_flushed:	.quad shim_flushed - _shim_blob
 _shim_off_resume:	.quad resume_framed - _shim_blob

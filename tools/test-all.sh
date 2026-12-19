@@ -1,0 +1,31 @@
+#!/bin/bash
+# Run every regression set at the same time (about 3 minutes; LTP is apart:
+# tools/m5/ltp.sh). Prints one line for each; output in build/test-all/.
+# Exit status 1 if one fails.
+cd "$(dirname "$0")/.." || exit 1
+make -s -C host || exit 1		# once, not by several at a time
+L=build/test-all; mkdir -p $L; rm -f $L/*
+S=${LINOXS_HOME:-$PWD/build/m6/store2}
+t() { local n=$1; shift; { "$@" >$L/$n 2>&1; echo $? >$L/$n.status; } & }
+t m2 tools/m2/boot-test.sh
+t m3 env NCPUS=4 tools/m3/exit-test.sh
+t m4 env -u LINOXS_HOME tools/m4/exit-test.sh
+t m6 tools/m6/exit-test.sh
+t env env LINOXS_HOME="$S" tools/env/exit-test.sh
+t docker env -u LINOXS_HOME tools/m6/docker-test.sh
+t host make -s -C host test
+t net env LINOXS_HOME="$S" python3 tools/net/exit-test.py
+t flags env LINOXS_HOME="$S" tools/m6/docker-flags-test.sh
+t memory env LINOXS_HOME="$S" python3 tools/memory/exit-test.py
+t login tools/m6/login-test.sh
+t volume env LINOXS_HOME="$S" tools/env/volume-test.sh
+t watch env LINOXS_HOME="$S" python3 tools/watch/exit-test.py
+t watch-tools env LINOXS_HOME="$S" python3 tools/watch/tools-test.py
+wait
+bad=0
+for f in $L/*.status; do
+	n=${f%.status}
+	if [ "$(cat "$f")" = 0 ]; then echo "PASS  ${n##*/}"; else
+		echo "FAIL  ${n##*/} (see $n)"; grep -E '^FAIL' -A3 "$n" | head -12; bad=1; fi
+done
+exit $bad

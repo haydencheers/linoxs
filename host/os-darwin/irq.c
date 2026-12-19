@@ -64,7 +64,7 @@ static void *irq_thread(void *unused)
 			return NULL;
 		}
 		if (n == 1)
-			pthread_kill(linoxs_cpu_threads[0], SIGIO);
+			linoxs_cpu_signal(0, SIGIO);
 	}
 }
 

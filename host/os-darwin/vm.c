@@ -67,7 +67,7 @@
 
 extern const uint8_t shim_blob[], shim_blob_end[];
 extern const uint64_t shim_off_mailbox, shim_off_vectors_framed,
-	shim_off_resume, shim_off_flush;
+	shim_off_resume, shim_off_flush, shim_off_flushed;
 
 struct as {
 	int in_use;
@@ -105,6 +105,8 @@ struct vcpu {
 	uint64_t tlbq[TLBQ_MAX][2];
 	int ntlb;
 	int tlb_all;
+
+	int unknown;		/* HV_EXIT_REASON_UNKNOWN in a row */
 } __attribute__((aligned(128)));
 
 static struct vcpu vcpus[LINOXS_MAX_CPUS];
@@ -151,6 +153,7 @@ static void vm_die(const char *what, long v)
 	char msg[160];
 
 	snprintf(msg, sizeof(msg), "linoxs vm: %s (%ld)", what, v);
+	dprintf(2, "%s\n", msg);	/* the kernel's console can be silent */
 	linoxs_up->panic_str(msg);
 }
 
@@ -705,11 +708,22 @@ static void enter_prepare(struct vcpu *c, int id)
 
 static void unexpected_exit(struct vcpu *c)
 {
-	uint64_t esr = c->exit->exception.syndrome;
-	char msg[200];
+	uint64_t esr = c->exit->exception.syndrome, pc = 0, cpsr = 0;
+	char msg[300];
 
-	if (c->exit->reason != HV_EXIT_REASON_EXCEPTION)
+	hv_vcpu_get_reg(c->vcpu, HV_REG_PC, &pc);
+	hv_vcpu_get_reg(c->vcpu, HV_REG_CPSR, &cpsr);
+	if (c->exit->reason != HV_EXIT_REASON_EXCEPTION) {
+		dprintf(2, "linoxs vm: CPU %d, PC 0x%llx (shim at 0x%llx), PSTATE 0x%llx, kicked %d, "
+			"ESR_EL2 0x%llx, FAR_EL2 0x%llx, IPA 0x%llx, ELR_EL1 0x%llx, ESR_EL1 0x%llx, FAR_EL1 0x%llx\n",
+			linoxs_this_cpu, (unsigned long long)pc, (unsigned long long)c->shim_va,
+			(unsigned long long)cpsr, (int)c->kicked, (unsigned long long)esr,
+			(unsigned long long)c->exit->exception.virtual_address,
+			(unsigned long long)c->exit->exception.physical_address,
+			sysreg(c, HV_SYS_REG_ELR_EL1), sysreg(c, HV_SYS_REG_ESR_EL1),
+			sysreg(c, HV_SYS_REG_FAR_EL1));
 		vm_die("unexpected exit reason", c->exit->reason);
+	}
 	snprintf(msg, sizeof(msg),
 		 "linoxs vm: unexpected exit: ESR_EL2 0x%llx (EC 0x%x imm 0x%x), "
 		 "ELR_EL1 0x%llx, FAR_EL1 0x%llx, ESR_EL1 0x%llx, IPA 0x%llx",
@@ -717,6 +731,9 @@ static void unexpected_exit(struct vcpu *c)
 		 sysreg(c, HV_SYS_REG_ELR_EL1), sysreg(c, HV_SYS_REG_FAR_EL1),
 		 sysreg(c, HV_SYS_REG_ESR_EL1),
 		 c->exit->exception.physical_address);
+	/* Here too: the kernel's console can be silent. */
+	dprintf(2, "%s; CPU %d, PC 0x%llx, PSTATE 0x%llx, shim at 0x%llx\n", msg, linoxs_this_cpu,
+		(unsigned long long)pc, (unsigned long long)cpsr, (unsigned long long)c->shim_va);
 	linoxs_up->panic_str(msg);
 }
 
@@ -731,6 +748,22 @@ static int hvc_imm(const struct vcpu *c)
 	return (int)(esr & 0xffff);
 }
 
+/*
+ * Under heavy load macOS (seen on 26.7.3) now and then returns
+ * HV_EXIT_REASON_UNKNOWN where hv_vcpus_exit, or the signal that led to it,
+ * stopped the vCPU. Its state is whole, so it is a stop like
+ * HV_EXIT_REASON_CANCELED. But should it ever go on without end, say so.
+ */
+static void note_unknown_exit(struct vcpu *c)
+{
+	static atomic_int said;
+
+	if (++c->unknown > 1000)
+		unexpected_exit(c);
+	if (!linoxs_quiet && !atomic_exchange(&said, 1))
+		dprintf(2, "linoxs vm: macOS stopped a CPU for an unknown reason; continuing\n");
+}
+
 /* Run this CPU's queued TLB invalidations now, on every CPU. */
 static void flush_now(struct vcpu *c)
 {
@@ -740,17 +773,26 @@ static void flush_now(struct vcpu *c)
 		vm_die("TLB flush inside a guest run", 0);
 	enter_prepare(c, -1);
 	HV(hv_vcpu_set_reg(c->vcpu, HV_REG_PC, c->shim_va + shim_off_flush));
-	do {
+	for (;;) {
 		hv_return_t r = hv_vcpu_run(c->vcpu);
 
 		if (r != HV_SUCCESS)
 			vm_die("hv_vcpu_run (flush)", (long)r);
 		if (c->exit->reason == HV_EXIT_REASON_VTIMER_ACTIVATED)
 			HV(hv_vcpu_set_vtimer_mask(c->vcpu, true));
-		else if (c->exit->reason != HV_EXIT_REASON_CANCELED &&
-			 hvc_imm(c) != 3)
+		else if (c->exit->reason == HV_EXIT_REASON_UNKNOWN) {
+			uint64_t pc;
+
+			note_unknown_exit(c);
+			HV(hv_vcpu_get_reg(c->vcpu, HV_REG_PC, &pc));
+			if (pc == c->shim_va + shim_off_flushed)
+				break;	/* it was the hvc */
+		} else if (hvc_imm(c) == 3)
+			break;
+		else if (c->exit->reason != HV_EXIT_REASON_CANCELED)
 			unexpected_exit(c);
-	} while (hvc_imm(c) != 3);
+	}
+	c->unknown = 0;
 	atomic_store_explicit(&c->in_guest, 0, memory_order_release);
 }
 
@@ -806,6 +848,9 @@ static int decode_el0_sync(struct vcpu *c, struct uml_pt_regs *regs)
 	}
 }
 
+/* In the frame's ESR until the shim saves a trap: no exception has it. */
+#define NO_TRAP (~0ULL)
+
 static int vm_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
 {
 	struct as *as = &vm.as[id - 2];
@@ -817,6 +862,7 @@ static int vm_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
 		atomic_fetch_or(&as->cpus, me);
 	}
 	frame_from_regs(c, regs);
+	FR(F_ESR) = NO_TRAP;
 	enter_prepare(c, id);
 	HV(hv_vcpu_set_reg(c->vcpu, HV_REG_PC, c->shim_va + shim_off_resume));
 
@@ -826,7 +872,13 @@ static int vm_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
 		if (r != HV_SUCCESS)
 			vm_die("hv_vcpu_run", (long)r);
 
+		if (c->exit->reason == HV_EXIT_REASON_UNKNOWN)
+			note_unknown_exit(c);
+		else
+			c->unknown = 0;
+
 		switch (c->exit->reason) {
+		case HV_EXIT_REASON_UNKNOWN:
 		case HV_EXIT_REASON_CANCELED:
 			HV(hv_vcpu_get_reg(c->vcpu, HV_REG_CPSR, &cpsr));
 			if (!(cpsr & 0xf)) {
@@ -837,6 +889,11 @@ static int vm_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
 			HV(hv_vcpu_get_reg(c->vcpu, HV_REG_PC, &pc));
 			if (pc < c->shim_va + shim_off_resume)
 				continue;	/* leaving EL0: let it finish */
+			if (pc == c->shim_va + shim_off_resume && FR(F_ESR) != NO_TRAP) {
+				/* It had left, and the hvc was not reported. */
+				regs_from_frame(c, regs);
+				return decode_el0_sync(c, regs);
+			}
 			/* Not at EL0 yet, so regs still hold the state. The
 			 * shim may have taken the TLB requests and not have
 			 * finished them. */

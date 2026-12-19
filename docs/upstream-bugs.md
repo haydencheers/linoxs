@@ -304,12 +304,97 @@ commit `86953be` or earlier.
 
 ---
 
+## 12. macOS sometimes cannot say why it stopped a virtual CPU
+
+**Project:** macOS, Hypervisor.framework (26.7.3, build 25G342, M4 Pro).
+**Found:** 19 Dec 2026, by LTP test `msgstress01`. **Confirmed upstream:**
+seen with Apple's own interface, but only from linoxs, not in a small program
+by itself. So a mistake of ours in how we use it is not ruled out.
+
+**What goes wrong.** linoxs runs programs on virtual CPUs. When Linux needs a
+virtual CPU back, for example at a timer tick, linoxs asks macOS to stop it,
+and macOS reports "stopped on request". Under heavy load it now and then says
+"reason unknown" instead, which Apple's header says should not happen. The
+program's registers were intact in the case we looked at.
+
+**Why it matters.** linoxs took this for a fatal error and stopped the whole
+Linux system, with all programs in it. With three VMs of 8 CPUs under full
+load, 5 of 12 runs of one to three minutes ended so. An older build of ours
+did the same, so it is not new.
+
+**What we do.** We treat it like a stop on request
+(`host/os-darwin/vm.c`, `note_unknown_exit`). If a system call was being
+handed over at that moment, it is carried out and not lost. More than 1,000
+such stops in a row are still an error.
+
+**To see it:** run `msgstress01` from LTP in three VMs at once, on linoxs
+commit `078594f` or earlier.
+
+---
+
+## 13. macOS's `pthread_kill` is not safe in a signal handler
+
+**Project:** macOS, libpthread (26.7.3, build 25G342).
+**Found:** 19 Dec 2026, by LTP test `setsockopt06`. **Confirmed upstream:**
+seen in macOS's crash report, not in a small program by itself.
+
+**What goes wrong.** A program can be interrupted at any moment by a signal,
+and only certain functions may be used while handling one. The POSIX standard
+lists `pthread_kill`, which sends a signal to a thread, among them. macOS's
+version takes a lock inside. If the signal arrives while the thread holds that
+lock, and its handler calls the function again, macOS ends the whole process
+("Trying to recursively lock an os_unfair_lock").
+
+**Why it matters.** linoxs's CPUs wake each other this way, also from their
+timer tick. Linux and all programs in it were gone without a message (exit
+status 137), in 5 of 27 runs of that test.
+
+**What we do.** We make the system call below it directly, which takes no lock
+(`host/os-darwin/smp.c`, `linoxs_cpu_signal`). It is exported by macOS but in
+none of its headers, so a later macOS could change it. 64 runs since then: no
+failure.
+
+**To see it:** run `setsockopt06` from LTP in three VMs at once, on linoxs
+commit `ded20de` or earlier.
+
+---
+
+## 14. UML starts a CPU too early if its wait ends early
+
+**Project:** Linux, `arch/um/kernel/smp.c`, `uml_start_secondary`.
+**Found:** 19 Dec 2026. **Confirmed upstream:** the code is upstream's; the
+crash was seen on linoxs only.
+
+**What goes wrong.** At start, each extra CPU sleeps until the kernel calls it.
+Such a sleep may end early, and the code must then check whether it was really
+called. This code does not. The CPU starts before its idle task and threads
+exist, and the kernel crashes.
+
+**Why it matters.** On Linux it would take a stray signal, which is rare. On a
+Mac, Apple's header says, the sleep also ends early when the memory has been
+swapped out. One start of a VM failed so in our tests, at a time when the Mac
+was short of memory. That this was the reason is our conclusion; we did not
+catch macOS doing it.
+
+**What we do.** The kernel checks and sleeps again (our kernel fork). The host
+part also does as Apple's header says and asks again
+(`host/os-darwin/process.c`, `os_futex_wait`).
+
+**To see it:** make `os_futex_wait` fail once for each thread. Without the
+kernel's fix, 40 of 40 starts crashed; with it, none of 40.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:
 - the CPU's features weren't reported to programs (AT_HWCAP 0);
 - programs couldn't read the CPU timer;
-- `/dev/pts` and `/dev/shm` were missing.
+- `/dev/pts` and `/dev/shm` were missing;
+- a program's additions to a file in a shared Mac folder could be lost, if the
+  file was watched and another program looked at it at that moment: an old
+  size from the Mac replaced the new one (14 of 32 files in a test made for
+  it, 0 of 96 since; only in commit `078594f` to `ded20de`,
+  `hostfs_refresh`).
 
-They are described in `docs/m5-16k-compat.md` and `docs/m5-ltp.md` and
-are not listed here.
+The first three are described in `docs/m5-16k-compat.md` and `docs/m5-ltp.md`.

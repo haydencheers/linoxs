@@ -32,7 +32,7 @@ int linoxs_sig_from_darwin(int darwin_sig);	/* 0 if Linux has none */
 /* smp.c: each CPU is a thread (decision 0009); CPU 0 is main's. Threads that
  * are no CPU have linoxs_this_cpu -1 and block the IRQ signals. */
 #define LINOXS_MAX_CPUS	64	/* the kernel's NR_CPUS is at most this */
-extern pthread_t linoxs_cpu_threads[LINOXS_MAX_CPUS];
+void linoxs_cpu_signal(int cpu, int sig);	/* safe in a signal handler */
 extern _Thread_local int linoxs_this_cpu;
 /* Each CPU's words shared with the kernel; a helper thread that runs kernel
  * code has its own, with CPU number 0. */

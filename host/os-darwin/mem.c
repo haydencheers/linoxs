@@ -15,7 +15,9 @@
  * so os_unmap_memory replaces the range with a PROT_NONE reservation
  * instead of calling munmap.
  */
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -123,6 +125,41 @@ void os_memory_take(void *addr, unsigned long len)
 {
 	/* It fails for memory that was not given, which is no harm. */
 	madvise(addr, len, MADV_FREE_REUSE);
+}
+
+static int pressure_pipe[2] = { -1, -1 };
+
+static void pressure_event(void *unused)
+{
+	(void)unused;
+	(void)!write(pressure_pipe[1], "p", 1);
+}
+
+int os_memory_pressure_fd(void)
+{
+	dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+	dispatch_source_t src[2];
+
+	if (pressure_pipe[0] >= 0)
+		return pressure_pipe[0];
+	if (pipe(pressure_pipe))
+		return NEG_ERRNO();
+	for (int i = 0; i < 2; i++) {
+		fcntl(pressure_pipe[i], F_SETFD, FD_CLOEXEC);
+		fcntl(pressure_pipe[i], F_SETFL, O_NONBLOCK);
+	}
+	/* The source watches the signal, which must do nothing by itself. */
+	signal(SIGUSR1, SIG_IGN);
+	src[0] = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+		DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, q);
+	src[1] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGUSR1, 0, q);
+	for (int i = 0; i < 2; i++) {
+		if (!src[i])
+			continue;
+		dispatch_source_set_event_handler_f(src[i], pressure_event);
+		dispatch_resume(src[i]);
+	}
+	return pressure_pipe[0];
 }
 
 void stack_protections(unsigned long address)

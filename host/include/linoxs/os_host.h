@@ -202,5 +202,6 @@ long os_stream_writev(int fd, const struct linoxs_iov *iov, int n);
 void os_stream_abort(int fd);
 int os_memory_give(void *addr, unsigned long len);
 void os_memory_take(void *addr, unsigned long len);
+int os_memory_pressure_fd(void);
 
 #endif

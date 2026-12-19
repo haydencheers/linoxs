@@ -1,6 +1,8 @@
 """hog.py: the guest's side of exit-test.py. Commands on stdin:
   fill MB      allocate and write MB, answer "filled"
   free         let it go, answer "freed"
+  cache        read the files of /usr, answer "cached MB SECONDS"
+  idle SEC     let go of the file cache after SEC idle seconds (0: never)
   stress SEC   on every CPU: allocate, write, wait, check, free; answer "stress N blocks, B bad"
 """
 import mmap, multiprocessing as mp, os, random, sys, time
@@ -44,6 +46,19 @@ if __name__ == "__main__":
             print(f"filled {time.time()-t:.3f}", flush=True)
         elif w[0] == "free":
             held.close(); print("freed", flush=True)
+        elif w[0] == "cache":
+            t = time.time(); n = 0
+            for d, _, files in os.walk("/usr"):
+                for f in files:
+                    p = os.path.join(d, f)
+                    if os.path.isfile(p) and not os.path.islink(p):
+                        with open(p, "rb") as h:
+                            while b := h.read(1 << 20):
+                                n += len(b)
+            print(f"cached {n >> 20} {time.time()-t:.2f}", flush=True)
+        elif w[0] == "idle":
+            open("/sys/module/giveback/parameters/idle_seconds", "w").write(w[1])
+            print("ok", flush=True)
         elif w[0] == "stress":
             q = mp.Queue(); P = [mp.Process(target=worker, args=(k, time.time() + float(w[1]), q)) for k in range(2 * os.cpu_count())]
             [p.start() for p in P]; R = [q.get() for _ in P]; [p.join() for p in P]

@@ -925,3 +925,8 @@ __attribute__((weak)) void os_memory_take(void *addr, unsigned long len)
 	missing("os_memory_take");
 }
 
+__attribute__((weak)) int os_memory_pressure_fd(void)
+{
+	missing("os_memory_pressure_fd");
+}
+

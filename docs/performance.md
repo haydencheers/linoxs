@@ -249,6 +249,25 @@ when it is used again. In 25 figures (start, system calls, memory, `fork`,
 builds, Java; four rounds each, old and new builds in turn) nothing changed
 beyond the noise: from 8% slower to 12% faster, with a median of no change.
 
+The guest's file cache is not free memory, but mostly a second copy of what
+macOS caches too. The guest lets go of it (pages that are clean and not
+mapped) when macOS reports memory pressure, and when it has been idle for 60
+seconds (less than 1% of one CPU; `/sys/module/giveback/parameters/idle_seconds`,
+0 for never). One run of `tools/memory/exit-test.py`, which reads the 1,179 MB
+of files in `/usr`:
+
+| | |
+|---|---:|
+| After reading them | 1,534 MB |
+| After the signal for memory pressure | 182 MB, within 5 s |
+| Reading them the first time | 2.04 s |
+| again, from the guest's cache | 0.32 s |
+| again, after the cache went | 1.27 s |
+
+So a guest that sat idle is slower for a moment when it continues. The test
+sends the signal by hand (`kill -USR1` on `linoxs-vm`); the Mac was not really
+made to run short of memory.
+
 macOS marks the pages as free at once and takes them when it needs some. That
 it then takes these first was not tested, as it needs the Mac to run short of
 memory. Note that `footprint` can count the guest's memory more than once,

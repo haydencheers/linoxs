@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 9  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take
+VERSION = 10  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -156,6 +156,8 @@ EXTRA = [
      "macOS may take these pages of physmem, which then read as zero or as before; they no longer count as ours; 0 or -errno"),
     ("os_memory_take", "void os_memory_take(void *addr, unsigned long len);",
      "before pages given away are used again"),
+    ("os_memory_pressure_fd", "int os_memory_pressure_fd(void);",
+     "read end (non-blocking) of a pipe that gets a byte when macOS is short of memory, or at SIGUSR1; -errno if none"),
 ]
 
 

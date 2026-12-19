@@ -203,6 +203,24 @@ place of B.3c.
 Later, if wanted: X11-only programs (Xwayland), input methods, files dragged
 to and from the Finder, sound.
 
+## S: systemd and login services (owner, 19 Dec 2026)
+
+Today linoxs's own init (`guest/init`) is process 1 in every environment, and
+starts only what it is asked to. So `systemctl` does not work, packages'
+services do not start, and desktop programs miss what a login gives them: each
+`linoxs gui` has a D-Bus session and an `XDG_RUNTIME_DIR` of its own, and
+Nautilus warns that it finds no UDisks, UPower or Avahi.
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| S.1 | Decision record: how systemd and our init live together. Candidates: systemd as process 1, with our session server (decision 0008) as one of its services; or our init stays process 1 and systemd runs in a PID namespace of its own, where programs are then started. To settle: an option for each environment (`--init systemd`), off by default, so that containers and one-off runs stay as fast as they are; which images have systemd at all; how `stop`, `--rm`, exit status, published ports and shared folders work with it. Exit: agreed with the owner. | Claude, owner | | not started |
+| S.2 | systemd starts and is healthy. The kernel has cgroup v2, namespaces, autofs, fanotify and seccomp switched on; audit and PSI are off. To find out: what else it asks for, which units make no sense here (udev, network, clock, consoles) and are to be masked. Exit: in Debian, Ubuntu and Fedora, `systemctl is-system-running` says `running`; start and stop time and memory measured against today's init. | Claude | S.1 | not started |
+| S.3 | Services: `apt-get install postgresql` in an environment, and it runs, also after `stop` and `start`; `systemctl`, `journalctl`, timers. A clean shutdown on `linoxs stop`. Exit: PostgreSQL, nginx and Docker as services, in the test. | Claude | S.2 | not started |
+| S.4 | Logins: `systemd-logind` and PAM, so that `shell`, `run` and `gui` are sessions of a real user, with one `/run/user/UID`, one D-Bus and `systemd --user` for all of them. Then programs in different windows find each other (one Nautilus, not one for each command). An ordinary user, with `sudo`, made by `linoxs create`, as desktop programs do not want root. Exit: `loginctl` lists the sessions; two `linoxs gui` share a D-Bus; a user service runs. | Claude | S.2; `gui` (decision 0013) | not started |
+| S.5 | What desktops expect on top, as far as it means something here: portals (a file chooser, opening a link in the Mac's browser), notifications as the Mac's, the keyring, polkit. Exit: a list of what each does here, and opening a link and notifications working. | Claude | S.4 | not started |
+
+S.4's ordinary user does not need systemd, and could come first.
+
 ## M7: several CPUs, then performance
 
 | # | Task | Who | Needs | Status |

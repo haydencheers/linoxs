@@ -535,6 +535,36 @@ none of 156 dialogs was without keyboard.
 
 ---
 
+## 22. UML can forget an interrupt that comes together with another
+
+**Project:** Linux kernel, UML port, `arch/um/kernel/irq.c` and
+`arch/um/os-Linux/irq.c`. **Found:** 20 Dec 2026: a published port stopped
+answering, in one of two runs of all our tests at once. **Confirmed upstream:**
+no. The code has the same pattern, but it was not tested on stock UML.
+
+**What goes wrong.** When something arrives from outside (network data, a disk's
+answer), UML asks the host for a list of what is ready, up to 64 entries, and
+deals with one after the other. The list is always in the same place in memory.
+While UML deals with an entry, it can be interrupted by the next arrival. Then it
+fetches a new list into that same place, and deals with that. Back at the first
+list, the entries that it had not come to yet have been overwritten. Each arrival
+is announced only once, so these are lost.
+
+**Why it matters.** What waits for such an entry can wait for ever. In our case
+the Mac had 128 connections for a web server in the machine, and the part of the
+kernel that takes them in was never told.
+
+**Our fix.** The host gives one entry at a time (`host/os-darwin/irq.c`), and the
+kernel notes all it needs of it before it deals with it (our kernel branch).
+
+**How to see it.** Rare: a counter built in for the purpose found two such
+interruptions in three busy runs, without harm, and in a run of all tests one
+that overwrote an entry. In the machine that had stopped, `lsof` showed one
+announcement waiting in the queue for published ports, while `/proc/interrupts`
+no longer counted any for `hostport`.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:
@@ -545,6 +575,12 @@ These bugs were in linoxs's own code:
   file was watched and another program looked at it at that moment: an old
   size from the Mac replaced the new one (14 of 32 files in a test made for
   it, 0 of 96 since; only in commit `078594f` to `ded20de`,
-  `hostfs_refresh`).
+  `hostfs_refresh`);
+- when the Mac is busy, macOS sometimes drops reports of changed files, and says
+  so. linoxs only wrote that into the kernel's log, so programs in Linux never
+  heard of those changes (up to 1,400 of 2,000 files in our test). Now linoxs
+  looks through the folder itself and reports what is new or changed. Deleted
+  files cannot be found that way: for these, programs get Linux's own notice that
+  some reports were lost (`IN_Q_OVERFLOW`).
 
 The first three are described in `docs/m5-16k-compat.md` and `docs/m5-ltp.md`.

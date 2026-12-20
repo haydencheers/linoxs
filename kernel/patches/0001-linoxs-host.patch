@@ -245,6 +245,37 @@ index 000000000..510fdb34c
 +#include <asm-generic/percpu.h>
 +
 +#endif
+diff --git a/arch/arm64/um/asm/processor.h b/arch/arm64/um/asm/processor.h
+index 2d03bbea6..4e2a3e110 100644
+--- a/arch/arm64/um/asm/processor.h
++++ b/arch/arm64/um/asm/processor.h
+@@ -40,8 +40,12 @@ static inline void arch_copy_thread(struct arch_thread *from,
+ #define current_bp()						\
+ 	({ unsigned long bp; __asm__("mov %0, x29" : "=r" (bp)); bp; })
+ 
+-#define KSTK_EIP(tsk) KSTK_REG(tsk, HOST_PC)
+-#define KSTK_ESP(tsk) KSTK_REG(tsk, HOST_SP)
++/*
++ * Where the task is in user space, as on other architectures: seccomp gives
++ * it to filters and in SIGSYS. KSTK_REG() is about the kernel's own stack.
++ */
++#define KSTK_EIP(tsk) PT_REGS_IP(task_pt_regs(tsk))
++#define KSTK_ESP(tsk) PT_REGS_SP(task_pt_regs(tsk))
+ #define KSTK_EBP(tsk) KSTK_REG(tsk, HOST_X29)
+ 
+ #define ARCH_IS_STACKGROW(address) \
+diff --git a/arch/arm64/um/asm/ptrace.h b/arch/arm64/um/asm/ptrace.h
+index 8a773c44c..113255a60 100644
+--- a/arch/arm64/um/asm/ptrace.h
++++ b/arch/arm64/um/asm/ptrace.h
+@@ -12,6 +12,7 @@ enum {
+ 	REGSET_GENERAL,
+ 	REGSET_FP,
+ 	REGSET_SYSTEM_CALL,
++	REGSET_TLS,
+ };
+ 
+ #include <linux/compiler.h>
 diff --git a/arch/arm64/um/asm/string.h b/arch/arm64/um/asm/string.h
 index 437043633..2d68542dc 100644
 --- a/arch/arm64/um/asm/string.h
@@ -436,6 +467,57 @@ index e4b5b2207..0301f2af1 100644
  
  	um_arm64_elf_hwcap = host & UM_ARM64_HWCAP_ALLOWED;
  	um_arm64_elf_hwcap2 = host2 & UM_ARM64_HWCAP2_ALLOWED;
+diff --git a/arch/arm64/um/ptrace.c b/arch/arm64/um/ptrace.c
+index 437d92d20..ca3f53be7 100644
+--- a/arch/arm64/um/ptrace.c
++++ b/arch/arm64/um/ptrace.c
+@@ -192,6 +192,31 @@ static int system_call_set(struct task_struct *target,
+ 	return 0;
+ }
+ 
++/* NT_ARM_TLS: debuggers and crash reporters find a thread's data with it. */
++static int tls_get(struct task_struct *target,
++		   const struct user_regset *regset,
++		   struct membuf to)
++{
++	return membuf_store(&to, task_pt_regs(target)->regs.gp[HOST_TLS]);
++}
++
++static int tls_set(struct task_struct *target,
++		   const struct user_regset *regset,
++		   unsigned int pos, unsigned int count,
++		   const void *kbuf, const void __user *ubuf)
++{
++	unsigned long tls = task_pt_regs(target)->regs.gp[HOST_TLS];
++	int ret;
++
++	ret = user_regset_copyin(&pos, &count, &kbuf, &ubuf, &tls, 0, -1);
++	if (ret)
++		return ret;
++
++	target->thread.arch.tp_value = tls;
++	task_pt_regs(target)->regs.gp[HOST_TLS] = tls;
++	return 0;
++}
++
+ static struct user_regset uml_regsets[] __ro_after_init = {
+ 	[REGSET_GENERAL] = {
+ 		USER_REGSET_NOTE_TYPE(PRSTATUS),
+@@ -222,6 +247,14 @@ static struct user_regset uml_regsets[] __ro_after_init = {
+ 		.regset_get	= system_call_get,
+ 		.set		= system_call_set,
+ 	},
++	[REGSET_TLS] = {
++		USER_REGSET_NOTE_TYPE(ARM_TLS),
++		.n		= 1,
++		.size		= sizeof(long),
++		.align		= sizeof(long),
++		.regset_get	= tls_get,
++		.set		= tls_set,
++	},
+ };
+ 
+ static const struct user_regset_view user_uml_view = {
 diff --git a/arch/arm64/um/shared/sysdep/ptrace.h b/arch/arm64/um/shared/sysdep/ptrace.h
 index 68d490661..7986d0520 100644
 --- a/arch/arm64/um/shared/sysdep/ptrace.h
@@ -1347,6 +1429,19 @@ index ee8e398f7..c1477fecf 100644
  #define STACK_TOP_MAX	STACK_TOP
  
  /* This decides where the kernel will search for a free chunk of vm
+diff --git a/arch/um/include/asm/stacktrace.h b/arch/um/include/asm/stacktrace.h
+index 436b55952..e013ef142 100644
+--- a/arch/um/include/asm/stacktrace.h
++++ b/arch/um/include/asm/stacktrace.h
+@@ -35,7 +35,7 @@ static inline unsigned long
+ {
+ 	if (!task || task == current)
+ 		return segv_regs ? (unsigned long *)PT_REGS_SP(segv_regs) : current_sp();
+-	return (unsigned long *)KSTK_ESP(task);
++	return (unsigned long *)KSTK_REG(task, HOST_SP);
+ }
+ 
+ void dump_trace(struct task_struct *tsk, const struct stacktrace_ops *ops, void *data);
 diff --git a/arch/um/include/asm/tlb.h b/arch/um/include/asm/tlb.h
 index 0422467bd..0afcb6065 100644
 --- a/arch/um/include/asm/tlb.h
@@ -1555,6 +1650,51 @@ index cefd7e6f7..8ae05545a 100644
    .syscall_stub : {
  	__syscall_stub_start = .;
  	*(.__syscall_stub*)
+diff --git a/arch/um/kernel/irq.c b/arch/um/kernel/irq.c
+index ddfd6e9bd..1674e12ed 100644
+--- a/arch/um/kernel/irq.c
++++ b/arch/um/kernel/irq.c
+@@ -162,7 +162,7 @@ static void irq_do_pending_events(bool timetravel_handlers_only)
+ }
+ #endif
+ 
+-static void sigio_reg_handler(int idx, struct irq_entry *entry, enum um_irq_type t,
++static void sigio_reg_handler(bool triggered, struct irq_entry *entry, enum um_irq_type t,
+ 			      struct uml_pt_regs *regs,
+ 			      bool timetravel_handlers_only)
+ {
+@@ -171,7 +171,7 @@ static void sigio_reg_handler(int idx, struct irq_entry *entry, enum um_irq_type
+ 	if (!reg->events)
+ 		return;
+ 
+-	if (os_epoll_triggered(idx, reg->events) <= 0)
++	if (!triggered)
+ 		return;
+ 
+ 	if (irq_do_timetravel_handler(entry, t))
+@@ -225,12 +225,21 @@ static void _sigio_handler(struct uml_pt_regs *regs,
+ 		}
+ 
+ 		for (i = 0; i < n ; i++) {
++			bool triggered[NUM_IRQ_TYPES];
+ 			enum um_irq_type t;
+ 
+ 			irq_entry = os_epoll_get_data_pointer(i);
+ 
++			/*
++			 * Look first: a handler's softirqs run with interrupts
++			 * on, and a nested SIGIO fetches into the same events.
++			 * For that reason linoxs' host gives one at a time.
++			 */
++			for (t = 0; t < NUM_IRQ_TYPES; t++)
++				triggered[t] = irq_entry->reg[t].events &&
++					os_epoll_triggered(i, irq_entry->reg[t].events) > 0;
+ 			for (t = 0; t < NUM_IRQ_TYPES; t++)
+-				sigio_reg_handler(i, irq_entry, t, regs,
++				sigio_reg_handler(triggered[t], irq_entry, t, regs,
+ 						  timetravel_handlers_only);
+ 		}
+ 	}
 diff --git a/arch/um/kernel/ksyms.c b/arch/um/kernel/ksyms.c
 index 96314c31e..e9e2f2469 100644
 --- a/arch/um/kernel/ksyms.c
@@ -2880,6 +3020,53 @@ index ed37491c1..61b24f448 100644
  	path_put(&path);
  	return ret;
  }
+diff --git a/fs/notify/mark.c b/fs/notify/mark.c
+index b2640d836..9ff1903b1 100644
+--- a/fs/notify/mark.c
++++ b/fs/notify/mark.c
+@@ -764,6 +764,42 @@ static struct inode *fsnotify_get_living_inode(struct fsnotify_sb_info *sbinfo)
+ 	return NULL;
+ }
+ 
++/**
++ * fsnotify_sb_overflow - events of this sb were lost before they got here
++ * @sb: superblock, which the caller keeps mounted
++ *
++ * Tell every group that watches an inode of it, as when its queue overflows.
++ */
++void fsnotify_sb_overflow(struct super_block *sb)
++{
++	struct fsnotify_sb_info *sbinfo = fsnotify_sb_info(sb);
++	struct fsnotify_inode_mark_connector *iconn;
++	struct fsnotify_group *last = NULL;
++	struct fsnotify_mark *mark;
++	int idx;
++
++	if (!sbinfo)
++		return;
++	/* Marks, and by them their groups, stay until srcu_read_unlock() */
++	idx = srcu_read_lock(&fsnotify_mark_srcu);
++	spin_lock(&sbinfo->list_lock);
++	list_for_each_entry(iconn, &sbinfo->inode_conn_list, conns_list) {
++		hlist_for_each_entry_srcu(mark, &iconn->common.list, obj_list,
++					  srcu_read_lock_held(&fsnotify_mark_srcu)) {
++			struct fsnotify_group *group = mark->group;
++
++			/* Most often one group watches them all */
++			if (group == last || !group->overflow_event ||
++			    !(READ_ONCE(mark->flags) & FSNOTIFY_MARK_FLAG_ATTACHED))
++				continue;
++			fsnotify_queue_overflow(group);
++			last = group;
++		}
++	}
++	spin_unlock(&sbinfo->list_lock);
++	srcu_read_unlock(&fsnotify_mark_srcu, idx);
++}
++
+ /**
+  * fsnotify_unmount_inodes - an sb is unmounting. Handle any watched inodes.
+  * @sbinfo: fsnotify info for superblock being unmounted.
 diff --git a/include/linux/fs/super_types.h b/include/linux/fs/super_types.h
 index ef7941e9d..731fa7a3d 100644
 --- a/include/linux/fs/super_types.h
@@ -2893,6 +3080,18 @@ index ef7941e9d..731fa7a3d 100644
  	void (*evict_inode)(struct inode *inode);
  	void (*put_super)(struct super_block *sb);
  	int (*sync_fs)(struct super_block *sb, int wait);
+diff --git a/include/linux/fsnotify_backend.h b/include/linux/fsnotify_backend.h
+index 618eed4d6..28471d2b8 100644
+--- a/include/linux/fsnotify_backend.h
++++ b/include/linux/fsnotify_backend.h
+@@ -671,6 +671,7 @@ extern int fsnotify(__u32 mask, const void *data, int data_type,
+ extern int __fsnotify_parent(struct dentry *dentry, __u32 mask, const void *data,
+ 			   int data_type);
+ extern void __fsnotify_inode_delete(struct inode *inode);
++extern void fsnotify_sb_overflow(struct super_block *sb);
+ extern void __fsnotify_vfsmount_delete(struct vfsmount *mnt);
+ extern void fsnotify_sb_delete(struct super_block *sb);
+ extern void __fsnotify_mntns_delete(struct mnt_namespace *mntns);
 diff --git a/include/linux/mm.h b/include/linux/mm.h
 index 485df9c2d..68e84615a 100644
 --- a/include/linux/mm.h

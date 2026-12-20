@@ -295,8 +295,11 @@ What differs from changes made by a program in the guest:
 - Changes of one file that follow closely can arrive as one event.
 - A move is two events, "moved from" and "moved to", that are not linked
   (their cookies differ), as macOS does not say what belongs together.
-- If macOS itself loses changes, which it says it can under heavy load, the
-  kernel log says so and the programs are not told.
+- If macOS itself loses changes, as it does at times under heavy load, linoxs
+  looks through the folder and reports what is new or changed. Programs also get
+  Linux's notice that something was lost (`IN_Q_OVERFLOW`), as what was deleted
+  cannot be found so. A file that the guest itself wrote just before can then be
+  reported as changed.
 - A program is told of changes once it watches something in the folder with
   inotify. fanotify does not start this.
 

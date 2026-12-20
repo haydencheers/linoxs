@@ -33,7 +33,10 @@
 
 #define EV_MASK_READ	1
 #define EV_MASK_WRITE	2
-#define MAX_EVENTS	64
+/* One at a time: a handler can let the next SIGIO in (softirqs run with
+ * interrupts on), which fetches events here too. It would overwrite those that
+ * are still to be handled, and with EV_CLEAR they never come again. */
+#define MAX_EVENTS	1
 
 static int irq_kq = -1;		/* the kernel's "epoll" set */
 static int watch_kq = -1;	/* watched by the irq thread */

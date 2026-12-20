@@ -16,9 +16,10 @@ def result(ok, what):
     print("PASS " if ok else "FAIL ", what, flush=True)
 
 class Guest:
-    def __init__(self, folder, watched="/d"):
+    def __init__(self, folder, watched="/d", lose=0):	# lose: all of every such batch of macOS's events
         self.p = subprocess.Popen([os.environ.get("LINOXS", root + "/build/host/linoxs"), "run", "-m", "1G", "--cpus", "4", "-v", folder + ":/d", "-v", root + "/tools/watch:/w:ro",
-                                   image, "python3", "/w/guest.py", watched], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                   image, "python3", "/w/guest.py", watched], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                  env=dict(os.environ, LINOXS_WATCH_LOSE=str(lose)))
         self.q = queue.Queue(); threading.Thread(target=lambda: [self.q.put(l.rstrip()) for l in self.p.stdout] + [self.q.put(None)], daemon=True).start()
         self.ready = self.line(30)
     def line(self, t=10):
@@ -90,21 +91,31 @@ try:
     for i in range(100):
         os.makedirs(f"{big}/{i:03}")
         for j in range(100): put(f"{big}/{i:03}/f{j}", "x")
-    g = Guest(big); n, s = g.ready.split()[1:]
-    result(int(n) == 101, f"a tree of 10,000 files in 100 directories is watched within {float(s):.2f} s")
-    g.until_quiet()
-    lost = extra = 0; longest = 0
-    for r in range(ROUNDS):
-        t = time.time()
-        for i in range(100):
-            for j in range(20): put(f"{big}/{i:03}/f{j}", f"changed {r}")
-            put(f"{big}/{i:03}/new{r}", "n")
-        wrote = time.time() - t; got = g.until_quiet(1); longest = max(longest, time.time() - t - 1)
-        seen = {l.split(" ")[-1] for l in got if l.startswith("MODIFY")}; new = [l.split(" ")[-1] for l in got if l.startswith("CREATE")]
-        want = {f"/d/{i:03}/f{j}" for i in range(100) for j in range(20)}; made = {f"/d/{i:03}/new{r}" for i in range(100)}
-        lost += len(want - seen) + len(made - set(new)); extra += len(new) - len(set(new) & made)
-    result(lost == 0 and extra == 0, f"{ROUNDS} times 2,000 files changed and 100 made in {wrote:.1f} s: {lost} not reported, {extra} wrongly new, all within {longest:.1f} s")
-    g.end()
+    for lose in 0, 2:
+        g = Guest(big, lose=lose); n, s = g.ready.split()[1:]
+        if not lose: result(int(n) == 101, f"a tree of 10,000 files in 100 directories is watched within {float(s):.2f} s")
+        g.until_quiet()
+        lost = extra = told = 0; longest = 0
+        for r in range(ROUNDS):
+            t = time.time()
+            for i in range(100):
+                for j in range(20): put(f"{big}/{i:03}/f{j}", f"changed {lose}-{r}")
+                put(f"{big}/{i:03}/new{lose}-{r}", "n")
+            wrote = time.time() - t; got = g.until_quiet(1); longest = max(longest, time.time() - t - 1)
+            seen = {l.split(" ")[-1] for l in got if l.startswith("MODIFY")}; new = [l.split(" ")[-1] for l in got if l.startswith("CREATE")]
+            want = {f"/d/{i:03}/f{j}" for i in range(100) for j in range(20)}; made = {f"/d/{i:03}/new{lose}-{r}" for i in range(100)}
+            if want - seen or made - set(new):	# late, or lost for good?
+                late = g.until_quiet(10); came = {l.split(" ")[-1] for l in late if l.startswith(("MODIFY", "CREATE"))}
+                left = sorted((want - seen | made - set(new)) - came)
+                print(f"      round {r}: {len(want - seen)} + {len(made - set(new))} missing after 1 s of silence, {len(left)} of them still after 10 s more {left[:3]}; "
+                      f"overflow {sum('OVERFLOW' in l for l in got + late)}; macOS {g.ask('lost')}", flush=True)
+            if wrong := sorted(n for n in set(new) if n not in made or new.count(n) > 1):
+                print(f"      round {r}: wrongly new: {len(wrong)} {wrong[:4]}, in order {[l for l in got if l.endswith(wrong[0])]}", flush=True)
+            told += any(l.startswith("OVERFLOW") for l in got)
+            lost += len(want - seen) + len(made - set(new)); extra += len(new) - len(set(new) & made)
+        result(lost == 0 and extra == 0, ("macOS loses every second batch of events: " if lose else "") + f"{ROUNDS} times 2,000 files changed and 100 made in {wrote:.1f} s: {lost} not reported, {extra} wrongly new, all within {longest:.1f} s")
+        if lose: result(told > 0, f"and programs hear that some were lost, as from Linux ({told} rounds; the kernel's log: {g.ask('lost')})")
+        g.end()
 finally:
     shutil.rmtree(tmp)
 print("FAIL" if fails else "PASS")

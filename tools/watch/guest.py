@@ -49,5 +49,8 @@ while True:
                 print("bad", bad, flush=True)
             elif x[0] == "mv": os.rename(x[1], x[2]); print("ok", flush=True)
             elif x[0] == "rm": os.unlink(x[1]); print("ok", flush=True)
+            elif x[0] == "lost":	# how often macOS said so: the kernel's log
+                b = ctypes.create_string_buffer(1 << 20); n = l.klogctl(3, b, len(b))
+                print("lost", b.raw[:max(n, 0)].count(b"macOS lost"), flush=True)
             elif x[0] == "quiet": quiet = float(x[1]); last = time.time()
     if quiet and time.time() - last > quiet: print("quiet", flush=True); quiet = None

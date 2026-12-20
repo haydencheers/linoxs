@@ -427,6 +427,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	nonblock(listener);
 
 	long long began = now_ms(), kill_at = 0;
+	health_load(name, o);
 	int ready = 0, keep = 0, programs = 0, used = 0, stopping = 0, gone = 0;
 	uint32_t grace = 0;	/* S_SHUTDOWN's arg */
 	uint32_t next_id = 1;
@@ -452,6 +453,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			mainp.kill_at = 0;
 			put_frame(&out, mainp.id, S_SIGNAL, SIGKILL | SES_ONE, NULL, 0);
 		}
+		if (!stopping && health_turn(&out, &next_id))
+			programs++;
 		if (kill_at && now_ms() > kill_at) {
 			fprintf(stderr, "linoxs: the guest did not shut down; killed\n");
 			kill(vm, SIGKILL);
@@ -469,9 +472,9 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			pf[np++] = (struct pollfd){ .fd = ev ? c->fd : -1, .events = ev };
 		}
 		int polled = nclients;
-		if (poll(pf, (nfds_t)np, mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
+		if (poll(pf, (nfds_t)np, health_wait(mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
 				mainp.kill_at - now_ms() < 500 ? mainp.kill_at - now_ms() : 500 : 0) :
-			 kill_at || !used ? 500 : -1) < 0)
+			 kill_at || !used ? 500 : -1)) < 0)
 			continue;
 
 		/* the guest */
@@ -498,6 +501,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					mainp.cannot = (int)f.arg;
 					if (!f.arg) {
 						mainp.st = (struct state){ .started = wall_ms() };
+						health_started();
 						put_state(name, &mainp.st);
 					}
 				}
@@ -507,6 +511,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					/* The container ends with it, and with
 					 * the VM the client hears of it. */
 					mainp.running = 0;
+					health_ended();
 					mainp.st.status = (int)f.arg;
 					mainp.st.finished = wall_ms();
 					if (mainp.st.started)
@@ -516,6 +521,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					grace = 1;
 					continue;
 				}
+				health_frame(&f, p);
 				if (f.type == S_DATA && f.arg < 3) {
 					if (!c || c->quiet) {
 						ack(&out, f.id, f.arg, f.len);
@@ -628,7 +634,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					pass_fd(c->fd, memory);
 					break;
 				case S_INFO: {
-					struct ses_info inf = { vm, programs, keep };
+					struct ses_info inf = { vm, programs - health_running(), keep };
 					put_frame(&c->out, 0, S_INFO, 0, &inf, sizeof(inf));
 					break;
 				}
@@ -696,6 +702,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	waitpid(vm, &st, 0);
 	if (listener >= 0)
 		unlink(file_of(name, "sock"));
+	health_ended();
 	if (mainp.id) {
 		if (mainp.running) {		/* the VM went first */
 			mainp.st.status = 137;
@@ -1608,6 +1615,7 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		copy_file(xasprintf("%s/%s", img, conf[i]), xasprintf("%s/%s", tmp, conf[i]));
 
 	if (container) {
+		health_make(tmp, strrchr(img, '/') ? strrchr(img, '/') + 1 : img, o);
 		copy_file(xasprintf("%s/stopsignal", img), xasprintf("%s/stopsignal", tmp));
 		if (entrypoint)
 			write_args(xasprintf("%s/entrypoint", tmp), entrypoint);
@@ -1724,6 +1732,8 @@ int env_create(int argc, char **argv)
 	const char *name = name_and_options(argc, argv, &o,
 		"create NAME --image IMAGE [--size SIZE] [OPTIONS]");
 	env_free_name(name);
+	if (o.health.n)
+		fail("health checks are for containers: linoxs create --name NAME [OPTIONS] IMAGE");
 	if (o.root || o.disk || o.rm || o.detach || o.cidfile || o.name)
 		fail("--root, --disk, --rm, --detach, --cidfile and --name are not for create NAME");
 	env_make(name, &o, 0, NULL, NULL);
@@ -1822,44 +1832,63 @@ static int by_name(const void *a, const void *b)
 	return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+/* All environments and containers, by name */
+void env_names(struct list *names)
+{
+	struct dirent *e;
+	DIR *d = opendir(xasprintf("%s/envs", home()));
+
+	while (d && (e = readdir(d)))
+		if (env_exists(e->d_name))
+			add(names, strdup(e->d_name));
+	if (d)
+		closedir(d);
+	if (names->n)
+		qsort(names->v, (size_t)names->n, sizeof(*names->v), by_name);
+}
+
+/* What its keeper says of it; 0: it does not run */
+int env_info(const char *name, struct ses_info *out)
+{
+	int s = sock(name, 0), ok;
+	struct ses_frame hello;
+	struct { struct ses_frame f; struct ses_info i; } inf;
+	struct buf b = { 0 };
+	struct timeval tv = { .tv_sec = 2 };
+
+	if (s < 0)
+		return 0;
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	put_frame(&b, 0, S_INFO, 0, NULL, 0);
+	signal(SIGPIPE, SIG_IGN);
+	send_all(s, &b);
+	ok = recv(s, &hello, sizeof(hello), MSG_WAITALL) == sizeof(hello) &&
+		recv(s, &inf, sizeof(inf), MSG_WAITALL) == sizeof(inf) && inf.f.type == S_INFO;
+	close(s);
+	if (ok)
+		*out = inf.i;
+	return ok;
+}
+
 int env_ls(int argc, char **argv)
 {
 	struct list names = { 0 };
-	struct dirent *e;
-	DIR *d = opendir(xasprintf("%s/envs", home()));
 
 	(void)argv;
 	if (argc)
 		fail("usage: linoxs ls");
-	while (d && (e = readdir(d)))
-		if (env_exists(e->d_name))
-			add(&names, strdup(e->d_name));
-	if (names.n)
-		qsort(names.v, (size_t)names.n, sizeof(*names.v), by_name);
+	env_names(&names);
 	printf("%-20s %-28s %-22s %8s %8s\n", "NAME", "IMAGE", "STATUS", "MEMORY", "DISK");
 	for (int i = 0; i < names.n; i++) {
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *status = "stopped", *mem = "-";
-		int s = sock(n, 0);
-		struct { struct ses_frame f; } hello;
-		struct { struct ses_frame f; struct ses_info i; } inf;
-		struct buf b = { 0 };
-		struct timeval tv = { .tv_sec = 2 };
+		struct ses_info inf;
+		struct rusage_info_v4 ru;
 
-		if (s >= 0) {
-			setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-			put_frame(&b, 0, S_INFO, 0, NULL, 0);
-			signal(SIGPIPE, SIG_IGN);
-			send_all(s, &b);
-			if (recv(s, &hello, sizeof(hello), MSG_WAITALL) == sizeof(hello) &&
-			    recv(s, &inf, sizeof(inf), MSG_WAITALL) == sizeof(inf) && inf.f.type == S_INFO) {
-				struct rusage_info_v4 ru;
-				status = xasprintf("running, %d program%s", inf.i.programs,
-						   inf.i.programs == 1 ? "" : "s");
-				if (!proc_pid_rusage(inf.i.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru))
-					mem = size_text((long long)ru.ri_phys_footprint);
-			}
-			close(s);
+		if (env_info(n, &inf)) {
+			status = xasprintf("running, %d program%s", inf.programs, inf.programs == 1 ? "" : "s");
+			if (!proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru))
+				mem = size_text((long long)ru.ri_phys_footprint);
 		}
 		printf("%-20s %-28s %-22s %8s %8s\n", n, img ? img : "?", status, mem,
 		       size_text(own_bytes(file_of(n, "disk.ext4"))));

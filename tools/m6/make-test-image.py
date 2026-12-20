@@ -77,7 +77,8 @@ config = blob(json.dumps({
     "architecture": "arm64", "os": "linux",
     "config": {"Env": ["PATH=/bin", "CFG=a b"], "WorkingDir": "/srv", "User": "app",
                "Entrypoint": ["sh", "-c", "echo \"$CFG $HOME\"; pwd; busybox id -u; echo \"$@\"", "ep"],
-               "Cmd": ["default", "cmd"]},
+               "Cmd": ["default", "cmd"],
+               "Healthcheck": {"Test": ["CMD", "busybox", "id", "-u"], "Interval": 200000000}},
     "rootfs": {"type": "layers", "diff_ids": [x[1] for x in layers]}}).encode())
 config["mediaType"] = "application/vnd.oci.image.config.v1+json"
 man = blob(json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",

@@ -759,6 +759,71 @@ static int top(long zone)
 	return fflush(stdout) ? 1 : 0;
 }
 
+/* The first number after WORD at the start of a line of FILE */
+static unsigned long long after(const char *file, const char *word)
+{
+	char b[512];
+	unsigned long long v = 0;
+	FILE *f = fopen(file, "r");
+
+	while (f && fgets(b, sizeof(b), f))
+		if (!strncmp(b, word, strlen(word))) {
+			v = strtoull(b + strlen(word), NULL, 10);
+			break;
+		}
+	if (f)
+		fclose(f);
+	return v;
+}
+
+/* For linoxs stats, a line a second, or only one: bytes of memory, and free;
+ * received and sent; read from disks and written; and the threads there are. */
+static int stats(int once)
+{
+	for (;;) {
+		unsigned long long in = 0, sent = 0, rd = 0, wr = 0, threads = 0, a, b;
+		char l[1024], name[32];
+		struct dirent *e;
+		FILE *f = fopen("/proc/net/dev", "r");
+
+		while (f && fgets(l, sizeof(l), f))
+			if (sscanf(l, " %31[^:]: %llu %*u %*u %*u %*u %*u %*u %*u %llu", name, &a, &b) == 3 &&
+			    strcmp(name, "lo")) {
+				in += a;
+				sent += b;
+			}
+		if (f)
+			fclose(f);
+		f = fopen("/proc/diskstats", "r");
+		while (f && fgets(l, sizeof(l), f))
+			if (sscanf(l, " %*u %*u %31s %*u %*u %llu %*u %*u %*u %llu", name, &a, &b) == 3 &&
+			    !strncmp(name, "ubd", 3) && strlen(name) == 4) {
+				rd += a * 512;
+				wr += b * 512;
+			}
+		if (f)
+			fclose(f);
+		DIR *d = opendir("/proc");
+		while (d && (e = readdir(d))) {
+			int pid = atoi(e->d_name);
+			char st[40];
+
+			snprintf(st, sizeof(st), "/proc/%d/status", pid);
+			if (pid < 1 || pid == 2 || (pid == 1 && sysd.state != SYSD_UP) || pid == getpid() ||
+			    after(st, "PPid:") == 2)
+				continue;
+			threads += after(st, "Threads:");
+		}
+		if (d)
+			closedir(d);
+		printf("%llu %llu %llu %llu %llu %llu %llu\n", after("/proc/meminfo", "MemTotal:") * 1024,
+		       after("/proc/meminfo", "MemAvailable:") * 1024, in, sent, rd, wr, threads);
+		if (fflush(stdout) || once)
+			return 0;
+		sleep(1);
+	}
+}
+
 void own_program(char **argv)
 {
 	int n = 0;
@@ -778,5 +843,7 @@ void own_program(char **argv)
 		exit(cp_in(argv[1], argv[2][0], argv[3]));
 	if (n == 2 && !strcmp(argv[0], "top"))
 		exit(top(atol(argv[1])));
+	if (n == 2 && !strcmp(argv[0], "stats"))
+		exit(stats(argv[1][0] == '1'));
 	no("%s: this environment was started by another version of linoxs", n ? argv[0] : "");
 }

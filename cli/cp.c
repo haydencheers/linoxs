@@ -22,7 +22,7 @@
 #include "env.h"
 
 /* Run one of init's own programs in NAME. START: also if it is stopped */
-static int own(const char *name, int argc, char **argv, int input, int start)
+int own_run(const char *name, int argc, char **argv, int input, int start)
 {
 	struct opts o = { 0 }, as = { .user = "0", .workdir = "/" };
 	struct buf req = { 0 };
@@ -153,7 +153,7 @@ static int copy_from(const char *name, const char *src, const char *dst, int fol
 		if (isatty(1))
 			fail("cp would write a tar file to your terminal; send it to a file or a program");
 		char *v[] = { "cp-out", (char *)src, base_of(src), "-", follow ? "1" : "0" };
-		return own(name, 5, v, 0, 1);
+		return own_run(name, 5, v, 0, 1);
 	}
 	if (!stat(dst, &st) && S_ISDIR(st.st_mode)) {
 		root = inside_meant(src) ? "." : base_of(src);
@@ -188,7 +188,7 @@ static int copy_from(const char *name, const char *src, const char *dst, int fol
 	close(sv[1]);
 	signal(SIGPIPE, SIG_IGN);
 	char *a[] = { "cp-out", (char *)src, (char *)root, (char *)kind, follow ? "1" : "0" };
-	status = own(name, 5, a, 0, 1);
+	status = own_run(name, 5, a, 0, 1);
 	int null = open("/dev/null", O_WRONLY);
 	dup2(null, 1);		/* the end, for tar */
 	int bad = tar_status();
@@ -241,7 +241,7 @@ static int copy_to(const char *src, const char *name, const char *dst, int follo
 	dup2(p[0], 0);
 	close(p[0]);
 	char *a[] = { "cp-in", (char *)dst, (char *)kind, (char *)base };
-	int status = own(name, 4, a, 1, 1);
+	int status = own_run(name, 4, a, 1, 1);
 	int null = open("/dev/null", O_RDONLY);
 	dup2(null, 0);		/* lets tar end if the other side refused */
 	int bad = tar_status();
@@ -277,5 +277,5 @@ int container_top(int argc, char **argv)
 	if (argc > 1 && (argc > 2 || strcmp(argv[1], "-ef")))
 		fail("top shows what ps -ef does; for other options of ps: linoxs exec %s ps ...", argv[0]);
 	char *v[] = { "top", xasprintf("%ld", localtime(&now)->tm_gmtoff) };
-	return own(must_find(argv[0]), 2, v, 0, 0);
+	return own_run(must_find(argv[0]), 2, v, 0, 0);
 }

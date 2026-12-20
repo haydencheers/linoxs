@@ -40,7 +40,7 @@ A row covers all options of its command, unless a section below lists them.
 | `kill` | same | Containers only |
 | `wait` | same | |
 | `restart` | same | |
-| `stats` | to do | `linoxs ls` shows memory and disk |
+| `stats` | differs | Below. Environments too. CPU is what its whole machine takes from the Mac, with its kernel; memory is what is not available inside (about 50 MB with nothing running), of all that machine has. `--format` takes only fields |
 | `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
 | `rename` | differs | Only while it is stopped |
@@ -106,7 +106,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--expose` | to do | Only informs; needed by `--publish-all` |
 | `--gpus` | no | B.3c |
 | `--group-add` | same | |
-| `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | to do | Next |
+| `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | same | Containers only; a one-off run has nobody to tell |
 | `--help` | same | |
 | `--hostname` | same | |
 | `--init` | differs | Ignored: always so. `--init systemd` is linoxs's own, for environments (decision 0016) |
@@ -165,14 +165,15 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
 | `volume ls` | `--quiet` | `--filter`, `--format` | `--cluster` |
 | `volume rm` | | `--force` | |
-| `volume inspect` | `--format` | | `--cluster` |
+| `volume inspect` | `--format` | | |
 | `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
 | `cp` | `--archive`, `--follow-link`, `--quiet` | | |
+| `stats` | `--all`, `--format`, `--no-stream`, `--no-trunc` | | |
 | `start` | `--attach`, `--interactive` | `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
 | `stop` | `--signal`, `--timeout` | | |
 | `restart` | `--signal`, `--timeout` | | |
 | `kill` | `--signal` | | |
-| `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`, `label`), `--format` (only fields) | |
+| `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`, `health`, `label`), `--format` (only fields) | |
 | `logs` | `--follow`, `--tail`, `--timestamps` | `--details`, `--since`, `--until` | |
 | `exec` | `--detach`, `--env`, `--env-file`, `--interactive`, `--privileged`, `--tty`, `--user`, `--workdir` | `--detach-keys` | |
 | `attach` | | `--detach-keys`, `--no-stdin`, `--sig-proxy` | |

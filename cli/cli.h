@@ -26,6 +26,7 @@ struct opts {
 	int with_person;	/* for ssh: make that user, if not there */
 	int only_own;		/* cp: started for init's own programs, not for others */
 	struct list labels;
+	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
 };
 
@@ -63,6 +64,10 @@ void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((nore
 /* settings.c */
 void setting(struct opts *o, const char *name, const char *value);
 void put_settings(struct buf *cmd, const struct opts *o);
+
+/* health.c */
+void health_option(struct opts *o, const char *name, const char *value);
+void health_options_ok(const struct opts *o);	/* or fail */
 
 /* env.c */
 int env_exists(const char *name);

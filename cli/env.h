@@ -9,6 +9,8 @@
 #include "cli.h"
 #include "../guest/init/session.h"
 
+struct js;
+
 char *file_of(const char *name, const char *file);
 char *dir_of(const char *name);
 void need(const char *name);
@@ -55,6 +57,30 @@ void wait_end(int l);
 void ports_of(const char *name, struct list *guest, struct list *host);
 int container_cp(int argc, char **argv);	/* cp.c */
 int container_top(int argc, char **argv);
+int own_run(const char *name, int argc, char **argv, int input, int start);
+int container_stats(int argc, char **argv);	/* stats.c */
+void env_names(struct list *l);
+int env_info(const char *name, struct ses_info *inf);	/* 0: it does not run */
+/* docker's FORMAT: HEADS are {field, heading}; OF NULL: the headings */
+char *fill_in(const char *format, const char *const (*heads)[2],
+	      const char *(*value)(const void *of, size_t field, int full), const void *of, int full);
+void columns(const struct list *lines);
+/* health.c */
+void health_make(const char *dir, const char *image_id, const struct opts *o);
+struct js *health_config(const char *name);
+struct js *health_state(const char *name);
+const char *health_word(const char *name);
+void health_load(const char *name, const struct opts *o);
+void health_started(void);
+void health_ended(void);
+int health_wait(int ms);
+int health_running(void);
+int health_turn(struct buf *out, uint32_t *next_id);
+void health_frame(const struct ses_frame *f, const char *p);
+/* inspect.c */
+struct js *image_config(const char *id);	/* its sha256 */
+char *read_file(const char *path);		/* or NULL */
+void time_text(long long ms, char s[64]);
 int inspect(int argc, char **argv);		/* inspect.c */
 
 /* A container's state: zero for what has not happened yet. */

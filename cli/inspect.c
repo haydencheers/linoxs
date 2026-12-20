@@ -18,18 +18,25 @@
 #include "env.h"
 #include "json.h"
 
-static struct js *when(long long ms)
+void time_text(long long ms, char s[64])
 {
 	time_t t = ms / 1000;
-	char s[32];
+
+	strftime(s, 64, "%Y-%m-%dT%H:%M:%S", gmtime(&t));
+	snprintf(s + strlen(s), 64 - strlen(s), ".%03lldZ", ms % 1000);
+}
+
+static struct js *when(long long ms)
+{
+	char s[64];
 
 	if (!ms)
 		return js_str("0001-01-01T00:00:00Z");
-	strftime(s, sizeof(s), "%Y-%m-%dT%H:%M:%S", gmtime(&t));
-	return js_str(xasprintf("%s.%03lldZ", s, ms % 1000));
+	time_text(ms, s);
+	return js_str(strdup(s));
 }
 
-static char *whole(const char *path)
+char *read_file(const char *path)
 {
 	struct buf b = { 0 };
 	char part[4096];
@@ -117,9 +124,9 @@ static char *find_image(const char *w, struct list *tags)
 }
 
 /* The image's own description, {} if it is not there any more */
-static struct js *config_of(const char *id)
+struct js *image_config(const char *id)
 {
-	char *text = id ? whole(xasprintf("%s/blobs/sha256/%s", home(), id)) : NULL;
+	char *text = id ? read_file(xasprintf("%s/blobs/sha256/%s", home(), id)) : NULL;
 	struct js *c = text ? js_parse(text) : NULL;
 
 	return c && c->t == JS_OBJ ? c : js_obj();
@@ -141,7 +148,7 @@ static struct js *image(const char *w)
 
 	if (!id)
 		return NULL;
-	struct js *c = config_of(id), *o = js_obj(), *run = js_get(c, "config");
+	struct js *c = image_config(id), *o = js_obj(), *run = js_get(c, "config");
 	js_set(o, "Id", js_str(xasprintf("sha256:%s", id)));
 	js_set(o, "RepoTags", js_list(&tags));
 	take(o, c, "created", "Created");
@@ -276,6 +283,15 @@ static struct js *args_of(const char *path, struct list *all)
 	return js_list(&l);
 }
 
+static struct js *or_unset(struct js *x)
+{
+	if (!x) {
+		x = js_null();
+		x->unset = 1;
+	}
+	return x;
+}
+
 static struct js *container(const char *w)
 {
 	const char *name = find_con(w);
@@ -314,7 +330,7 @@ static struct js *container(const char *w)
 		fclose(f);
 	if (!img && img_name)
 		img = find_image(img_name, NULL);
-	struct js *run = js_get(config_of(img), "config");
+	struct js *run = js_get(image_config(img), "config");
 
 	struct js *c = js_obj(), *s = js_obj(), *h = js_obj(), *k = js_obj(), *net = js_obj(), *x;
 	struct list all = { 0 }, rest = { 0 };
@@ -336,6 +352,10 @@ static struct js *container(const char *w)
 	js_set(s, "Error", js_str(""));
 	js_set(s, "StartedAt", when(st.started));
 	js_set(s, "FinishedAt", when(st.finished));
+	struct js *health = health_state(name);
+	if (health && strcmp(state, "running"))		/* also if its keeper was killed */
+		js_set(health, "Status", js_str("unhealthy"));
+	js_set(s, "Health", or_unset(health));
 	js_set(c, "State", s);
 
 	js_set(c, "Image", js_str(img ? xasprintf("sha256:%s", img) : ""));
@@ -413,6 +433,7 @@ static struct js *container(const char *w)
 	js_set(k, "OpenStdin", js_bool(o.interactive));
 	js_set(k, "Env", js_list(&env));
 	js_set(k, "Cmd", cmd);
+	js_set(k, "Healthcheck", or_unset(health_config(name)));
 	js_set(k, "Image", js_str(img_name));
 	js_set(k, "Volumes", js_get(run, "Volumes") ? js_get(run, "Volumes") : js_null());
 	js_set(k, "WorkingDir", js_str(o.workdir ? o.workdir : work));

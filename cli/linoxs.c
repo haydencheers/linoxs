@@ -76,7 +76,8 @@ static const char *usage_text =
 	"       linoxs cp NAME:PATH PATH, or PATH NAME:PATH    copy files out of it, or\n"
 	"                                into it; also if it is stopped\n"
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
-	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top\n"
+	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
+	"              stats        (linoxs stats shows all that run)\n"
 	"       linoxs container prune   delete those that have stopped\n"
 	"\n"
 	"Images\n"
@@ -121,7 +122,9 @@ static const char *usage_text =
 	"      --domainname, --group-add, --pids-limit, --read-only,\n"
 	"      --security-opt, --shm-size, --sysctl, --ulimit, --umask\n"
 	"                                as docker's\n"
-	"      --stop-signal, --stop-timeout, --cidfile\n"
+	"      --stop-signal, --stop-timeout, --cidfile, --health-cmd,\n"
+	"      --health-interval, --health-retries, --health-start-interval,\n"
+	"      --health-start-period, --health-timeout, --no-healthcheck\n"
 	"                                as docker's, for containers\n"
 	"      --rm (without --name or -d), -i, -t, --init, --privileged, --label\n"
 	"                                accepted for docker's sake: without effect,\n"
@@ -638,6 +641,8 @@ static int run(int argc, char **argv)
 			if (kept)
 				fail("%s is an environment here; for the image of that name, write %s:latest",
 				     w, w);
+			if (o.health.n)
+				fail("health checks are for containers, and %s is an environment", w);
 			return env_run(w, &o, i, argv, argc - i - 1, argv + i + 1);
 		}
 		if (names_image(&o, w)) {
@@ -647,6 +652,7 @@ static int run(int argc, char **argv)
 	}
 	if (o.systemd)
 		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
+	health_options_ok(&o);
 	if ((o.name || o.detach || o.cidfile) && o.image)
 		return container_run(&o, argc - i, argv + i);
 	if (o.detach || o.cidfile)

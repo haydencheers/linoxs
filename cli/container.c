@@ -467,7 +467,7 @@ static int exec(int argc, char **argv)
 		fail("usage: linoxs exec [-it] [-d] [-e NAME=VALUE] [-u USER] [-w DIR] NAME PROGRAM [ARGS...]");
 	if (o.vols.n || o.ports.n || o.hosts.n || o.set.n || o.mem || o.cpus || o.root || o.image ||
 	    o.disk || o.size || o.hostname || o.name || o.cidfile || o.entrypoint || o.rm || o.no_net ||
-	    o.stop_signal || o.stop_timeout)
+	    o.stop_signal || o.stop_timeout || o.health.n)
 		fail("exec takes only -i, -t, -d, -e, --env-file, -u, -w and --privileged");
 	const char *name = must_find(argv[n]);
 	if (o.interactive && o.tty && !o.detach && !isatty(0))
@@ -782,8 +782,11 @@ static const char *status_text(const struct con *c)
 {
 	const char *w = state_word(c);
 
-	if (*w == 'r')
-		return xasprintf("Up %s", span(wall_ms() - c->st.started));
+	if (*w == 'r') {
+		const char *h = health_word(c->name);
+		return xasprintf(!h ? "Up %s" : *h == 's' ? "Up %s (health: %s)" : "Up %s (%s)",
+				 span(wall_ms() - c->st.started), h);
+	}
 	if (*w == 'c')
 		return "Created";
 	if (!c->st.finished)		/* linoxs or the Mac went down with it */
@@ -850,13 +853,12 @@ static const char *ports_text(const char *name)
 	return b.s;
 }
 
-static const struct { const char *field, *head; } fields[] = {
+static const char *const fields[][2] = {
 	{ "ID", "CONTAINER ID" }, { "Image", "IMAGE" }, { "Command", "COMMAND" },
 	{ "RunningFor", "CREATED" }, { "Status", "STATUS" }, { "Ports", "PORTS" },
 	{ "Names", "NAMES" }, { "State", "STATE" }, { "CreatedAt", "CREATED AT" },
-	{ "Labels", "LABELS" },
+	{ "Labels", "LABELS" }, { 0 },
 };
-#define N_FIELDS (sizeof(fields) / sizeof(*fields))
 
 static int by_text(const void *a, const void *b)
 {
@@ -890,8 +892,9 @@ static const char *labels_text(const char *name)
 	return label_of(name, NULL);
 }
 
-static const char *field_of(const struct con *c, size_t f, int full)
+static const char *field_of(const void *of, size_t f, int full)
 {
+	const struct con *c = of;
 	time_t t = c->created / 1000;
 	char at[64];
 
@@ -910,8 +913,9 @@ static const char *field_of(const struct con *c, size_t f, int full)
 	return strdup(at);
 }
 
-/* FORMAT, docker's, with {{.Field}} filled in; C NULL: the heading */
-static char *filled(const char *format, const struct con *c, int full)
+/* FORMAT, docker's, with {{.Field}} filled in (env.h) */
+char *fill_in(const char *format, const char *const (*heads)[2],
+	      const char *(*value)(const void *of, size_t field, int full), const void *of, int full)
 {
 	struct buf b = { 0 };
 
@@ -927,15 +931,17 @@ static char *filled(const char *format, const struct con *c, int full)
 				a++;
 			while (e && z > a && isspace((unsigned char)z[-1]))
 				z--;
-			for (f = 0; e && f < N_FIELDS; f++)
-				if (*a == '.' && strlen(fields[f].field) == (size_t)(z - a - 1) &&
-				    !strncmp(fields[f].field, a + 1, (size_t)(z - a - 1)))
+			for (f = 0; e && heads[f][0]; f++)
+				if (*a == '.' && strlen(heads[f][0]) == (size_t)(z - a - 1) &&
+				    !strncmp(heads[f][0], a + 1, (size_t)(z - a - 1)))
 					break;
-			if (!e || f == N_FIELDS)
-				fail("--format %s: only fields here, {{.ID}}, {{.Image}}, {{.Command}}, "
-				     "{{.RunningFor}}, {{.Status}}, {{.Ports}}, {{.Names}}, {{.State}}, "
-				     "{{.CreatedAt}}, {{.Labels}}", format);
-			const char *v = c ? field_of(c, f, full) : fields[f].head;
+			if (!e || !heads[f][0]) {
+				struct buf all = { 0 };
+				for (f = 0; heads[f][0]; f++)
+					puts_(&all, xasprintf("%s{{.%s}}", f ? ", " : "", heads[f][0]));
+				fail("--format %s: only fields here, %s", format, all.s);
+			}
+			const char *v = of ? value(of, f, full) : heads[f][1];
 			puts_(&b, v ? v : "");
 			p = e + 1;
 		} else {
@@ -955,7 +961,7 @@ static size_t width(const char *s, size_t n)
 }
 
 /* Lines with tabs, as columns: at least 10 wide, 3 apart, as docker's */
-static void columns(const struct list *lines)
+void columns(const struct list *lines)
 {
 	size_t wide[32] = { 0 };
 
@@ -1000,13 +1006,13 @@ static int ps(int argc, char **argv)
 
 	if (table) {
 		f += 6;
-		add(&lines, filled(f, NULL, 0));
+		add(&lines, fill_in(f, fields, field_of, NULL, 0));
 	}
 	for (int k = 0; k < filters.n; k++)
 		if (!strncmp(filters.v[k], "status=", 7))
 			all = 1;
 	for (int i = 0; i < n && !(most > 0 && shown == most); i++) {
-		int status_asked = 0, status_ok = 0, ok = 1;
+		int status_asked = 0, status_ok = 0, health_asked = 0, health_ok = 0, ok = 1;
 
 		for (int k = 0; k < filters.n; k++) {
 			const char *v = strchr(filters.v[k], '=');
@@ -1027,14 +1033,20 @@ static int ps(int argc, char **argv)
 			} else if (len == 6 && !strncmp(filters.v[k], "status", 6)) {
 				status_asked = 1;
 				status_ok |= !strcmp(state_word(&c[i]), v);
+			} else if (len == 6 && !strncmp(filters.v[k], "health", 6)) {
+				const char *h = health_word(c[i].name);
+				if (strcmp(v, "starting") && strcmp(v, "healthy") && strcmp(v, "unhealthy") && strcmp(v, "none"))
+					fail("--filter %s: want starting, healthy, unhealthy or none", filters.v[k]);
+				health_asked = 1;
+				health_ok |= !strcmp(h ? h : "none", v);
 			} else {
-				fail("--filter %s: only name=, id=, status= and label= here", filters.v[k]);
+				fail("--filter %s: only name=, id=, status=, health= and label= here", filters.v[k]);
 			}
 		}
-		if (!ok || (status_asked && !status_ok) ||
+		if (!ok || (status_asked && !status_ok) || (health_asked && !health_ok) ||
 		    (!all && !most && strcmp(state_word(&c[i]), "running")))
 			continue;
-		add(&lines, filled(f, &c[i], full));
+		add(&lines, fill_in(f, fields, field_of, &c[i], full));
 		shown++;
 	}
 	if (table)
@@ -1171,7 +1183,7 @@ int docker_word(int argc, char **argv)
 	static const struct { const char *word; int (*f)(int, char **); } t[] = {
 		{ "start", start }, { "stop", stop }, { "rm", rm }, { "ps", ps }, { "logs", logs },
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
-		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
+		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "stats", container_stats }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
 	};
 
 	for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++)

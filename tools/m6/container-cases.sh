@@ -198,5 +198,49 @@ $D volume create vins >/dev/null
 c $D volume inspect -f '{{.Name}} {{.Driver}} {{.Scope}}' vins
 c $D volume inspect nosuch1
 c $D volume rm vins
+# --- health checks, stats
+H='{{.State.Health.Status}} {{.State.Health.FailingStreak}}'
+until_health() { i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "$2" ]; do sleep 0.05; i=$((i+1)); done; echo "$1 is $2"; }
+c $D run --rm --health-interval 1 $A true
+c $D run --rm --health-interval 10us $A true
+c $D run --rm --health-retries -1 $A true
+c $D run --rm --no-healthcheck --health-cmd x $A true
+$D run -d --name he1 --health-cmd 'echo looked; test -e /ok' --health-interval 500ms --health-retries 2 --health-timeout 1m30s $A sleep 300 >/dev/null
+s '$D ps --filter name=he1 --format "{{.Status}}" | sed "s/.*(/(/"'
+c $D inspect -f "$H" he1
+c $D inspect -f '{{json .Config.Healthcheck}}' he1
+until_health he1 unhealthy
+s '$D ps --filter name=he1 --format "{{.Status}}" | sed "s/.*(/(/"'
+c $D ps --filter health=unhealthy --format '{{.Names}}'
+c $D ps --filter health=healthy --format '{{.Names}}'
+c $D inspect -f '{{with index .State.Health.Log 0}}{{.ExitCode}} {{json .Output}}{{end}}' he1
+$D exec he1 touch /ok; until_health he1 healthy
+c $D inspect -f "$H" he1
+c $D ps --filter health=healthy --format '{{.Names}}'
+c $D kill he1
+c $D wait he1
+c $D inspect -f "$H" he1
+s '$D ps -a --filter name=he1 --format "{{.Status}}" | cut -d" " -f1,2'
+$D run -d --name he2 --health-cmd 'echo part; sleep 20' --health-interval 200ms --health-timeout 1s --health-retries 1 $A sleep 300 >/dev/null
+until_health he2 unhealthy
+c $D inspect -f '{{with index .State.Health.Log 0}}{{.ExitCode}} {{json .Output}}{{end}}' he2
+# within the start period failures do not count
+$D run -d --name he3 -u 1000 -w /tmp -e V=v --health-cmd 'echo $V $PWD $(id -u); false' --health-start-period 60s --health-start-interval 200ms --health-retries 1 $A sleep 300 >/dev/null
+i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{len .State.Health.Log}}' he3)" -lt 3 ]; do sleep 0.05; i=$((i+1)); done
+c $D inspect -f "$H" he3
+c $D inspect -f '{{with index .State.Health.Log 0}}{{.ExitCode}} {{json .Output}}{{end}}' he3
+$D run -d --name he4 --no-healthcheck $A sleep 300 >/dev/null
+c $D inspect -f '{{json .Config.Healthcheck}} {{json .State.Health}} {{if .State.Health}}has{{else}}has none{{end}}' he4
+s '$D inspect he4 | grep -c "\"Health\""'
+s '$D ps -a --filter health=none --format "{{.Names}}" | grep he'
+s '$D stats --no-stream --format "table {{.Name}}\t{{.PIDs}}" he4'
+c $D stats --no-stream --format '{{.Name}} {{.Container}} {{.PIDs}} {{.NetIO}}' he1
+s '$D stats --no-stream --no-trunc --format "{{.ID}}" he4 | wc -c | tr -d " "'
+s '$D stats --no-stream he4 | head -1 | tr -s " "'
+s '$D stats --no-stream --format "{{.CPUPerc}} {{.MemUsage}} {{.MemPerc}}" he4 | sed "s/[0-9.][0-9.]*/N/g; s/[KMG]iB/B/g"'
+c $D stats --no-stream nosuch1
+c $D stats --no-stream --format '{{.Nope}}' he4
+s '$D stats --no-stream --format "{{.Name}}" | grep -c he'
+c $D rm -f he1 he2 he3 he4
 cd /
 c $D rm -f box1 box2 lab ins

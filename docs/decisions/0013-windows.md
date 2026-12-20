@@ -159,7 +159,9 @@ Plan S.5. `window/notify.m`, `start_links` in `guest/init/windows.c`.
   notification, urgency and how long it stays are not passed on.
 - Where windows share a D-Bus (`--init systemd`, decision 0016), the first window
   program shows the notifications of all; the line below the title names the
-  program if it is another.
+  program if it is another. They share one pipe for links too, in the login's own
+  directory: what D-Bus has started, such as a portal, outlives the window for
+  which it was.
 
 Only for programs started with `linoxs gui` or as an app: in `linoxs shell` there
 is no way to the Mac for either yet.

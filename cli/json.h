@@ -12,6 +12,7 @@ struct js {
 	int on;			/* JS_BOOL */
 	struct js **v;		/* JS_ARR, JS_OBJ */
 	int n;
+	int unset;		/* null to a template, but not printed: Go's omitempty */
 };
 
 struct js *js_null(void);

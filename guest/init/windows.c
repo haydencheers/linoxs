@@ -906,12 +906,13 @@ no:
  * for them that is found before others, and a pipe to us.
  */
 static int open_fd = -1;
+static char open_dir[100];
 
 static void put_file(const char *name, mode_t mode, const char *fmt, const char *arg)
 {
 	char path[160];
 
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	snprintf(path, sizeof(path), "%s/%s", open_dir, name);
 	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
 	if (fd < 0)
 		return;
@@ -923,28 +924,34 @@ static void put_file(const char *name, mode_t mode, const char *fmt, const char 
 static char **start_links(char **env)
 {
 	char path[160], *all;
-	const char *was = "/usr/local/share:/usr/share";
+	const char *was = "/usr/local/share:/usr/share", *run = NULL;
 
 	for (char **v = env; *v; v++)
 		if (!strncmp(*v, "XDG_DATA_DIRS=", 14) && (*v)[14])
 			was = *v + 14;
-	snprintf(path, sizeof(path), "%s/links", dir);
-	if (mkfifo(path, 0600) || (open_fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+		else if (logged_in && !strncmp(*v, "XDG_RUNTIME_DIR=/", 17))
+			run = *v + 16;
+	/* What the login's D-Bus starts outlives the window it was started
+	 * for. So all windows of a login share the pipe: one of them hears. */
+	snprintf(open_dir, sizeof(open_dir), "%s%s", run ? run : dir, run ? "/linoxs" : "");
+	mkdir(open_dir, 0700);
+	snprintf(path, sizeof(path), "%s/links", open_dir);
+	if ((mkfifo(path, 0600) && errno != EEXIST) || (open_fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
 		return env;
-	snprintf(path, sizeof(path), "%s/share", dir);
+	snprintf(path, sizeof(path), "%s/share", open_dir);
 	mkdir(path, 0700);
-	snprintf(path, sizeof(path), "%s/share/applications", dir);
+	snprintf(path, sizeof(path), "%s/share/applications", open_dir);
 	mkdir(path, 0700);
 	/* A pipe takes up to 4096 bytes in one piece */
-	put_file("open-on-mac", 0700, "#!/bin/sh\nfor u; do\n\t[ ${#u} -le 4000 ] && printf '%%s\\n' \"$u\" >%s/links || exit 1\ndone\n", dir);
+	put_file("open-on-mac", 0700, "#!/bin/sh\nfor u; do\n\t[ ${#u} -le 4000 ] && printf '%%s\\n' \"$u\" >%s/links || exit 1\ndone\n", open_dir);
 	put_file("share/applications/linoxs-open.desktop", 0600,
 		 "[Desktop Entry]\nType=Application\nName=The Mac's browser\nExec=%s/open-on-mac %%u\nNoDisplay=true\n"
-		 "MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;\n", dir);
+		 "MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;\n", open_dir);
 	put_file("share/applications/mimeinfo.cache", 0600, "[MIME Cache]\nx-scheme-handler/http=%1$s;\n"
 		 "x-scheme-handler/https=%1$s;\nx-scheme-handler/mailto=%1$s;\n", "linoxs-open.desktop");
-	if (asprintf(&all, "%s/share:%s", dir, was) > 0)
+	if (asprintf(&all, "%s/share:%s", open_dir, was) > 0)
 		env = with(env, "XDG_DATA_DIRS", all, 1);
-	snprintf(path, sizeof(path), "%s/open-on-mac", dir);
+	snprintf(path, sizeof(path), "%s/open-on-mac", open_dir);
 	return with(env, "BROWSER", path, 0);
 }
 

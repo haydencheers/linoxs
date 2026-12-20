@@ -68,6 +68,10 @@ check "the image is not changed by a run" "$(in_image 'busybox cat /keep/low /Ca
 
 got=$(L run --no-net --image test:1 --entrypoint '' sh -c 'exec -a busybox /capped grep CapEff /proc/self/status' 2>&1)
 check "file capabilities (CAP_NET_RAW for user app)" "$(echo $got)" "CapEff: 0000000000002000"
+L run -d --rm --no-net --name sick --health-retries 7 --entrypoint busybox test:1 sleep 60 >/dev/null 2>&1
+for _ in $(seq 100); do [ "$(L ps -q -f health=healthy)" ] && break; sleep 0.05; done
+check "the image's own health check, as its user" "$(L inspect -f '{{.State.Health.Status}} {{(index .State.Health.Log 0).Output}} {{.Config.Healthcheck.Retries}}' sick | xargs)" "healthy 77 7"
+L stop -t 1 sick >/dev/null
 L rmi test:1 2>/dev/null
 got="$(L images | wc -l | tr -d ' ') $(L run --no-net --image $R/test/app:1 kept 2>&1 | tail -1)"
 L rmi $R/test/app:1 $R/test/bad:1 2>/dev/null

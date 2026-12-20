@@ -256,8 +256,10 @@ void js_print(struct buf *b, const struct js *x, int indent)
 	case JS_ARR: case JS_OBJ: break;
 	}
 	puts_(b, obj ? "{" : "[");
-	for (int i = 0; i < x->n; i++) {
-		if (i)
+	for (int i = 0, some = 0; i < x->n; i++) {
+		if (x->v[i]->unset)
+			continue;
+		if (some++)
 			puts_(b, ",");
 		line(b, indent < 0 ? -1 : indent + 1);
 		if (obj) {

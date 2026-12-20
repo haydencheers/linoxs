@@ -82,6 +82,8 @@ P
 	printf '[Service]\nExecStart=/bin/sleep 1000\n[Install]\nWantedBy=default.target\n' >"$tmp/$D/mine.service"
 	check "a user's own service" "$(R -u "$(id -un)" $E sh -c 'mkdir -p ~/.config/systemd/user; cp /share/mine.service ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable -q --now mine 2>/dev/null; systemctl --user is-active mine')" active
 	if [ $D = debian ]; then
+		cp tools/env/fuse.sh "$tmp/$D/fuse"
+		check "file systems of programs (FUSE), by a user" "$(R -u "$(id -un)" $E sh /share/fuse 2>&1)" "$(printf '%s\n' 'written through: one two' '40 MB: True' 'mapped: hallo' 'a program runs from it' 'unmounted: 0' 'squashfs: hi')"
 		check "Docker as a service" "$(R $E sh -c 'systemctl is-active docker; docker run --rm alpine:3 echo in a container 2>/dev/null' | xargs)" "active in a container"
 	fi
 	# stop and start
@@ -111,6 +113,8 @@ P
 base debian debian:13 "$apt docker.io iptables" & base ubuntu ubuntu:24.04 "$apt" &
 base fedora fedora:43 'dnf install -y -q systemd sudo postgresql-server nginx; postgresql-setup --initdb; systemctl enable postgresql nginx' &
 wait
+fuse='command -v bindfs >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bindfs squashfuse squashfs-tools python3; }'
+"$T" 300 "$X" run systemd-debian sh -c "$fuse" </dev/null >/dev/null 2>&1; L stop systemd-debian >/dev/null 2>&1
 p=$((20000 + $$ % 20000))
 distro debian $p >"$tmp/1" 2>&1 & distro ubuntu $((p + 1)) >"$tmp/2" 2>&1 & distro fedora $((p + 2)) >"$tmp/3" 2>&1 &
 {

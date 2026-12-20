@@ -119,3 +119,22 @@ process of its own on the Mac. Programs tell only one of these about their menus
 the one that has the name on the bus, and it passes that on to the others
 (`window/menus.m`). What D-Bus or `systemd --user` starts by itself opens its windows
 in the latest `linoxs gui` of that user.
+
+### What desktops expect on top (S.5)
+
+Tried in Debian 13 with `--init systemd`; links and notifications work without it
+too (decision 0013).
+
+| | Needs in the environment | What it does here |
+|---|---|---|
+| Open a link (`xdg-open`, GLib, Qt, `$BROWSER`) | nothing | Opens on the Mac |
+| Notifications | nothing | The Mac's |
+| Portals: link, notification | `xdg-desktop-portal-gtk` | The same, through the two above |
+| Portal: choose a file | same | GTK's window, showing Linux's files, not the Mac's own dialog |
+| Portal: documents (Flatpak) | same | Starts. It needs FUSE, which the kernel now has |
+| Portals: screenshot, screen sharing | a desktop's own portal | Not there |
+| Passwords (`org.freedesktop.secrets`) | `gnome-keyring` | Works. It asks for a password of its own in a window, at first to set one: without PAM no login unlocks it. The Mac's keychain is not used |
+| polkit | `polkitd` | Runs and answers. Programs that ask for an administrator's password cannot go on: the ordinary user has none. `sudo` asks for none |
+
+FUSE is for all environments, with systemd or not: `sshfs`, AppImages, `rclone
+mount`. Tried: `bindfs`, `squashfuse`.

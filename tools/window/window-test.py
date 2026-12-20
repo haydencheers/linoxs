@@ -516,6 +516,29 @@ def shared():
     check('it ends with its windows', a.end() == 0, a.p.returncode)
 
 
+def portals():
+    """Where xdg-desktop-portal-gtk is installed"""
+    if not sh('ls /usr/libexec/xdg-desktop-portal-gtk 2>/dev/null'):
+        sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xdg-desktop-portal xdg-desktop-portal-gtk')
+        linoxs('stop', NAME)
+        linoxs('start', '--init', 'systemd', NAME)
+    g = Gui('mousepad')
+    g.until('window')
+
+    def portal(what):
+        r = linoxs('run', '-u', 'user', NAME, 'sh', '-c', 'gdbus call --session --dest org.freedesktop.portal.Desktop --object-path '
+                   '/org/freedesktop/portal/desktop --method org.freedesktop.portal.' + what)
+        return r.stdout + r.stderr
+    a = portal("OpenURI.OpenURI '' https://portal.example/x '{}'"), g.until('portal', 8, 'opened')
+    check('a link through the portal', a[1] == 'https://portal.example/x', a)
+    a = portal("""Notification.AddNotification n1 "{'title': <'From a portal'>, 'body': <'b'>}" """), g.until('portal', 8, 'notes')
+    check('a notification through the portal', 'From a portal: b' in a[1], a)
+    a = portal("FileChooser.OpenFile '' 'Pick one' '{}'"), g.until('Pick one', 8)
+    check("the portal's file chooser opens as a window", 'Pick one' in a[1], a)
+    g.do('close 1', 'close 0')
+    g.end()
+
+
 def icon(g):
     path = tmp + '/icon.png'
     g.do('icon ' + path)
@@ -578,6 +601,7 @@ def main():
         shared()
         menus()
         desktop()
+        portals()
         linoxs('stop', NAME)
         print('%d failed' % failed)
         return failed != 0

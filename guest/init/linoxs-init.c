@@ -985,6 +985,8 @@ int main(void)
 	symlink("/proc/self/fd/0", "/newroot/dev/stdin");
 	symlink("/proc/self/fd/1", "/newroot/dev/stdout");
 	symlink("/proc/self/fd/2", "/newroot/dev/stderr");
+	/* udev's work elsewhere: users may mount their own (sshfs, AppImages) */
+	chmod("/newroot/dev/fuse", 0666);
 	/* ptys (tmux, script, sshd) and POSIX shared memory/semaphores
 	 * (Python multiprocessing, sem_open), as on any Linux system */
 	mkdir("/newroot/dev/pts", 0755);

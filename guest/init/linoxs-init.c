@@ -857,6 +857,8 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		give_up(126);
 	}
 	env = with_home(env, id.home);
+	if (login_hold >= 0)
+		env = login(env, id.uid, serve_windows ? "wayland" : NULL);
 	if (cwd && chdir(*cwd ? cwd : id.home)) {
 		if (*cwd)
 			fprintf(stderr, "linoxs: %s: %s; starting in /\n", cwd, strerror(errno));

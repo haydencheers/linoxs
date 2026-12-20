@@ -773,8 +773,11 @@ static char **start_bus(char **env)
 	int p[2], ok = 0;
 
 	for (char **v = env; *v; v++)
-		if (!strncmp(*v, "DBUS_SESSION_BUS_ADDRESS=", 25))
+		if (!strncmp(*v, "DBUS_SESSION_BUS_ADDRESS=", 25)) {
+			if (!strncmp(*v + 25, "unix:path=", 10))
+				join_bus(strndup(*v + 35, strcspn(*v + 35, ",;")));
 			return env;
+		}
 	if (access(prog, X_OK) || pipe(p))
 		return env;
 	snprintf(at, sizeof(at), "unix:path=%s/bus", dir);
@@ -807,47 +810,6 @@ static char **start_bus(char **env)
 
 static int bus_fd = -1;
 
-struct msg { unsigned char b[512]; size_t n; };
-
-static void m_pad(struct msg *m, size_t to)
-{
-	while (m->n % to)
-		m->b[m->n++] = 0;
-}
-
-static void m_u32(struct msg *m, uint32_t v)
-{
-	m_pad(m, 4);
-	memcpy(m->b + m->n, &v, 4);
-	m->n += 4;
-}
-
-static void m_str(struct msg *m, const char *s)
-{
-	size_t n = strlen(s);
-
-	m_u32(m, (uint32_t)n);
-	memcpy(m->b + m->n, s, n + 1);
-	m->n += n + 1;
-}
-
-static void m_field(struct msg *m, char code, char type, const char *s)
-{
-	m_pad(m, 8);
-	m->b[m->n++] = (unsigned char)code;
-	m->b[m->n++] = 1;
-	m->b[m->n++] = (unsigned char)type;
-	m->b[m->n++] = 0;
-	if (type == 'g') {
-		size_t n = strlen(s);
-		m->b[m->n++] = (unsigned char)n;
-		memcpy(m->b + m->n, s, n + 1);
-		m->n += n + 1;
-	} else {
-		m_str(m, s);
-	}
-}
-
 /* Call MEMBER of the bus itself; NAME: RequestName's, or NULL */
 static int bus_ask(const char *member, const char *name, uint32_t serial)
 {
@@ -855,7 +817,9 @@ static int bus_ask(const char *member, const char *name, uint32_t serial)
 
 	if (name) {
 		m_str(&body, name);
-		m_u32(&body, 4);		/* do not queue for it */
+		/* Where several share a bus, the first one has the name, and the
+		 * others get it after that; until then it tells them (menus.m). */
+		m_u32(&body, 0);
 	}
 	m_u32(&m, (uint32_t)body.n);
 	m_u32(&m, serial);
@@ -935,6 +899,28 @@ static void join_bus(const char *path)
 no:
 	close(bus_fd);
 	bus_fd = -1;
+}
+
+/* What the shared bus or the user's systemd starts shall have a window too: in
+ * the Mac's process of the latest program that has some. */
+static void tell_bus(char **env)
+{
+	static const char prog[] = "/usr/bin/dbus-update-activation-environment";
+	int st;
+	pid_t pid = access(prog, X_OK) ? -1 : fork();
+
+	if (!pid) {
+		int null = open("/dev/null", O_RDWR);
+		for (int i = 0; i < 3; i++)
+			dup2(null, i);
+		environ = env;
+		execl(prog, prog, "--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND",
+		      "QT_QPA_PLATFORM", "GSK_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GTK_MODULES", "NO_AT_BRIDGE",
+		      "GTK_A11Y", "VN_DEBUG", "VTEST_SOCKET_NAME", (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0)
+		waitpid(pid, &st, 0);
 }
 
 /* Is a process left that the program started, when it has ended itself? Some
@@ -1605,8 +1591,13 @@ char **start_windows(char **env, char **argv, int bus)
 		}
 
 	}
-	env = with(env, "XDG_RUNTIME_DIR", dir, 1);
-	env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
+	if (logged_in) {	/* that directory is the login's, for all of them */
+		snprintf(a.sun_path, sizeof(a.sun_path), "%s/wayland-0", dir);
+		env = with(env, "WAYLAND_DISPLAY", a.sun_path, 1);
+	} else {
+		env = with(env, "XDG_RUNTIME_DIR", dir, 1);
+		env = with(env, "WAYLAND_DISPLAY", "wayland-0", 1);
+	}
 	env = with(env, "XDG_SESSION_TYPE", "wayland", 1);
 	env = start_x(env);
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
@@ -1615,6 +1606,8 @@ char **start_windows(char **env, char **argv, int bus)
 	find_mine(env);
 	if (bus)
 		env = start_bus(env);
+	if (logged_in)
+		tell_bus(env);
 	run_env = env;
 	find_entry(argv);
 	pid_t pid = fork();

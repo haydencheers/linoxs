@@ -1,7 +1,7 @@
 # 0016: systemd in environments
 
 Status: agreed by the owner on 20 Dec 2026 (plan S.1), after a trial by hand. Built
-the same day but for the logins (S.4); see the end.
+the same day, with the logins (S.4); see the end.
 
 ## The question
 
@@ -92,5 +92,30 @@ How it works:
 - In it, `systemctl poweroff` stops the environment and `systemctl reboot` starts
   systemd again.
 
-Limits: a folder shared into `/run` is hidden, as systemd has its own `/run`.
-Programs that linoxs starts are not yet logins (S.4): `loginctl` does not list them.
+Limit: a folder shared into `/run` is hidden, as systemd has its own `/run`.
+
+### Logins (S.4)
+
+`guest/init/login.c`. Each program that `run`, `shell` or `gui` starts asks logind
+for a session before it begins, root's as well as an ordinary user's. So logind
+makes `/run/user/UID` and starts that user's `systemd --user` and D-Bus, and all
+programs of one user share them. The session ends with the program.
+
+- We ask logind over D-Bus ourselves, as `pam_systemd` does, and **do not go through
+  PAM**: our init is linked statically and cannot load PAM's modules. So what other
+  PAM modules set up does not happen: limits from `/etc/security/limits.conf`,
+  `/etc/environment`, a keyring unlocked by the password.
+- `linoxs ssh` is left out: there sshd makes the login, with PAM.
+- Without logind (Debian and Ubuntu: the package `libpam-systemd`) or the system's
+  D-Bus, programs run as before, without a session.
+- A D-Bus for the user needs `dbus-user-session` on Debian and Ubuntu. Without it
+  each `gui` starts its own, as without systemd.
+- Process 1 keeps the session open, not the program, which may close files that it
+  does not know.
+
+Windows on a shared D-Bus: `linoxs gui nautilus`, given twice, is one Nautilus. The
+second command opens a window in the first one and ends. Each command is still a
+process of its own on the Mac. Programs tell only one of these about their menus,
+the one that has the name on the bus, and it passes that on to the others
+(`window/menus.m`). What D-Bus or `systemd --user` starts by itself opens its windows
+in the latest `linoxs gui` of that user.

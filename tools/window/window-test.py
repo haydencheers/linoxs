@@ -6,13 +6,17 @@ mouse and keyboard, runs them through the same functions, and uses a clipboard
 of its own. The environment "windows" is made the first time (it needs the
 network) and kept in the test store.
 
-  LINOXS_HOME=STORE tools/window/window-test.py
+  LINOXS_HOME=STORE tools/window/window-test.py [--systemd]
+
+With --systemd: what differs where systemd runs (decision 0016), in a copy of
+that environment, which is made the first time and kept too.
 """
 import os, plistlib, re, struct, subprocess, sys, tempfile, time, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LINOXS = os.environ.get('LINOXS', ROOT + '/build/host/linoxs')
-NAME = 'windows'
+SYSTEMD = '--systemd' in sys.argv
+NAME = 'systemd-windows' if SYSTEMD else 'windows'
 tmp = tempfile.mkdtemp(prefix='linoxs-window-')
 failed = 0
 
@@ -440,6 +444,38 @@ def menus():
     check('Paste from the Edit menu and with Cmd-V, in a terminal', got == 'from the menu, and by key', repr(got))
 
 
+def shared():
+    """With systemd, all windows of a user have one login: one D-Bus, one systemd --user"""
+    a, b = Gui('pcmanfm-qt'), Gui('kate')
+    a.until('window'), b.until('window')
+    m = a.until('Help', 8, 'menu'), b.until('Help', 8, 'menu')
+    check('two Qt programs on one D-Bus, each with its own menus', m[0].startswith('PCManFM-Qt') and m[1].startswith('Kate; File'), m)
+    buses = sh('for p in $(pgrep -u user -x "pcmanfm-qt|kate"); do tr "\\0" "\\n" </proc/$p/environ | grep ^DBUS_SESSION; done | sort | uniq -c')
+    check('it is one', re.fullmatch(r'2 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\d+/bus', buses.strip()), buses)
+    s = sh('loginctl --no-legend --no-pager | grep -c " user "; loginctl show-session -p Type --value $(loginctl --no-legend | awk \'/ user /{print $1}\') | grep -c wayland')
+    check('loginctl lists both', s.split()[-1] == '2', s)
+    a.do('close 0')
+    a.end()
+    c = Gui('pcmanfm-qt')
+    c.until('window')
+    m = c.until('Help', 8, 'menu'), b.do('menu')
+    check('the first one has gone: menus go on, also for a new one', m[0].startswith('PCManFM-Qt') and m[1].startswith('Kate; File'), m)
+    for g in (b, c):
+        g.do('close 0')
+        g.end()
+
+    a = Gui('nautilus', '/home/user/demo')
+    a.until('demo')
+    b = Gui('nautilus', '--new-window', '/usr')
+    r = b.end()
+    w = a.until('window.*; *window', 8)
+    check('a second nautilus is the first one: it opens a window there, and ends', r == 0 and w.count('window') == 2, (r, w))
+    r = linoxs('run', '-u', 'user', NAME, 'systemd-run', '--user', '--wait', '-q', 'sh', '-c', 'echo $WAYLAND_DISPLAY >/tmp/wd')
+    check('what the user\'s systemd starts has the display too', sh('cat /tmp/wd').startswith('/tmp/linoxs-gui.'), (r.stderr, sh('cat /tmp/wd')))
+    a.do('close 1', 'close 0')
+    check('it ends with its windows', a.end() == 0, a.p.returncode)
+
+
 def icon(g):
     path = tmp + '/icon.png'
     g.do('icon ' + path)
@@ -465,6 +501,14 @@ def leftovers():
 
 
 def setup():
+    if SYSTEMD and NAME not in linoxs('ls').stdout.split():
+        print('making the environment (once)', flush=True)
+        r = linoxs('copy', 'windows', NAME)
+        r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
+                                   'install -y -qq systemd-sysv dbus libpam-systemd dbus-user-session').returncode
+        linoxs('stop', NAME)
+        if r:
+            sys.exit('cannot make the environment (it is a copy of "windows", which has to be there and stopped)')
     if NAME not in linoxs('ls').stdout.split():
         print('making the environment (once)', flush=True)
         r = linoxs('create', NAME, '--image', 'debian:13', '--size', '20G')
@@ -474,7 +518,7 @@ def setup():
                                    'fonts-dejavu-core wayland-utils && useradd -m -s /bin/bash user').returncode
         if r:
             sys.exit('cannot make the environment')
-    linoxs('start', NAME)
+    linoxs('start', *(['--init', 'systemd'] if SYSTEMD else []), NAME)
     if sh('command -v kate mousepad; ls /usr/lib/*/gtk-3.0/modules/libappmenu-gtk-module.so').count('/') < 8:	# made before the menus
         sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
            'mousepad kate appmenu-gtk3-module')
@@ -488,6 +532,12 @@ def setup():
 
 def main():
     setup()
+    if SYSTEMD:
+        shared()
+        menus()
+        linoxs('stop', NAME)
+        print('%d failed' % failed)
+        return failed != 0
     icons = {}
 
     for prog, title, bar in (('thunar', 'demo', True), ('nautilus', 'demo', False), ('pcmanfm-qt', 'demo', True)):

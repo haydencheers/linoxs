@@ -246,6 +246,12 @@ void bus_call(NSString *to, NSString *path, NSString *iface, NSString *member, N
 		waits[@(n)] = then;
 }
 
+void bus_signal(NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args)
+{
+	if (bus_there)
+		post(4, @{ @1: [Var of:path as:@"o"], @2: [Var of:iface as:@"s"], @3: [Var of:member as:@"s"] }, sig, args);
+}
+
 static void message(const uint8_t *b, size_t len, size_t body)
 {
 	struct rd r = { b, 12, len, NO, 0 };

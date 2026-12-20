@@ -622,19 +622,38 @@ void menus_focus(Surface *s)
 
 BOOL menus_message(BOOL signal, NSString *from, NSString *path, NSString *iface, NSString *member, NSArray *a)
 {
+	static BOOL registrar;		/* programs ask us, not another linoxs-window */
+
 	if (!signal) {
 		if (![iface isEqual:@"com.canonical.AppMenu.Registrar"])
 			return NO;
 		BOOL new = [member isEqual:@"RegisterWindow"] && a.count == 2;
 		if (!new && !([member isEqual:@"UnregisterWindow"] && a.count == 1))
 			return NO;
+		registrar = YES;
 		for (Bar *b in bars.copy)
 			if ([b->bus isEqual:from] && b->number == [a[0] unsignedIntValue])
 				drop_bar(b);
 		if (new) {
 			Bar *b = add_bar([QtBar new], from, a[1], [a[0] unsignedIntValue]);
 			with_pid(from, ^(uint32_t pid) { b->pid = pid; pair(); });
+			/* It may be another linoxs-window's, on the same bus. */
+			bus_signal(@"/com/canonical/AppMenu/Registrar", @"com.canonical.AppMenu.Registrar",
+				   @"WindowRegistered", @"uso", @[ a[0], from, a[1] ]);
 		}
+		return YES;
+	}
+	if ([iface isEqual:@"com.canonical.AppMenu.Registrar"]) {
+		if (registrar || ![member isEqual:@"WindowRegistered"] || a.count != 3)
+			return YES;
+		for (Bar *b in bars.copy)	/* kate does it twice, with another path */
+			if ([b->bus isEqual:a[1]] && b->number == [a[0] unsignedIntValue])
+				drop_bar(b);
+		Bar *b = add_bar([QtBar new], a[1], a[2], [a[0] unsignedIntValue]);
+		with_pid(a[1], ^(uint32_t pid) {
+			b->pid = pid;
+			pair();
+		});
 		return YES;
 	}
 	for (Bar *b in bars.copy) {
@@ -653,7 +672,7 @@ BOOL menus_message(BOOL signal, NSString *from, NSString *path, NSString *iface,
 
 void menus_bus(void)
 {
-	for (NSString *m in @[ @"interface='com.canonical.dbusmenu'", @"interface='org.gtk.Menus'", @"interface='org.gtk.Actions'",
+	for (NSString *m in @[ @"interface='com.canonical.AppMenu.Registrar'", @"interface='com.canonical.dbusmenu'", @"interface='org.gtk.Menus'", @"interface='org.gtk.Actions'",
 			       @"sender='org.freedesktop.DBus',member='NameOwnerChanged'" ])
 		bus_call(@"org.freedesktop.DBus", @"/org/freedesktop/DBus", @"org.freedesktop.DBus", @"AddMatch", @"s",
 			 @[ [@"type='signal'," stringByAppendingString:m] ], nil);

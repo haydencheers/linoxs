@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -35,6 +36,7 @@ struct session {
 	size_t in_len;
 	int in_eof;
 	int exited, status;
+	int hold;		/* -1, or: with it open, logind's session lasts */
 	int report;		/* -1, or: closed by exec, or says why not */
 	long long exit_ms;
 };
@@ -117,7 +119,7 @@ static char **push(char **v, int *n, char *s)
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
 	char **argv = NULL, **env = NULL, *user = "", *cwd = "", *person = NULL;
-	int na = 0, ne = 0, slot, rep[2] = { -1, -1 }, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
+	int na = 0, ne = 0, slot, rep[2] = { -1, -1 }, hold[2] = { -1, -1 }, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
 	const char *why = NULL;
 
 	env = push(env, &ne, NULL);
@@ -168,6 +170,9 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 
 	if (!why && (flags & SES_REPORT) && pipe2(rep, O_CLOEXEC))
 		why = "cannot make a pipe";
+	if (!why && sysd.state == SYSD_UP && !(flags & (SES_OWN | SES_APPS | SES_NO_LOGIN)) &&
+	    socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, hold))
+		why = "cannot make a socket";
 	/* A signal for the new program may come before it has begun: it waits
 	 * until become() has undone our own handling of signals. */
 	sigset_t all, before;
@@ -178,6 +183,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		sigprocmask(SIG_SETMASK, &before, NULL);
 	if (pid == 0) {
 		report_fd = rep[1];
+		login_hold = hold[1];
 		serve_windows = !!(flags & SES_WINDOWS);
 		serve_gpu = !!(flags & SES_GPU);
 		serve_apps = !!(flags & SES_APPS);
@@ -202,7 +208,11 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	free(env);
 	if (rep[1] >= 0)
 		close(rep[1]);
+	if (hold[1] >= 0)
+		close(hold[1]);
 	if (why) {
+		if (hold[0] >= 0)
+			close(hold[0]);
 		char msg[128];
 		int n = snprintf(msg, sizeof(msg), "linoxs: %s\n", why);
 		for (int i = 0; i < 3; i++)
@@ -226,6 +236,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	s->pid = pid;
 	s->tty = !!(flags & SES_TTY);
 	s->report = rep[0];
+	s->hold = hold[0];
 	s->credit[1] = s->credit[2] = SES_WINDOW;
 	for (int i = 0; i < 3; i++) {
 		s->fd[i] = ours[i];
@@ -554,6 +565,8 @@ void serve_sessions(void)
 			send_frame(s->id, S_EXIT, (uint32_t)s->status, &stamp, sizeof(stamp));
 			for (int k = 0; k < 3; k++)
 				close_stream(s, k);
+			if (s->hold >= 0)
+				close(s->hold);
 			free(s->in);
 			free(s);
 			ses[i] = NULL;

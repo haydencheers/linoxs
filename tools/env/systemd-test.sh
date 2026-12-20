@@ -74,6 +74,13 @@ w = out.decode().split()
 print(w[0].rstrip("0123456789"), *w[1:])
 P
 )" "/dev/pts/ systemd"
+	# logins
+	check "a program is a login, with its own systemd and D-Bus" "$(R -u "$(id -un)" $E sh -c 'echo $XDG_RUNTIME_DIR $DBUS_SESSION_BUS_ADDRESS $(id -u) | sed "s/$(id -u)/N/g"; loginctl show-session -p Name -p Leader --value $XDG_SESSION_ID | sed "s/^$$\$/me/"; systemctl --user is-system-running; systemd-run --user --wait --pipe -q id -un' | sort | xargs)" "$(printf '%s\n' "/run/user/N unix:path=/run/user/N/bus N" me "$(id -un)" running "$(id -un)" | sort | xargs)"
+	check "root's too" "$(R $E sh -c 'loginctl show-session -p Name --value $XDG_SESSION_ID; systemctl --user is-system-running' | xargs)" "root running"
+	check "it ends with the program" "$(R $E sh -c 'sleep 0.3; loginctl --no-legend --no-pager | grep -vc manager')" 1
+	check "its exit status" "$(R -u "$(id -un)" $E sh -c 'exit 9'; echo $?)" 9
+	printf '[Service]\nExecStart=/bin/sleep 1000\n[Install]\nWantedBy=default.target\n' >"$tmp/$D/mine.service"
+	check "a user's own service" "$(R -u "$(id -un)" $E sh -c 'mkdir -p ~/.config/systemd/user; cp /share/mine.service ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable -q --now mine 2>/dev/null; systemctl --user is-active mine')" active
 	if [ $D = debian ]; then
 		check "Docker as a service" "$(R $E sh -c 'systemctl is-active docker; docker run --rm alpine:3 echo in a container 2>/dev/null' | xargs)" "active in a container"
 	fi

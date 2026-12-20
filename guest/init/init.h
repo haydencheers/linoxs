@@ -61,6 +61,16 @@ pid_t systemd_fork(void);
 int systemd_enter(void);
 long long sysd_now(void);	/* sessions.c */
 
+/* login.c */
+struct msg { unsigned char b[1024]; size_t n; };	/* D-Bus */
+void m_pad(struct msg *m, size_t to);
+void m_u32(struct msg *m, uint32_t v);
+void m_str(struct msg *m, const char *s);
+void m_field(struct msg *m, char code, char type, const char *s);
+extern int login_hold;		/* to process 1 */
+extern int logged_in;
+char **login(char **env, uid_t uid, const char *kind);
+
 /* volume.c */
 void mount_volume(const char *dev, const char *dst, int ro, int nocopy);
 void volumes_down(void);

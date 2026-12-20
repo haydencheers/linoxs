@@ -212,6 +212,7 @@ void popup_grab(Xdg *x);
 extern BOOL bus_there;
 void bus_in(const uint8_t *p, size_t n);
 void bus_call(NSString *to, NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args, void (^then)(NSArray *));
+void bus_signal(NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args);
 void menus_start(NSMenu *bar);
 void menus_bus(void);
 BOOL menus_message(BOOL signal, NSString *from, NSString *path, NSString *iface, NSString *member, NSArray *a);

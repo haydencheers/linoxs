@@ -72,6 +72,7 @@ enum {
 #define SES_GPU		64	/* with SES_WINDOWS: the Mac has linoxs-gpu */
 #define SES_APPS	128	/* no program: tell of all that have windows */
 #define SES_OWN		256	/* one of init's own programs (own.c) */
+#define SES_NO_LOGIN	512	/* it sees to that itself (sshd) */
 #define SES_WINDOWS	32	/* stdin and stdout are for windows.h, not the program */
 
 /* S_SIGNAL's arg: the signal, and: */

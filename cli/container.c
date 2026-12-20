@@ -401,7 +401,8 @@ int container_run(struct opts *o, int argc, char **argv)
 static int start(int argc, char **argv)
 {
 	int attach = 0, in = 0, bad = 0, ours = 0;
-	const struct word_opt t[] = { { "attach", 'a', &attach, 0, 0 }, { "interactive", 'i', &in, 0, 0 }, { 0 } };
+	const struct word_opt t[] = { { "attach", 'a', &attach, 0, 0 }, { "interactive", 'i', &in, 0, 0 },
+		{ "detach-keys", 0, 0, &detach_with, 0 }, { 0 } };
 	struct opts o = { 0 };
 
 	/* An environment: one NAME, and options for this start */
@@ -420,7 +421,8 @@ static int start(int argc, char **argv)
 		return 0;
 	}
 
-	struct list w = names(argc, argv, t, "start [-a] [-i] NAME...");
+	struct list w = names(argc, argv, t, "start [-a] [-i] [--detach-keys KEYS] NAME...");
+	check_detach_keys(detach_with);
 	if ((attach || in) && w.n > 1)
 		fail("only one container can be attached to");
 	for (int i = 0; i < w.n; i++) {
@@ -448,16 +450,19 @@ static int start(int argc, char **argv)
 
 static int attach(int argc, char **argv)
 {
-	struct list w = names(argc, argv, NULL, "attach NAME");
+	int no_in = 0;
+	const struct word_opt t[] = { { "no-stdin", 0, &no_in, 0, 0 }, { "detach-keys", 0, 0, &detach_with, 0 }, { 0 } };
+	struct list w = names(argc, argv, t, "attach [--no-stdin] [--detach-keys KEYS] NAME");
 	struct opts o = { 0 };
+	check_detach_keys(detach_with);
 	const char *name = must_find(w.v[0]);
 
 	if (w.n > 1)
-		fail("usage: linoxs attach NAME");
+		fail("usage: linoxs attach [--no-stdin] [--detach-keys KEYS] NAME");
 	if (!is_container(name) || !is_up(name))
 		fail("container %s is not running", name);
 	saved_options(name, &o);
-	return start_attached(name, 0, o.interactive || o.tty);
+	return start_attached(name, 0, !no_in && (o.interactive || o.tty));
 }
 
 static int exec(int argc, char **argv)

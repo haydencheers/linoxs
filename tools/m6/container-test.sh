@@ -114,6 +114,7 @@ wait_for grep -q up "$tmp/p"
 out=$(L run -d --rm --name x4 -p 18399:80 alpine:3 sleep 300 2>&1); st=$?
 check "--rm: gone if its port is taken, and it says why" "$st $(echo "$out" | grep -c 'cannot listen') $(ls "$LINOXS_HOME/envs" | xargs)" "125 1 $E"
 kill $busy; wait $busy 2>/dev/null
+check "--rm: 120 times so, 8 at a time" "$(python3 -I tools/m6/port-taken.py "$X" 120 2>&1)" "0 wrong, 0 left"
 L run -d --rm --name x5 -v keepme:/k alpine:3 sh -c 'echo v >/k/f; sleep 300' >/dev/null
 L restart -t 0 x5 >/dev/null; check "--rm: restart is not the end" "$(L ps --format '{{.Names}}')" x5
 L stop -t 0 x5 >/dev/null
@@ -165,8 +166,17 @@ pid, fd = term("attach", "t1")
 os.write(fd, b"echo $v$((2+3))\n"); print("back", until(fd, b"kept5"))
 os.write(fd, b"exit 9\n"); until(fd, b"\0never", 3); print("ended", ended(pid))
 pid, fd = term("exec", "-it", "nosuch", "sh"); print("none", ended(pid))
+# other keys: a beginning of them that goes on otherwise is the program's, ^P ^Q too
+pid, fd = term("run", "-it", "--name", "t2", "--detach-keys", "x,x,ctrl-a", "alpine:3", "sh")
+os.write(fd, b"echo xx"); time.sleep(.3); os.write(fd, b"xy$((40+2))\n"); print("keys", until(fd, b"xxxy42"))
+os.write(fd, b"stty raw -echo; head -c 4 | od -An -tx1\n"); time.sleep(1)
+os.write(fd, b"\x10\x11x\x01"); print("theirs", until(fd, b"10 11 78 01"))
+os.write(fd, b"\n"); time.sleep(.3); os.write(fd, b"xx\x01"); print("left", until(fd, b"left it running"), ended(pid))
+pid, fd = term("attach", "--detach-keys", "ctrl-]", "t2"); time.sleep(.5)
+os.write(fd, b"\x1d"); print("left", until(fd, b"left it running"), ended(pid))
 P
-check "a terminal, left with ^P ^Q and joined again" "$(tr '\n' ' ' <"$tmp/pty")" "runs True left True 0 up t1 back True ended 9 none 1 "
+check "a terminal, left with ^P ^Q and joined again" "$(tr '\n' ' ' <"$tmp/pty")" "runs True left True 0 up t1 back True ended 9 none 1 keys True theirs True left True 0 left True 0 "
+L rm -f t2 >/dev/null 2>&1
 L rm -f t1 >/dev/null 2>&1
 check "nothing is left" "$(L ls | awk 'NR>1{print $1}') $(ls -A "$LINOXS_HOME/envs" | xargs)" "$E $E"
 if [ $bad = 0 ]; then echo PASS; else echo FAIL; exit 1; fi

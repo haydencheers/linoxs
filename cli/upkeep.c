@@ -96,11 +96,16 @@ int container_unpause(int argc, char **argv)
 
 int container_update(int argc, char **argv)
 {
-	const char *mem = NULL, *cpus = NULL;
-	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 }, { 0 } };
+	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL;
+	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 },
+		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 }, { 0 } };
 	const char *use = "update [-m SIZE] [--cpus NUMBER] NAME...";
 	struct list w = word_options(argc, argv, t, use), found = { 0 };
 
+	if (cpus && (quota || period))
+		fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
+	if (quota || period)
+		cpus = cpus_of(quota, period);
 	if (!w.n || (!mem && !cpus))
 		fail("usage: linoxs %s", use);
 	if (mem && size_option(mem, 0) < 64 << 20)

@@ -48,7 +48,7 @@ run = {o: r for r in rows("Options of `run`") for o in re.findall(r"`--([^`]+)`"
 result(set(options["run"]) ^ set(run), "every option of run is there, and no other")
 result(set(options["create"]) - set(run), "and those of create")
 VALUE = {"health-interval": "1s", "health-timeout": "1s", "health-start-period": "1s", "health-start-interval": "1s", "health-retries": "3", "platform": "linux/arm64", "pull": "missing", "restart": "no", "add-host": "a:1.2.3.4", "network": "none", "mount": "type=tmpfs,dst=/x", "volume": "/tmp:/x",
-         "cap-add": "ALL", "cap-drop": "ALL", "dns": "1.1.1.1", "pids-limit": "5", "security-opt": "no-new-privileges", "shm-size": "1m", "sysctl": "a=b", "ulimit": "core=0", "umask": "022", "stop-signal": "TERM", "stop-timeout": "5"}
+         "cap-add": "ALL", "cap-drop": "ALL", "dns": "1.1.1.1", "pids-limit": "5", "security-opt": "no-new-privileges", "shm-size": "1m", "sysctl": "a=b", "ulimit": "core=0", "umask": "022", "cpu-quota": "50000", "cpu-period": "20000", "detach-keys": "ctrl-a", "stop-signal": "TERM", "stop-timeout": "5"}
 def accepted(o):
     a = [linoxs, "run", f"--{o}" + (f"={VALUE.get(o, 'x')}" if options["run"][o] else ""), "--help"]
     return subprocess.run(a, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0

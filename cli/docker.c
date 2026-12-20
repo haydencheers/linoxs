@@ -23,6 +23,7 @@ enum {
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
 	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH, O_EXPOSE,
+	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL,
@@ -65,7 +66,9 @@ static const struct {
 	{ "shm-size", 0, O_SETTING }, { "sysctl", 0, O_SETTING },
 	{ "ulimit", 0, O_SETTING }, { "umask", 0, O_SETTING },
 	{ "read-only", 0, O_READ_ONLY },
-	{ "label", 'l', O_LABEL },
+	{ "label", 'l', O_LABEL }, { "label-file", 0, O_LABEL_FILE },
+	{ "volumes-from", 0, O_VOLUMES_FROM }, { "detach-keys", 0, O_DETACH_KEYS },
+	{ "cpu-quota", 0, O_CPU_QUOTA }, { "cpu-period", 0, O_CPU_PERIOD },
 	{ "expose", 0, O_EXPOSE }, { "publish-all", 'P', O_PUBLISH_ALL },
 	{ "health-cmd", 0, O_HEALTH }, { "health-interval", 0, O_HEALTH },
 	{ "health-retries", 0, O_HEALTH }, { "health-start-interval", 0, O_HEALTH },
@@ -81,6 +84,11 @@ static void set(struct opts *o, int k, const char *v)
 	switch (table[k].what) {
 	case O_VOLUME: add(&o->vols, v); break;
 	case O_LABEL: add(&o->labels, v); break;
+	case O_LABEL_FILE: add(&o->label_files, v); break;
+	case O_VOLUMES_FROM: add(&o->vols_from, v); break;
+	case O_DETACH_KEYS: check_detach_keys(v); detach_with = v; break;
+	case O_CPU_QUOTA: o->cpu_quota = v; break;
+	case O_CPU_PERIOD: o->cpu_period = v; break;
 	case O_EXPOSE: add(&o->expose, v); break;
 	case O_PUBLISH_ALL: o->publish_all = 1; break;
 	case O_HEALTH: case O_NO_HEALTH: health_option(o, table[k].name, v ? v : ""); break;
@@ -364,6 +372,27 @@ static int ports_at(char **s, int *from, int *to)
 	*from = (int)a;
 	*to = (int)b;
 	return a >= 1 && b <= 65535 && a <= b;
+}
+
+/* As --cpus: QUOTA of every PERIOD microseconds; NULL: no limit */
+const char *cpus_of(const char *quota, const char *period)
+{
+	const char *const v[] = { quota ? quota : "0", period ? period : "0" };
+	long n[2];
+
+	for (int i = 0; i < 2; i++) {
+		char *e;
+		n[i] = strtol(v[i], &e, 10);
+		if (!*v[i] || *e)
+			fail("--cpu-%s %s: want a number", i ? "period" : "quota", v[i]);
+	}
+	if (n[1] && (n[1] < 1000 || n[1] > 1000000))
+		fail("--cpu-period %s: want 1000 to 1000000 microseconds", v[1]);
+	if (n[0] <= 0)
+		return NULL;
+	if (n[0] < 1000)
+		fail("--cpu-quota %s: at least 1000 microseconds", v[0]);
+	return xasprintf("%.3f", (double)n[0] / (double)(n[1] ? n[1] : 100000));
 }
 
 /* -P: every port that the image or --expose names, each at a free one here */

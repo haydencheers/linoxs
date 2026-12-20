@@ -27,6 +27,8 @@ struct opts {
 	int only_own;		/* cp: started for init's own programs, not for others */
 	struct list labels;
 	struct list expose;
+	struct list label_files, vols_from;
+	const char *cpu_quota, *cpu_period;
 	int publish_all;	/* -P */
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
@@ -46,6 +48,10 @@ char *read_line(const char *path);
 void read_args(const char *path, struct list *l);
 const char *exe_dir(void);
 char *image_dir(const char *image);
+extern const char *detach_with;	/* --detach-keys (env.c) */
+void settle_options(struct opts *o);		/* env.c */
+void check_detach_keys(const char *keys);
+const char *cpus_of(const char *quota, const char *period);	/* docker's older way */
 void ports_of_image(struct opts *o, const char *dir);	/* -P: into O's ports */
 
 /* Parse options from V; returns the index of the first other word. */

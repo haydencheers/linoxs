@@ -666,6 +666,7 @@ static int run(int argc, char **argv)
 		return container_run(&o, argc - i, argv + i);
 	if (o.detach || o.cidfile)
 		fail("%s is for images", o.detach ? "--detach" : "--cidfile");
+	settle_options(&o);
 	const char *root = o.root, *workdir = o.workdir, *user = o.user, *image = o.image, *disk = o.disk;
 	int no_cwd = o.no_cwd;
 	if (o.rm && !image)

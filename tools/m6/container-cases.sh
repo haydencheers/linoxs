@@ -199,7 +199,7 @@ c $D volume inspect -f '{{.Name}} {{.Driver}} {{.Scope}}' vins
 c $D volume inspect nosuch1
 c $D volume rm vins
 # --- pause, update, published ports
-$D run -d --name pa1 -m 128m --expose 81 --expose 82/udp $A sh -c 'i=0; while :; do i=$((i+1)); echo $i >/n; sleep 0.05; done' >/dev/null
+$D run -d --name pa1 -m 128m --expose 81 --expose 82/udp $A sh -c 'i=0; while :; do i=$((i+1)); echo $i >/m; mv /m /n; sleep 0.05; done' >/dev/null
 sleep 0.5
 c $D unpause pa1
 c $D pause pa1
@@ -288,6 +288,29 @@ c $D volume rm nosuch1
 c $D volume rm -f nosuch1 vb1
 c $D rm vu1
 c $D volume rm va1
+# --- label files, volumes of another, quotas, keys
+printf '# a remark\na=1\n\n  b=two words\nc\na=3\n' >lf
+$D run --name vf1 -v $W/d:/dd -v vfn:/vol --tmpfs /tt $A sh -c 'echo v >/vol/v' >/dev/null
+$D create --name lf1 --label-file lf -l b=x -l d= $A true >/dev/null
+c $D inspect -f '{{json .Config.Labels}}' lf1
+c $D run --rm --volumes-from vf1 $A sh -c 'cat /vol/v; ls -d /dd /tt; echo w >/vol/w'
+c $D run --rm --volumes-from vf1:ro $A sh -c 'cat /vol/w; touch /vol/x /dd/x 2>/dev/null; echo $?'
+c $D run --rm --volumes-from vf1 --tmpfs /vol $A ls /vol
+c $D run --rm --volumes-from nosuch1 $A true
+c $D run --rm --volumes-from vf1:no $A true
+c $D run --rm --label-file nosuch1 $A true
+c $D run --rm --cpu-quota 150000 $A true
+c $D run --rm --cpu-quota 50000 --cpu-period 20000 $A true
+c $D run --rm --cpu-quota 100 $A true
+c $D run --rm --cpu-quota 50000 --cpus 1 $A true
+c $D run --rm --cpu-quota x $A true
+c $D update --cpu-quota 200000 lf1
+c $D update --cpu-quota 200000 --cpus 1 lf1
+c $D run --rm --detach-keys nokey $A true
+c $D run --rm --detach-keys ctrl-a,b $A echo keys
+c $D attach --no-stdin nosuch1
+c $D rm lf1 vf1
+c $D volume rm vfn
 # --- health checks, stats
 H='{{.State.Health.Status}} {{.State.Health.FailingStreak}}'
 until_health() { i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "$2" ]; do sleep 0.05; i=$((i+1)); done; echo "$1 is $2"; }

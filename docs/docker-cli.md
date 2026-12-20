@@ -92,13 +92,13 @@ A row covers all options of its command, unless a section below lists them.
 | `--cgroup-parent`, `--cgroupns` | no | One machine for each run |
 | `--cidfile` | same | |
 | `--cpu-count`, `--cpu-percent`, `--io-maxbandwidth`, `--io-maxiops`, `--isolation` | no | Windows only |
-| `--cpu-period`, `--cpu-quota` | to do | `--cpus` |
+| `--cpu-period`, `--cpu-quota` | differs | As `--cpus`: a number of CPUs, rounded up |
 | `--cpu-rt-period`, `--cpu-rt-runtime` | no | |
 | `--cpu-shares` | no | Shares between containers; macOS divides the CPUs |
 | `--cpus` | differs | The number of CPUs the machine has, whole; docker's is a limit on time |
 | `--cpuset-cpus`, `--cpuset-mems` | no | macOS chooses the cores |
 | `--detach` | same | |
-| `--detach-keys` | to do | The usual ones, ^P ^Q, work |
+| `--detach-keys` | same | |
 | `--device`, `--device-cgroup-rule` | no | No devices of the Mac are passed on |
 | `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops` | no | |
 | `--dns`, `--dns-option`, `--dns-search` | same | |
@@ -116,7 +116,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--network-alias`, `--link` | to do | With D.4; docker itself calls `--link` old |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |
 | `--label` | same | Seen by `inspect` and `ps --filter label=` |
-| `--label-file` | to do | With labels |
+| `--label-file` | same | |
 | `--log-driver`, `--log-opt` | to do | Output is kept in one file without a limit, as docker's default |
 | `--memory` | differs | The machine's memory; docker's is a limit. Default 512 MB (environments 2 GB), not all there is |
 | `--memory-reservation`, `--memory-swap`, `--memory-swappiness` | no | No swap |
@@ -149,7 +149,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--user` | same | |
 | `--volume` | same | A missing folder is made, as docker does. `chown` works in a shared folder; on the Mac the files stay yours (decision 0006) |
 | `--volume-driver` | no | |
-| `--volumes-from` | to do | |
+| `--volumes-from` | differs | A named volume can be in one machine at a time, so not from a container that runs. Folders of the Mac can |
 | `--workdir` | same | |
 
 Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
@@ -173,19 +173,19 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
 | `cp` | `--archive`, `--follow-link`, `--quiet` | | |
 | `stats` | `--all`, `--format`, `--no-stream`, `--no-trunc` | | |
-| `update` | `--cpus`, `--memory` | `--cpu-period`, `--cpu-quota` | `--blkio-weight`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--memory-reservation`, `--memory-swap`, `--pids-limit`, `--restart` |
+| `update` | `--cpu-period`, `--cpu-quota`, `--cpus`, `--memory` | | `--blkio-weight`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--memory-reservation`, `--memory-swap`, `--pids-limit`, `--restart` |
 | `image prune` | `--all`, `--force` | `--filter` | |
 | `volume prune` | `--all`, `--force` | `--filter` | |
 | `system df` | | `--format`, `--verbose` | |
 | `system prune` | `--all`, `--force`, `--volumes` | `--filter` | |
-| `start` | `--attach`, `--interactive` | `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
+| `start` | `--attach`, `--detach-keys`, `--interactive` | | `--checkpoint`, `--checkpoint-dir` |
 | `stop` | `--signal`, `--timeout` | | |
 | `restart` | `--signal`, `--timeout` | | |
 | `kill` | `--signal` | | |
 | `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`, `health`, `label`), `--format` (only fields) | |
 | `logs` | `--details`, `--follow`, `--since`, `--tail`, `--timestamps`, `--until` | | |
 | `exec` | `--detach`, `--env`, `--env-file`, `--interactive`, `--privileged`, `--tty`, `--user`, `--workdir` | `--detach-keys` | |
-| `attach` | | `--detach-keys`, `--no-stdin`, `--sig-proxy` | |
+| `attach` | `--detach-keys`, `--no-stdin` | `--sig-proxy` | |
 | `container prune` | `--force` | `--filter` | |
 | `rm` | `--force`, `--volumes` | | `--link` |
 

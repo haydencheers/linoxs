@@ -197,13 +197,15 @@ int lock(const char *name, int wait_ms)
 static int sock(const char *name, int serve)
 {
 	struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = "sock" };
-	int s = socket(AF_UNIX, SOCK_STREAM, 0), here = open(".", O_RDONLY), err, big = SES_WINDOW;
+	int s = socket(AF_UNIX, SOCK_STREAM, 0), here = open(".", O_RDONLY), err, big = SES_WINDOW, on = 1;
 
 	if (s < 0 || here < 0)
 		fail("socket: %s", strerror(errno));
 	fcntl(s, F_SETFD, FD_CLOEXEC);
 	setsockopt(s, SOL_SOCKET, SO_SNDBUF, &big, sizeof(big));
 	setsockopt(s, SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));
+	/* A keeper may go while we write to it: that must not kill us. */
+	setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 	if (chdir(dir_of(name))) {
 		err = -1;
 	} else if (serve) {
@@ -976,30 +978,67 @@ static void put_size(struct buf *b)
 		put_frame(b, 0, S_SIZE, (uint32_t)w.ws_row << 16 | w.ws_col, NULL, 0);
 }
 
-/*
- * docker's way to leave a main program and its terminal running: ^P ^Q.
- * Takes the keys out of the N bytes at B; a ^P at the end waits for the next
- * key. Returns how many bytes are for the program; *LEAVE: go after them.
- */
-static ssize_t detach_keys(char *b, ssize_t n, int *leave)
-{
-	static int held;
-	ssize_t k = 0;
-	char *out = malloc((size_t)n + 1);
+/* docker's keys to leave a main program and its terminal running */
+const char *detach_with = "ctrl-p,ctrl-q";
 
-	for (ssize_t i = 0; i < n; i++) {
-		if (held && b[i] == 0x11) {
-			*leave = 1;
-			break;
-		}
-		if (held)
-			out[k++] = 0x10;
-		held = b[i] == 0x10;
-		if (!held)
-			out[k++] = b[i];
+/* One of them: 'a', or "ctrl-" and a letter or one of @[\\]^_ ; -1: no key */
+static int key_of(const char *k, size_t n)
+{
+	if (n == 1)
+		return (unsigned char)*k;
+	if (n == 3 && !strncasecmp(k, "del", 3))
+		return 127;
+	if (n != 6 || strncasecmp(k, "ctrl-", 5))
+		return -1;
+	return isalpha((unsigned char)k[5]) ? k[5] & 0x1f : strchr("@[\\]^_", k[5]) ? k[5] - 64 : -1;
+}
+
+void check_detach_keys(const char *keys)
+{
+	for (const char *k = keys; *k; k += strcspn(k, ",") + !!k[strcspn(k, ",")])
+		if (key_of(k, strcspn(k, ",")) < 0 && (fail_status = 1))
+			fail("--detach-keys %s: want keys like a or ctrl-a, with commas between them", keys);
+}
+
+/*
+ * Takes these keys out of the N bytes at B; their beginning at the end waits for
+ * the next key. Returns how many bytes are for the program; *LEAVE: go after them.
+ */
+static ssize_t detach_keys(char **b, ssize_t n, int *leave)
+{
+	static int keys[32], nkeys = -1, held;
+	ssize_t k = 0;
+
+	if (nkeys < 0) {
+		nkeys = 0;
+		for (const char *p = detach_with; *p && nkeys < 32; p += strcspn(p, ",") + !!p[strcspn(p, ",")])
+			keys[nkeys++] = key_of(p, strcspn(p, ","));
 	}
-	memcpy(b, out, (size_t)k);
-	free(out);
+	char *out = malloc((size_t)n + 32);
+	if (!out)
+		fail("out of memory");
+	for (ssize_t i = 0; i < n; i++) {
+		int c = (unsigned char)(*b)[i];
+
+		while (held && c != keys[held]) {	/* not them: the program's, but for */
+			int keep = held - 1;		/* what may be their beginning again */
+			while (keep && memcmp(keys, keys + held - keep, (size_t)keep * sizeof(*keys)))
+				keep--;
+			for (int j = 0; j < held - keep; j++)
+				out[k++] = (char)keys[j];
+			held = keep;
+		}
+		if (held < nkeys && c == keys[held]) {
+			if (++held == nkeys) {
+				held = 0;
+				*leave = 1;
+				break;
+			}
+		} else {
+			out[k++] = (char)c;
+		}
+	}
+	*b = out;
 	return k;
 }
 
@@ -1089,7 +1128,7 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 		struct pollfd pf[3] = {
 			{ .fd = s, .events = POLLIN },
 			{ .fd = sig_pipe[0], .events = POLLIN },
-			{ .fd = in_open && credit ? 0 : -1, .events = POLLIN },
+			{ .fd = in_open && credit > 32 ? 0 : -1, .events = POLLIN },
 		};
 		if (poll(pf, 3, -1) < 0)
 			continue;
@@ -1103,15 +1142,19 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 			}
 		}
 		if (pf[2].revents) {
-			static char b[SES_CHUNK];
-			ssize_t n = read(0, b, credit < sizeof(b) ? credit - (credit > 1) : sizeof(b) - 1);
+			static char raw[SES_CHUNK];
+			char *b = raw;
+			/* detach_keys may give back up to 32 that it held */
+			ssize_t n = read(0, b, credit - 32 < sizeof(raw) - 32 ? credit - 32 : sizeof(raw) - 32);
 			int got = n > 0;
 			if (got && tty && type == S_MAIN)
-				n = detach_keys(b, n, &leave);
+				n = detach_keys(&b, n, &leave);
 			if (n > 0) {
 				credit -= (uint32_t)n;
 				put_frame(&out, 0, S_DATA, 0, b, (size_t)n);
 			}
+			if (b != raw)
+				free(b);
 			if (leave) {
 				send_all(s, &out);
 				restore_tty();
@@ -1322,6 +1365,9 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
 	saved_options(name, &o);
 	parse(&o, nopts, optv);		/* run's own come after, and win */
+	if (given->cpu_quota || given->cpu_period)
+		o.cpus = given->cpus;
+	settle_options(&o);
 	build_request(name, &o, tty, argc, argv, &req);
 
 	int s = reach(name, &o, &started);
@@ -1689,11 +1735,98 @@ static void write_args(const char *path, const struct list *l)
 
 /* Make an environment, or a CONTAINER. ENTRYPOINT, CMD: instead of the
  * image's, or NULL. */
+/* --volumes-from NAME[:ro]: what that has, as docker but for tmpfs, in places
+ * where nothing of one's own goes */
+static void volumes_from(struct opts *o)
+{
+	struct list all = { 0 };
+
+	for (int i = 0; i < o->vols_from.n; i++) {
+		const char *w = o->vols_from.v[i], *c = strchr(w, ':');
+		const char *from = must_find(c ? strndup(w, (size_t)(c - w)) : w);
+		struct opts x = { 0 };
+
+		if (c && strcmp(c, ":ro") && strcmp(c, ":rw") && strcmp(c, ":z") && strcmp(c, ":Z"))
+			fail("--volumes-from %s: want NAME, NAME:ro or NAME:rw", w);
+		saved_options(from, &x);
+		for (int k = 0; k < x.vols.n; k++) {
+			const char *v = x.vols.v[k], *at = strchr(v, ':') + 1;
+			size_t n = strcspn(at, ":");
+			int own = !strncmp(v, "tmpfs:", 6);
+
+			for (int j = 0; j < o->vols.n; j++) {
+				const char *g = strchr(o->vols.v[j], ':');
+				g = g ? g + 1 : o->vols.v[j];
+				own |= strcspn(g, ":") == n && !strncmp(g, at, n);
+			}
+			if (!own)
+				add(&all, c && !strcmp(c, ":ro") ? xasprintf("%s%sro", v, at[n] ? "," : ":") : v);
+		}
+	}
+	for (int i = 0; i < o->vols.n; i++)
+		add(&all, o->vols.v[i]);
+	o->vols = all;
+}
+
+static void add_label(struct list *l, const char *v)	/* the last of a name counts */
+{
+	size_t n = strcspn(v, "=");
+
+	for (int i = 0; i < l->n; i++)
+		if (strcspn(l->v[i], "=") == n && !strncmp(l->v[i], v, n)) {
+			l->v[i] = v;
+			return;
+		}
+	add(l, v);
+}
+
+/* --label-file: a label on each line */
+static void read_labels(struct opts *o)
+{
+	struct list all = { 0 };
+
+	for (int i = 0; i < o->label_files.n; i++) {
+		char *text = read_file(o->label_files.v[i]), *l;
+
+		if (!text)
+			fail("--label-file %s: %s", o->label_files.v[i], strerror(errno));
+		while ((l = strsep(&text, "\n"))) {
+			l += strspn(l, " \t");
+			l[strcspn(l, "\r")] = 0;
+			if (*l == '=')
+				fail("--label-file %s: a line without a name: %s", o->label_files.v[i], l);
+			if (*l && *l != '#' && !strchr(l, '='))		/* as in an --env-file */
+				l = getenv(l) ? xasprintf("%s=%s", l, getenv(l)) : "";
+			if (*l && *l != '#')
+				add_label(&all, l);
+		}
+	}
+	for (int i = 0; i < o->labels.n; i++)
+		add_label(&all, o->labels.v[i]);
+	o->labels = all;
+}
+
+/* What docker's options say by way of others: before they are used */
+void settle_options(struct opts *o)
+{
+	if (o->cpu_quota || o->cpu_period) {
+		if (o->cpus)
+			fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
+		o->cpus = cpus_of(o->cpu_quota, o->cpu_period);
+		o->cpu_quota = o->cpu_period = NULL;
+	}
+	cpu_count(o->cpus);		/* or fail */
+	read_labels(o);
+	volumes_from(o);
+	o->label_files.n = o->vols_from.n = 0;
+}
+
 void env_make(const char *name, struct opts *o, int container, const struct list *entrypoint,
 	      const struct list *cmd)
 {
 	/* Check everything before the long part. */
 	struct list vabs = { 0 }, envv = { 0 };
+	settle_options(o);
 	volumes(&o->vols, &vabs);
 	for (int i = 0; i < o->env_files.n; i++)
 		env_file(&envv, o->env_files.v[i]);

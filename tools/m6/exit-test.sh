@@ -76,6 +76,10 @@ L rmi test:1 2>/dev/null
 got="$(L images | wc -l | tr -d ' ') $(L run --no-net --image $R/test/app:1 kept 2>&1 | tail -1)"
 L tag $R/test/app:1 other:2; L tag nosuch:1 x 2>/dev/null; st=$?
 check "tag: another name" "$st $(L run --no-net --image other:2 kept 2>&1 | tail -1)" "125 kept"
+L tag other:2 other:3; id=$(L images -q other:2)
+check "rmi by ID: not one of several names" "$(L rmi $id 2>&1; echo $?) $(L images -q | grep -c "$id")" "linoxs: $id has 4 names; -f removes them all
+1 4"
+check "rmi: what is there goes, what is not is said" "$(L rmi other:3 nosuch:1 2>&1 | sort | xargs) $(L images -q | grep -c "$id")" "linoxs: no such image: nosuch:1 linoxs: removed other:3 3"
 L create --name uses --no-net other:2 >/dev/null 2>&1
 check "system df" "$(L system df | awk '/^Images|^Containers/ {print $1, $2, $3}' | xargs)" "Images 1 1 Containers 1 0"
 L image prune -a -f >"$tmp/out" 2>&1

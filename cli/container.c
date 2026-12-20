@@ -762,7 +762,7 @@ static const char *some(long long n, const char *unit)
 }
 
 /* A time span, in docker's words */
-static const char *span(long long ms)
+const char *span(long long ms)
 {
 	long long s = ms / 1000, m = s / 60, h = (s + 1800) / 3600;
 
@@ -1199,7 +1199,9 @@ int docker_word(int argc, char **argv)
 	static const struct { const char *word; int (*f)(int, char **); } t[] = {
 		{ "start", start }, { "stop", stop }, { "rm", rm }, { "ps", ps }, { "logs", logs },
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
-		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "stats", container_stats },
+		{ "restart", restart }, { "cp", container_cp }, { "export", container_export },
+		{ "images", images_cmd }, { "history", image_history }, { "rmi", image_rm }, { "pull", image_pull },
+		 { "top", container_top }, { "stats", container_stats },
 		{ "pause", container_pause }, { "unpause", container_unpause }, { "update", container_update }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
 	};
 

@@ -55,6 +55,17 @@ check "shell-less exec in it" "$(L exec alpine echo b)" b
 check "a throwaway run leaves nothing" "$(L run alpine:3 true </dev/null; L ps -aq | wc -l | tr -d ' ')" 1
 L rm -f alpine >/dev/null
 
+# export: owners, rights, links; an environment; nothing half
+L run --name exo alpine:3 sh -c 'echo a >/new; ln /new /z; ln -s new /soft; chown 12:34 /new; chmod 4750 /new' >/dev/null
+L export exo | python3 -I -c '
+import sys, tarfile
+t = {m.name: m for m in tarfile.open(fileobj=sys.stdin.buffer, mode="r|")}
+n = t["new"]; print(n.uid, n.gid, oct(n.mode), t["z"].linkname, t["soft"].linkname, sorted(t)[0] != "", any(k.startswith(("/", "proc/", "sys/")) for k in t))' >"$tmp/exo"
+check "export: owners, rights and links" "$(cat "$tmp/exo")" "12 34 0o4750 new new True False"
+check "export of an environment" "$(L export $E | tar xOf - root/f)" mine
+L export -o "$tmp/none.tar" nosuch 2>/dev/null; check "export that fails leaves no file" "$? $(ls "$tmp" | grep -c none)" "1 0"
+L rm exo >/dev/null
+
 # cp, what docker cannot or does not do
 L run -d --name cpc -v "$tmp/shared:/shared" alpine:3 sh -c 'mkdir /q; echo "host only" >/q/a; exec sleep 300' >/dev/null
 echo env >"$tmp/ef"; L cp "$tmp/ef" $E:/root/; L cp $E:/root/ef "$tmp/ef2"

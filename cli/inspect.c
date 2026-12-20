@@ -185,6 +185,21 @@ const char *image_named(const char *file, const char **ref)
 	return id;
 }
 
+const char *image_id(const char *w, struct list *tags)
+{
+	return find_image(w, tags);
+}
+
+int image_is(const char *ref, const char *w)
+{
+	return !strcmp(full_name(ref), full_name(w));
+}
+
+const char *image_full(const char *w)
+{
+	return full_name(w);
+}
+
 /* ---- volumes ---- */
 
 static struct js *volume(const char *w)

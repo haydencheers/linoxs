@@ -459,6 +459,14 @@ static void shut_down(uint32_t arg)
 	_exit(0);
 }
 
+/* To its group; or to itself, if it has not come to make that yet (become):
+ * then the signal waits, as they are blocked there. */
+static void kill_group(const struct session *s, int sig)
+{
+	if (kill(-s->pid, sig) && errno == ESRCH)
+		kill(s->pid, sig);
+}
+
 static void handle(struct ses_frame *f, char *p)
 {
 	struct session *s = find(f->id);
@@ -494,8 +502,12 @@ static void handle(struct ses_frame *f, char *p)
 		}
 		break;
 	case S_SIGNAL:
-		if (!s->exited && (f->arg & 0xff) > 0 && (f->arg & 0xff) <= 64)
-			kill(f->arg & SES_ONE ? s->pid : -s->pid, (int)(f->arg & 0xff));
+		if (s->exited || (f->arg & 0xff) < 1 || (f->arg & 0xff) > 64)
+			break;
+		if (f->arg & SES_ONE)
+			kill(s->pid, (int)(f->arg & 0xff));
+		else
+			kill_group(s, (int)(f->arg & 0xff));
 		break;
 	case S_SIZE: {
 		struct winsize w = { .ws_row = f->arg >> 16, .ws_col = f->arg & 0xffff };
@@ -505,7 +517,7 @@ static void handle(struct ses_frame *f, char *p)
 	}
 	case S_CLOSE:		/* as when a terminal window is closed */
 		if (!s->exited)
-			kill(-s->pid, SIGHUP);
+			kill_group(s, SIGHUP);
 		for (int i = 0; i < 3; i++)
 			close_stream(s, i);
 		break;

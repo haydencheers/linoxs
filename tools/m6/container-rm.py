@@ -4,8 +4,15 @@ end by themselves, by rm -f, stop after restart, or ^C at any moment: each must
 go, leave its name free and give the right status. LINOXS_HOME needs alpine:3."""
 import subprocess, os, random, signal, sys, time
 from concurrent.futures import ThreadPoolExecutor as P
-X=sys.argv[1]; r=lambda *a,**k:subprocess.run([X,*a],stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=90,**k)
+X=sys.argv[1]; said={}
+def r(*a):
+    t=time.time(); p=subprocess.run([X,*a],stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=90)
+    n=next((w for w in a if w.startswith('zs')),''); said.setdefault(n,[]).append((' '.join(a[:3]),p.returncode,p.stdout[-70:],p.stderr[-300:],round(time.time()-t,2)))
+    return p
 bad=[]; waits=[]
+# In a job of a shell's background ^C is ignored, and then one before linoxs
+# looks after it is lost; nobody who presses it has that.
+signal.signal(signal.SIGINT,signal.default_int_handler)
 def one(i):
     n=f'zs{i}'; k=i%5
     if k==0:
@@ -24,5 +31,5 @@ def one(i):
     if ok and r('run','--rm','--name',n,'alpine:3','true').returncode: ok=False   # the name is free
     if not ok: bad.append((i,k,a.returncode,getattr(a,'stderr','')))
 with P(8) as p: list(p.map(one,range(int(sys.argv[2]))))
-for b in bad: print(b[:3])
+for b in bad: print(b[:3],*said.get(f'zs{b[0]}',[]),sep='\n  ')
 print(f'{len(bad)} wrong, {len([l for l in r("ps","-a","--format","{{.Names}}").stdout.split() if l.startswith("zs")])} left')

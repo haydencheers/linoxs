@@ -152,6 +152,7 @@ check "two terminals: sizes, resize, ^C, job end, status" "$(tr '\n' ' ' <"$tmp/
 L start $E </dev/null; st=$?
 L run $E sh -c 'mkdir -p /srv/w; echo served >/srv/w/i; cd /srv/w; setsid python3 -m http.server 8000 >/dev/null 2>&1 </dev/null &' </dev/null
 wait_for curl -sf -m 2 "http://127.0.0.1:$port/i"
+check "^C at any early moment" "$(tools/lib/timeout.pl 200 python3 -I tools/env/interrupt.py "$B" $E 400)" "0 lost"
 check "start: a server keeps running and is reachable" "$st $(curl -sf -m 5 "http://127.0.0.1:$port/i") $(L ls | awk -v e=$E '$1==e{print $3, $4}')" "0 served running, 0"
 L stop $E; st=$?
 check "stop, and the disk is clean" "$st $(fsck $E)" "0 0"

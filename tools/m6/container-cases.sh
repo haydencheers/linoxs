@@ -237,6 +237,30 @@ $D run -d --name pb1 -P --expose 81 --expose 83 -p 18394:83 $A sleep 100 >/dev/n
 s '$D port pb1 | sed "s/ -> .*:/ /; s/ [3-6][0-9]*/ N/" | sort -u'
 c $D rm -f pb1
 c $D volume prune -f
+# --- images, history, export
+c $D images --format '{{.Repository}}:{{.Tag}}' alpine:3
+c $D images --format 'table {{.Repository}} {{.Tag}}' --filter reference='alp*:3' --filter dangling=false
+c $D images -q --filter dangling=true
+s '$D images -q alpine:3 | wc -c | tr -d " "'
+c $D images --format '{{.Repository}}' alpine:nosuch
+c $D history --format '{{.CreatedBy}}|{{.Comment}}' alpine:3
+c $D history --no-trunc --format '{{.CreatedBy}}' alpine:3
+s '$D history -q alpine:3 | tail -n +2'
+c $D history nosuch:1
+c $D rmi nosuch:1
+c $D rmi -f nosuch:1
+c $D pull -q alpine:3
+cd $W; echo mine >one
+$D run --name ex1 -v $W/one:/mounted -v exv:/vol $A sh -c 'echo a >/new; ln /new /hard; ln -s new /soft; echo v >/vol/v; mkdir "/d d"; chown 12:34 /new; chmod 4755 /bin/busybox; rm /etc/motd' >/dev/null
+s '$D export ex1 | tar tf - | grep -v "^dev/\|^.dockerenv\|^proc/\|^sys/" | sort'
+s '$D export ex1 | tar xOf - new mounted'
+c $D export -o ex1.tar ex1
+s 'tar xOf ex1.tar new; ls ex1.tar*'
+c $D export nosuch
+c $D export
+c $D export -o /nosuch/x ex1
+c $D rm ex1
+c $D volume rm exv
 # --- health checks, stats
 H='{{.State.Health.Status}} {{.State.Health.FailingStreak}}'
 until_health() { i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "$2" ]; do sleep 0.05; i=$((i+1)); done; echo "$1 is $2"; }

@@ -12,7 +12,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "env.h"
@@ -147,61 +146,6 @@ static int sure(const char *what)
 	return fgets(a, sizeof(a), stdin) && (a[0] == 'y' || a[0] == 'Y');
 }
 
-struct image { const char *ref, *id; long long size; int used; };
-
-/* Every name in the store, what it is, and whether a container was made of it */
-static struct image *images(int *n)
-{
-	struct image *all = NULL;
-	struct list envs = { 0 };
-	struct dirent *e;
-	DIR *d = opendir(xasprintf("%s/refs", home()));
-
-	*n = 0;
-	env_names(&envs);
-	while (d && (e = readdir(d))) {
-		struct image x = { 0 };
-		struct stat st;
-
-		if (*e->d_name == '.' || !(x.id = image_named(e->d_name, &x.ref)))
-			continue;
-		if (!stat(xasprintf("%s/images/%s/rootfs.ext4", home(), x.id), &st))
-			x.size = (long long)st.st_blocks * 512;
-		for (int i = 0; i < envs.n; i++) {
-			const char *id = env_image(envs.v[i]);
-			x.used |= id && !strcmp(id, x.id);
-		}
-		all = realloc(all, (size_t)(*n + 1) * sizeof(*all));
-		if (!all)
-			fail("out of memory");
-		all[(*n)++] = x;
-	}
-	if (d)
-		closedir(d);
-	return all;
-}
-
-/* linoxs-image WORD NAMES...; its standard output is not for ours */
-static int helper(const char *word, const struct list *names)
-{
-	char **v = calloc((size_t)names->n + 3, sizeof(*v));
-	int st;
-
-	v[0] = xasprintf("%s/linoxs-image", exe_dir());
-	v[1] = (char *)word;
-	for (int i = 0; i < names->n; i++)
-		v[i + 2] = (char *)names->v[i];
-	fflush(stdout);
-	pid_t pid = fork();
-	if (!pid) {
-		execv(v[0], v);
-		_exit(125);
-	}
-	if (pid < 0 || waitpid(pid, &st, 0) < 0)
-		fail("%s: %s", v[0], strerror(errno));
-	return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
-}
-
 static long long store_room(void)
 {
 	long long all = 0;
@@ -232,7 +176,7 @@ static long long images_pruned(int all)
 	for (int i = 0; all && i < n; i++)
 		if (!x[i].used)
 			add(&gone, x[i].ref);
-	if (helper(gone.n ? "rm" : "gc", &gone))
+	if (image_helper(gone.n ? "rm" : "gc", &gone, 0))
 		exit(1);
 	if (gone.n)
 		puts("Deleted Images:");

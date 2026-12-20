@@ -65,6 +65,17 @@ int env_info(const char *name, struct ses_info *inf);	/* 0: it does not run */
 char *fill_in(const char *format, const char *const (*heads)[2],
 	      const char *(*value)(const void *of, size_t field, int full), const void *of, int full);
 void columns(const struct list *lines);
+/* images.c */
+struct image { const char *ref, *id; long long size; int used; };
+/* Every name in the store, what it is, and whether a container was made of it */
+struct image *images(int *n);
+int image_helper(const char *word, const struct list *names, int quiet);
+const char *span(long long ms);			/* container.c: "5 minutes" */
+/* inspect.c: by name or ID; TAGS, if not NULL: all its names */
+const char *image_id(const char *w, struct list *tags);
+int image_is(const char *ref, const char *w);	/* is W a way to write REF? */
+const char *image_full(const char *w);		/* docker.io/library/alpine:latest */
+int container_export(int argc, char **argv);	/* cp.c */
 /* upkeep.c */
 int is_paused(const char *name);
 int container_pause(int argc, char **argv);

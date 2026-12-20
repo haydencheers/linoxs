@@ -268,6 +268,39 @@ int container_cp(int argc, char **argv)
 	return copy_to(w.v[0], must_find(to), *dst ? dst : "/", follow, owners);
 }
 
+int container_export(int argc, char **argv)
+{
+	const char *to = NULL, *part = NULL;
+	const struct word_opt t[] = { { "output", 'o', 0, &to, 0 }, { 0 } };
+	struct list w = word_options(argc, argv, t, "export [-o FILE] NAME");
+	struct stat st;
+
+	if (w.n != 1)
+		fail("usage: linoxs export [-o FILE] NAME");
+	const char *name = must_find(w.v[0]);
+	if (!to && isatty(1))
+		fail("export would write a tar file to your terminal; use -o FILE, or send it to a program");
+	if (to && !stat(to, &st) && !S_ISREG(st.st_mode))
+		fail("%s: is there, and not a file", to);
+	if (to) {			/* not half of it under its name */
+		part = xasprintf("%s.%d.part", to, (int)getpid());
+		int fd = open(part, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd < 0)
+			fail("%s: %s", to, strerror(errno));
+		dup2(fd, 1);
+		close(fd);
+	}
+	char *v[] = { "export" };
+	int status = own_run(name, 1, v, 0, 1);
+	if (part && !status && rename(part, to)) {
+		fprintf(stderr, "linoxs: %s: %s\n", to, strerror(errno));
+		status = 1;
+	}
+	if (part && status)
+		unlink(part);
+	return status;
+}
+
 int container_top(int argc, char **argv)
 {
 	time_t now = time(NULL);

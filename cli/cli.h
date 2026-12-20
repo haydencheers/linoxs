@@ -117,6 +117,11 @@ int container_create(struct opts *o, int argc, char **argv);
 extern const char *inspect_type;	/* inspect.c: what `linoxs volume inspect` says */
 int docker_word(int argc, char **argv);	/* -1: not one of them */
 
+/* images.c */
+int images_cmd(int argc, char **argv);
+int image_history(int argc, char **argv);
+int image_rm(int argc, char **argv);
+int image_pull(int argc, char **argv);
 /* upkeep.c */
 int cpu_count(const char *s);			/* linoxs.c */
 int image_prune(int argc, char **argv);

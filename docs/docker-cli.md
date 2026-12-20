@@ -45,17 +45,17 @@ A row covers all options of its command, unless a section below lists them.
 | `port` | same | |
 | `rename` | differs | Only while it is stopped |
 | `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. Environments too |
-| `export` | to do | With D.5, backup of an environment |
-| `diff` | to do | |
+| `export` | same | Environments too. `/etc/hosts` and `/etc/resolv.conf` have what linoxs wrote there; docker's are empty. What is stopped is started for it without its program, as for `cp` |
+| `diff` | to do | A container has a disk of its own here, not a layer, so all of it would have to be compared with the image |
 | `pause`, `unpause` | same | The whole machine is held, and takes no CPU. `stop` and SIGKILL let it go on first, as docker's do. Environments too |
-| `images` | differs | Below; other columns |
+| `images` | differs | Below. Without `--format`, three columns and no heading. The ID is that of the image's configuration, the size what it takes unpacked |
 | `pull` | same | Below |
 | `load` | differs | Below; takes a file and a name |
-| `rmi` | differs | Below; also removes layers nothing uses |
+| `rmi` | differs | Below; by name or ID. Also removes layers nothing uses. An image with containers can go: they have disks of their own |
 | `login`, `logout` | same | Below; the password goes to the macOS keychain |
 | `tag` | same | By name, not by ID |
 | `push`, `save` | to do | |
-| `history` | to do | |
+| `history` | differs | Below; no sizes |
 | `container prune` | same | Never environments made with `create NAME --image` |
 | `image prune` | same | Below. An image without a name goes at once here, so without `--all` there is little to delete |
 | `volume create`, `volume ls`, `volume rm` | same | Below |
@@ -159,10 +159,12 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 
 | Command | same | to do | no |
 |---|---|---|---|
-| `images` | | `--all`, `--digests`, `--filter`, `--format`, `--no-trunc`, `--quiet`, `--tree` | |
-| `pull` | | `--platform`, `--quiet` | `--all-tags` |
+| `images` | `--all`, `--format` (only fields), `--no-trunc`, `--quiet` | `--digests`, `--filter` (only `reference`, `dangling`), `--tree` | |
+| `pull` | `--quiet` | `--platform` | `--all-tags` |
 | `load` | | `--input`, `--quiet` | `--platform` |
-| `rmi` | | `--force`, `--no-prune` | `--platform` |
+| `rmi` | `--force` | `--no-prune` | `--platform` |
+| `history` | `--format` (only fields), `--no-trunc`, `--quiet` | `--human`, `--platform` | |
+| `export` | `--output` | | |
 | `login` | `--password`, `--password-stdin`, `--username` | | |
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
 | `volume ls` | `--quiet` | `--filter`, `--format` | `--cluster` |

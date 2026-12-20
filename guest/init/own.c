@@ -9,6 +9,8 @@
  *                                  to put BASE in. KIND d: a directory, as "."
  *                                  (BASE "": only what is in it), f: one file,
  *                                  t: whatever the user's tar has, into PATH
+ *   export                         all files, as a tar stream, without what is
+ *                                  mounted there
  *   top SECONDS                    the processes; SECONDS: the Mac's time zone
  *
  * tar: ustar with pax headers where those do not do, which is what the Mac's
@@ -206,6 +208,8 @@ static int made_up(const char *path, dev_t above, dev_t dev)
 	return !strcmp(path, "/dev") || !strcmp(path, "//dev");
 }
 
+static int exporting;
+
 static struct linked { dev_t dev; ino_t ino; char *name; } *links;
 static size_t nlinks;
 
@@ -246,7 +250,8 @@ static void tree(const char *path, const char *name, const struct stat *st)
 		}
 		return;
 	}
-	one(path, name, st, NULL, 0);
+	if (*name)
+		one(path, name, st, NULL, 0);
 	DIR *d = opendir(path);
 	if (!d)
 		no("%s: %s", path, strerror(errno));
@@ -255,10 +260,16 @@ static void tree(const char *path, const char *name, const struct stat *st)
 		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
 			continue;
 		char *p = str("%s/%s", strcmp(path, "/") ? path : "", e->d_name);
-		char *n = str("%s/%s", name, e->d_name);
+		char *n = str("%s%s%s", name, *name ? "/" : "", e->d_name);
 		if (lstat(p, &s)) {
 			if (errno != ENOENT)	/* it has just been removed */
 				no("%s: %s", p, strerror(errno));
+		} else if (exporting && s.st_dev != st->st_dev) {
+			if (!S_ISDIR(s.st_mode)) {	/* what docker puts below a file */
+				s.st_mode = S_IFREG | 0755;
+				s.st_size = 0;
+			}
+			one(p, n, &s, NULL, 0);
 		} else if (S_ISDIR(s.st_mode) && made_up(p, st->st_dev, s.st_dev)) {
 			one(p, n, &s, NULL, 0);
 		} else {
@@ -839,6 +850,10 @@ void own_program(char **argv)
 		n++;
 	if (n == 5 && !strcmp(argv[0], "cp-out"))
 		exit(cp_out(argv[1], argv[2], argv[3][0], argv[4][0] == '1'));
+	if (n == 1 && !strcmp(argv[0], "export")) {
+		exporting = 1;
+		exit(cp_out("/", "", '-', 0));
+	}
 	if (n == 4 && !strcmp(argv[0], "cp-in"))
 		exit(cp_in(argv[1], argv[2][0], argv[3]));
 	if (n == 2 && !strcmp(argv[0], "top"))

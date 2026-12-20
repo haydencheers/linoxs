@@ -17,7 +17,8 @@ Plan D.5. M4 Pro, macOS 26.7.3, Dec 2026. "Test" names what repeats it;
 | Memory left after a day of tests | 22 GB were lost until a restart: a macOS bug that each new process set off. Avoided; the Linux test suite now costs none | `tools/memory/kept-test.py` |
 | Many files changed on the Mac at once while it is busy, or macOS made to lose reports on purpose | Found changes that programs in Linux never heard of; fixed. Once since, 16 new files were reported as new twice; not seen again in the next 20 runs, cause not found | `tools/watch/exit-test.py` |
 | All test sets at once, again and again | Found an interrupt that could get lost, so that a published port stopped answering; fixed | `docs/upstream-bugs.md`, 22 |
-| Containers with `--rm`: 480, eight at a time, ended by themselves, by `rm -f`, after a restart or by Ctrl-C at any moment | Found three faults, all fixed: Ctrl-C lost while starting (two causes), `wait` without a status. Since then none left behind and none wrong | `tools/m6/container-rm.py` |
+| Containers with `--rm`: 480, eight at a time, ended by themselves, by `rm -f`, after a restart or by Ctrl-C at any moment | Found three faults, all fixed: Ctrl-C lost while starting (two causes), `wait` without a status. Since then, in about 1,000 more: two left behind, as the test pressed Ctrl-C where a shell had it ignored (the test's fault, shown and fixed), and one of the kind run, `restart`, `stop` wrong, cause not found. 800 of only that kind were right; the test now says which command fails | `tools/m6/container-rm.py` |
+| Ctrl-C in `linoxs run ENVIRONMENT` within the first 60 ms | 4 of 800 were lost, and the program went on: it had no process group yet that the signal could go to. Fixed; none of 2,800 since | `tools/env/interrupt.py` |
 
 ## Seen twice, under heavy load
 

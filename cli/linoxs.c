@@ -89,6 +89,9 @@ static const char *usage_text =
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"       linoxs rmi IMAGE...      remove images from the store\n"
+	"       linoxs history IMAGE     the steps that it was built in\n"
+	"       linoxs export NAME       all files of a container or environment, as a tar\n"
+	"                                file: -o FILE, or to a program\n"
 	"       linoxs volume create [--size SIZE] NAME | ls [-q] | rm NAME...\n"
 	"       linoxs login [-u USER] [--password-stdin] [REGISTRY]\n"
 	"                                for private images; saved in the macOS keychain\n"
@@ -896,14 +899,8 @@ int main(int argc, char **argv)
 		fputs(usage_text, stdout);
 		return 0;
 	}
-	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
-			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi") ||
-			  !strcmp(argv[1], "tag") || !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
+	if (argc >= 2 && (!strcmp(argv[1], "load") || !strcmp(argv[1], "tag") || !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
 		char *helper = xasprintf("%s/linoxs-image", exe_dir());
-		if (!strcmp(argv[1], "images"))
-			argv[1] = "list";
-		else if (!strcmp(argv[1], "rmi"))
-			argv[1] = "rm";
 		argv[0] = helper;
 		execv(helper, argv);
 		fail("%s: %s", helper, strerror(errno));

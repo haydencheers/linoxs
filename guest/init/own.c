@@ -706,7 +706,7 @@ static int top(long zone)
 		struct stat st;
 
 		e = all[i];
-		if (pid <= 1 || pid == getpid())
+		if (pid < 1 || (pid == 1 && sysd.state != SYSD_UP) || pid == getpid())
 			continue;
 		FILE *f = fopen(str("/proc/%s/stat", e->d_name), "r");
 		size_t len = f ? fread(b, 1, sizeof(b) - 1, f) : 0;

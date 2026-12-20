@@ -25,7 +25,7 @@
 /* What a project may say: create's options of these names */
 static const char *const words[] = { "image", "publish", "env", "env-file", "volume", "mem", "memory",
 	"cpus", "size", "workdir", "user", "hostname", "add-host", "tmpfs", "shm-size", "ulimit",
-	"sysctl", "dns", "no-net", NULL };
+	"sysctl", "dns", "init", "no-net", NULL };
 
 struct project {
 	char *dir, *text;

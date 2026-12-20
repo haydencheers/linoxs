@@ -79,6 +79,7 @@ enum {
 /* S_SHUTDOWN's and S_STOP's arg: 0, or 1 + the seconds that programs get
  * (SES_FOREVER: as long as they want). S_STOP's payload: struct ses_stop. */
 #define SES_FOREVER	0xffffffffu
+#define SES_SYSTEMD_STOP	60	/* instead of 5 s, if systemd runs */
 
 struct ses_stop {
 	int32_t signal;		/* for the main program */

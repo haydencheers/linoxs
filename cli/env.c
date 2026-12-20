@@ -445,7 +445,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			close(listener);
 			listener = -1;
 			put_frame(&out, 0, S_SHUTDOWN, grace, NULL, 0);
-			kill_at = grace == SES_FOREVER ? 0 : now_ms() + 10000 + (grace ? grace - 1 : 5) * 1000LL;
+			kill_at = grace == SES_FOREVER ? 0 : now_ms() + 10000 +
+				(grace ? grace - 1 : o->systemd ? SES_SYSTEMD_STOP : 5) * 1000LL;
 		}
 		if (mainp.kill_at && mainp.running && !stopping && now_ms() >= mainp.kill_at) {
 			mainp.kill_at = 0;
@@ -755,6 +756,8 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	char *id = read_line(file_of(name, "id"));	/* a container's host name, in docker */
 	add(&host, o->hostname ? o->hostname : id ? xasprintf("%.12s", id) : name);
 	put_list(cmd, "LINOXS_NAME", &host);
+	if (o->systemd)
+		puts_(cmd, " LINOXS_INIT=systemd");
 	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
 	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
@@ -1226,7 +1229,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	build_request(name, &o, tty, argc, argv, &req);
 
 	int s = reach(name, &o, &started);
-	if (!started && (given->vols.n || given->ports.n || given->mem || given->no_net || given->set.n))
+	if (!started && (given->vols.n || given->systemd || given->ports.n || given->mem || given->no_net || given->set.n))
 		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	int status = attend(s, &req, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0, 1);
@@ -1651,6 +1654,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		fputs("--no-net\n", f);
 	if (o->rm)
 		fputs("--rm\n", f);
+	if (o->systemd)
+		fputs("--init=systemd\n", f);
 	if (o->interactive)
 		fputs("-i\n", f);
 	if (o->tty)
@@ -1749,7 +1754,7 @@ void env_start_keep(const char *name, int nopts, char **optv)
 	saved_options(name, &o);
 	parse(&o, nopts, optv);
 	int s = reach(name, &o, &started);
-	if (!started && (given.vols.n || given.ports.n || given.mem || given.cpus || given.no_net))
+	if (!started && (given.vols.n || given.systemd || given.ports.n || given.mem || given.cpus || given.no_net))
 		fail("%s is already running: linoxs stop %s first", name, name);
 	put_frame(&b, 0, S_KEEP, 0, NULL, 0);
 	send_all(s, &b);

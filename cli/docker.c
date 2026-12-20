@@ -153,6 +153,13 @@ int parse(struct opts *o, int argc, char **argv)
 			if (k == N_TABLE)
 				fail("unknown option %s (see linoxs run --help)", a);
 			v = a[2 + n] ? a + 2 + n + 1 : NULL;
+			/* docker's is without a value, so only this very word is one */
+			if (!strcmp(table[k].name, "init") && (v ? !strcmp(v, "systemd") :
+			    i + 1 < argc && !strcmp(argv[i + 1], "systemd"))) {
+				i += !v;
+				o->systemd = 1;
+				continue;
+			}
 			if (table[k].what > O_FLAGS) {
 				if (v && !strcmp(v, "false") && table[k].what == O_SIG_PROXY)
 					fail("%s: signals are always passed on", a);

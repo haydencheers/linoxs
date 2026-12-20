@@ -49,6 +49,11 @@ static long long now_ms(void)
 	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
 }
 
+long long sysd_now(void)
+{
+	return now_ms();
+}
+
 static int write_all(int fd, const void *p, size_t n)
 {
 	while (n) {
@@ -168,7 +173,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	sigset_t all, before;
 	sigfillset(&all);
 	sigprocmask(SIG_BLOCK, &all, &before);
-	pid_t pid = why ? -1 : fork();
+	pid_t pid = why ? -1 : systemd_fork();
 	if (pid)
 		sigprocmask(SIG_SETMASK, &before, NULL);
 	if (pid == 0) {
@@ -180,6 +185,8 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);
+		if (systemd_enter())
+			fprintf(stderr, "linoxs: cannot join systemd: %s\n", strerror(errno));
 		if (person)
 			make_person(person);
 		become(argv, env, user, cwd);
@@ -208,6 +215,11 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 			send_frame(id, S_STARTED, 126, NULL, 0);
 		send_frame(id, S_EXIT, 126, NULL, 0);
 		return;
+	}
+	if (sysd.state == SYSD_FAILED && !(flags & (SES_OWN | SES_WINDOWS | SES_APPS))) {
+		char msg[512];
+		int n = snprintf(msg, sizeof(msg), "linoxs: %s\n", sysd.why);
+		send_frame(id, S_DATA, 2, msg, (uint32_t)n);
 	}
 	struct session *s = calloc(1, sizeof(*s));
 	s->id = id;
@@ -273,12 +285,30 @@ static int drain(struct session *s, int i)
 	return 0;
 }
 
+static void shut_down(uint32_t arg) __attribute__((noreturn));
+
 static void reap(void)
 {
 	int st;
 	pid_t p;
 
-	while ((p = waitpid(-1, &st, WNOHANG)) > 0)
+	while ((p = waitpid(-1, &st, WNOHANG)) > 0) {
+		if (p == sysd.pid) {
+			int was = sysd.state;
+
+			sysd.pid = 0;
+			say("systemd ended, status 0x%x", st);
+			if (was == SYSD_STARTING) {
+				sysd.state = SYSD_FAILED;
+				sysd.why = "systemd ended while it started, so this runs without it; "
+					   "the log of the environment may say why";
+			} else if (WIFSIGNALED(st) && WTERMSIG(st) == SIGHUP) {
+				systemd_start();	/* systemctl reboot */
+			} else {
+				shut_down(1);		/* poweroff; and it has ended the rest */
+			}
+			continue;
+		}
 		for (int i = 0; i < MAX_SESSIONS; i++)
 			if (ses[i] && ses[i]->pid == p && !ses[i]->exited) {
 				ses[i]->exited = 1;
@@ -286,6 +316,7 @@ static void reap(void)
 				ses[i]->status = WIFEXITED(st) ? WEXITSTATUS(st) :
 					128 + WTERMSIG(st);
 			}
+	}
 }
 
 /* The program runs, or could not be run: tell the client. */
@@ -303,10 +334,9 @@ static void report(struct session *s)
 
 /* End every process and leave the disk clean, then power off. ARG as
  * S_SHUTDOWN's. */
-static void shut_down(uint32_t arg) __attribute__((noreturn));
 static void shut_down(uint32_t arg)
 {
-	long long until = now_ms() + (arg ? (arg - 1) * 1000LL : 5000);
+	long long until = now_ms() + (arg ? (arg - 1) * 1000LL : sysd.pid ? SES_SYSTEMD_STOP * 1000LL : 5000);
 	struct timespec tick = { 0, 5000000 };
 	int killed = 0;
 
@@ -315,9 +345,23 @@ static void shut_down(uint32_t arg)
 		if (ses[i])
 			for (int k = 0; k < 3; k++)
 				close_stream(ses[i], k);
-	kill(-1, SIGTERM);
-	kill(-1, SIGHUP);	/* shells ignore SIGTERM */
-	kill(-1, SIGCONT);
+	if (sysd.pid) {
+		if (sysd.notify >= 0)
+			close(sysd.notify);	/* see systemd_up */
+		/* It ends its services in order, and then all else inside; to
+		 * our programs we say it ourselves. */
+		kill(sysd.pid, SIGRTMIN + 4);
+		for (int i = 0; i < MAX_SESSIONS; i++)
+			if (ses[i] && !ses[i]->exited) {
+				kill(-ses[i]->pid, SIGTERM);
+				kill(-ses[i]->pid, SIGHUP);
+				kill(-ses[i]->pid, SIGCONT);
+			}
+	} else {
+		kill(-1, SIGTERM);
+		kill(-1, SIGHUP);	/* shells ignore SIGTERM */
+		kill(-1, SIGCONT);
+	}
 	while (1) {
 		pid_t p = waitpid(-1, NULL, WNOHANG);
 		if (p < 0 && errno == ECHILD)
@@ -402,7 +446,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[1 + 4 * MAX_SESSIONS];
+	static struct pollfd pf[2 + 4 * MAX_SESSIONS];
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -415,12 +459,27 @@ void serve_sessions(void)
 	sigaddset(&block, SIGCHLD);
 	sigprocmask(SIG_BLOCK, &block, &open_mask);
 	sigdelset(&open_mask, SIGCHLD);
-	send_frame(0, S_READY, 0, NULL, 0);
+	if (getenv("LINOXS_INIT"))
+		systemd_start();
+	int told = 0;
 
 	while (1) {
 		int n = 1, wait_ms = -1;
 
-		pf[0] = (struct pollfd){ .fd = 0, .events = POLLIN };
+		if (sysd.state == SYSD_STARTING) {
+			wait_ms = sysd.until > now_ms() ? (int)(sysd.until - now_ms()) : 0;
+			if (!wait_ms) {		/* it goes on starting; we do not wait */
+				fprintf(stderr, "linoxs: systemd has not finished starting after a minute\n");
+				systemd_up();
+				wait_ms = -1;
+			}
+		}
+		if (!told && sysd.state != SYSD_STARTING) {
+			told = 1;
+			send_frame(0, S_READY, 0, NULL, 0);
+		}
+
+		pf[0] = (struct pollfd){ .fd = len < cap ? 0 : -1, .events = POLLIN };
 		for (int i = 0; i < MAX_SESSIONS; i++) {
 			struct session *s = ses[i];
 			if (!s)
@@ -435,9 +494,13 @@ void serve_sessions(void)
 				if (s->fd[k] >= 0 && s->credit[k])
 					pf[n++] = (struct pollfd){ .fd = s->fd[k], .events = POLLIN };
 		}
+		if (sysd.state == SYSD_STARTING)
+			pf[n++] = (struct pollfd){ .fd = sysd.notify, .events = POLLIN };
 		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
 		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
 			shut_down(0);
+		if (sysd.state == SYSD_STARTING)
+			systemd_news();
 
 		if (pf[0].revents) {
 			ssize_t r = read(0, buf + len, cap - len);
@@ -445,6 +508,8 @@ void serve_sessions(void)
 				shut_down(0);	/* the keeper has gone */
 			if (r > 0)
 				len += (size_t)r;
+		}
+		if (len) {	/* also what waited for systemd */
 			size_t at = 0;
 			struct ses_frame f;
 			while (len - at >= sizeof(f)) {
@@ -453,11 +518,16 @@ void serve_sessions(void)
 					shut_down(0);
 				if (len - at < sizeof(f) + f.len)
 					break;
-				handle(&f, buf + at + sizeof(f));
+				if (sysd.state != SYSD_STARTING)
+					handle(&f, buf + at + sizeof(f));
+				else if (f.type == S_SHUTDOWN)
+					shut_down(f.arg);
 				at += sizeof(f) + f.len;
 			}
-			len -= at;
-			memmove(buf, buf + at, len);
+			if (sysd.state != SYSD_STARTING) {
+				len -= at;
+				memmove(buf, buf + at, len);
+			}
 		}
 		pf[0].revents = 0;
 		reap();

@@ -349,6 +349,26 @@ Median of nine (least to most) on the M4 Pro with macOS 26.7.3, 20 Dec 2026, not
 else running, one run before the first not counted. `run --rm` has not been changed:
 its difference shows how much such figures vary from one minute to the next.
 
+### With systemd in it
+
+`create --init systemd` (decision 0016) against the same environment without that
+option; PostgreSQL and nginx are installed in all, and Docker in Debian's:
+
+| | `start`, ms | `stop`, ms | memory in use, MiB |
+|---|---|---|---|
+| Debian 13 | 338 (270 to 360) | 21 (8 to 23) | 43 (43 to 49) |
+| with systemd | 2638 (2545 to 2675) | 217 (213 to 221) | 193 (188 to 196) |
+| Ubuntu 24.04 | 271 (228 to 329) | 21 (7 to 23) | 43 (43 to 50) |
+| with systemd | 2645 (2596 to 2678) | 214 (206 to 224) | 144 (140 to 156) |
+| Fedora 43 | 268 (239 to 339) | 22 (7 to 22) | 45 (45 to 47) |
+| with systemd | 871 (832 to 949) | 231 (215 to 250) | 166 (153 to 179) |
+
+Median of seven (least to most) on the M4 Pro with macOS 26.7.3, 20 Dec 2026,
+nothing else running, one run before the first not counted. `start` is until the
+services run. In the trial for decision 0016, 2.2 of Debian's 2.4 s were
+PostgreSQL's own start script. Memory is `MemTotal` less `MemAvailable`, with the
+services.
+
 ## Drawing on the Mac's GPU
 
 `tools/gpu/draw.c`: Vulkan without a window, 1920 x 1080, so the screen's rate

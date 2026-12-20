@@ -349,6 +349,8 @@ static const char *make(struct opts *o, int argc, char **argv)
 
 	if (o->root || o->disk)
 		fail("--root and --disk are not for containers");
+	if (o->systemd)
+		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
 	env_free_name(name);
 	if (o->cidfile && !access(o->cidfile, F_OK))
 		fail("--cidfile %s: it exists already", o->cidfile);

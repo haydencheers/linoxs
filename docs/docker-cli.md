@@ -109,7 +109,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | to do | Next |
 | `--help` | same | |
 | `--hostname` | same | |
-| `--init` | differs | Ignored: always so |
+| `--init` | differs | Ignored: always so. `--init systemd` is linoxs's own, for environments (decision 0016) |
 | `--interactive` | differs | Input is always passed on; with `--detach` as docker's |
 | `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--network-alias`, `--link` | to do | With D.4; docker itself calls `--link` old |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |

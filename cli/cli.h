@@ -26,6 +26,7 @@ struct opts {
 	int with_person;	/* for ssh: make that user, if not there */
 	int only_own;		/* cp: started for init's own programs, not for others */
 	struct list labels;
+	int systemd;		/* --init systemd (decision 0016) */
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */

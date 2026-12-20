@@ -1,7 +1,7 @@
 # 0016: systemd in environments
 
-Status: **proposal, 20 Dec 2026** (plan S.1). To be agreed with the owner. Nothing
-is built; a trial by hand was made.
+Status: agreed by the owner on 20 Dec 2026 (plan S.1), after a trial by hand. Built
+the same day but for the logins (S.4); see the end.
 
 ## The question
 
@@ -20,7 +20,7 @@ in to repair it.
 (a PID namespace, as in a container). It sees itself as process 1. Programs that
 `run`, `shell`, `gui` and `ssh` start are put into that space.
 
-## Proposal: B
+## Decision: B
 
 - **An option, off by default:** `linoxs create dev --image fedora:43 --init
   systemd`. Other environments, containers and one-off runs stay as they are, in
@@ -63,3 +63,34 @@ D-Bus ran in both.
 
 Not tried: Ubuntu, nginx and Docker as services, `gui` inside it, sleep and wake of
 the Mac, and an environment that is killed while services write.
+
+## As built
+
+`guest/init/systemd.c`; `tools/env/systemd-test.sh` checks it in Debian 13, Ubuntu
+24.04 and Fedora 43. It differs from the proposal in this:
+
+- **`create` does not say that the image has no systemd; the first program does.**
+  Debian's and Ubuntu's images do not have it, so one has to be able to install it
+  in the environment. Until then all runs as without the option.
+- If systemd does not start, programs run outside of it, and each says so.
+- `--init systemd` can also be given to `run` and `start`, for that start only.
+  Docker's `--init` has no value, so only this very word after it is one.
+
+How it works:
+
+- Our init starts programs straight in systemd's PID namespace. They are its
+  children all the same, so exit status, signals and terminals are as before.
+- systemd tells it when all has been started, through `NOTIFY_SOCKET`. Programs and
+  `linoxs start` wait for that, a minute at most. Our init then closes this socket:
+  systemd 257 and later write to it while they shut down as well, and would wait
+  for ever once it is full.
+- What is masked is masked in `/run`, which is new at each start, so the disk is as
+  its distribution made it. `tmp.mount` is among it: `/tmp` stays on the disk, and
+  folders that are shared into it stay visible.
+- `/etc/hostname` gets the environment's name at each start.
+- `linoxs stop` gives services a minute instead of 5 s; `stop -t` as it says.
+- In it, `systemctl poweroff` stops the environment and `systemctl reboot` starts
+  systemd again.
+
+Limits: a folder shared into `/run` is hidden, as systemd has its own `/run`.
+Programs that linoxs starts are not yet logins (S.4): `loginctl` does not list them.

@@ -45,6 +45,7 @@ static const char *usage_text =
 	"\n"
 	"Environments: named Linux systems that keep their changes\n"
 	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
+	"                                with --init systemd, services run in it too\n"
 	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
 	"       linoxs shell NAME        a shell in it\n"
 	"       linoxs up [--yes] [PROGRAM...]    the environment that the file linoxs.conf\n"
@@ -644,6 +645,8 @@ static int run(int argc, char **argv)
 			i++;
 		}
 	}
+	if (o.systemd)
+		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
 	if ((o.name || o.detach || o.cidfile) && o.image)
 		return container_run(&o, argc - i, argv + i);
 	if (o.detach || o.cidfile)

@@ -45,6 +45,22 @@ void resolv_conf(char *out, size_t size);
 void machine_settings(void);
 const char *program_settings(gid_t *groups, int *ngroups, int max);
 
+/* systemd.c */
+struct sysd {
+	enum { SYSD_NONE, SYSD_STARTING, SYSD_UP, SYSD_FAILED } state;
+	pid_t pid;
+	int notify;		/* to be polled while it starts */
+	long long until;	/* sysd_now() when we wait no longer */
+	const char *why;	/* SYSD_FAILED */
+};
+extern struct sysd sysd;
+void systemd_start(void);
+void systemd_news(void);
+void systemd_up(void);
+pid_t systemd_fork(void);
+int systemd_enter(void);
+long long sysd_now(void);	/* sessions.c */
+
 /* volume.c */
 void mount_volume(const char *dev, const char *dst, int ro, int nocopy);
 void volumes_down(void);

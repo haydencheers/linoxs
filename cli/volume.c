@@ -186,20 +186,58 @@ static int vol_create(int argc, char **argv)
 	return 0;
 }
 
+void volume_names(struct list *names)
+{
+	struct dirent *e;
+	DIR *d = opendir(xasprintf("%s/volumes", home()));
+
+	while (d && (e = readdir(d)))
+		if (good_name(e->d_name) && exists(e->d_name))
+			add(names, strdup(e->d_name));
+	if (d)
+		closedir(d);
+	if (names->n)
+		qsort(names->v, (size_t)names->n, sizeof(*names->v), by_name);
+}
+
+long long volume_room(const char *name)
+{
+	return own_bytes(vol_file(name, "disk.ext4"));
+}
+
+int volume_free(const char *name)
+{
+	int l = vol_lock(name, 0);
+
+	if (l >= 0)
+		close(l);
+	return l >= 0;
+}
+
+int volume_remove(const char *name)
+{
+	static int nth;
+	int l = vol_lock(name, 1000);
+
+	if (l < 0)
+		fail("volume %s is in use", name);
+	/* Out of sight first, so that no run can find half of it. */
+	char *old = xasprintf("%s/volumes/.old-%d-%d", home(), (int)getpid(), nth++);
+	if (rename(vol_file(name, ""), old))
+		fail("volume %s: %s", name, strerror(errno));
+	remove_files(old);
+	close(l);
+	return 0;
+}
+
 static int vol_ls(int argc, char **argv)
 {
 	int quiet = argc == 1 && (!strcmp(argv[0], "-q") || !strcmp(argv[0], "--quiet"));
 	struct list names = { 0 };
-	struct dirent *e;
-	DIR *d = opendir(xasprintf("%s/volumes", home()));
 
 	if (argc > quiet)
 		fail("usage: linoxs volume ls [-q]");
-	while (d && (e = readdir(d)))
-		if (good_name(e->d_name) && exists(e->d_name))
-			add(&names, strdup(e->d_name));
-	if (names.n)
-		qsort(names.v, (size_t)names.n, sizeof(*names.v), by_name);
+	volume_names(&names);
 	if (!quiet)
 		printf("%-28s %-8s %8s  %s\n", "NAME", "STATUS", "DISK", "ENVIRONMENTS");
 	for (int i = 0; i < names.n; i++) {
@@ -208,11 +246,8 @@ static int vol_ls(int argc, char **argv)
 			puts(n);
 			continue;
 		}
-		int l = vol_lock(n, 0);
-		if (l >= 0)
-			close(l);
-		printf("%-28s %-8s %8s  %s\n", n, l < 0 ? "in use" : "free",
-		       size_text(own_bytes(vol_file(n, "disk.ext4"))), volume_users(n));
+		printf("%-28s %-8s %8s  %s\n", n, volume_free(n) ? "free" : "in use",
+		       size_text(volume_room(n)), volume_users(n));
 	}
 	return 0;
 }
@@ -230,15 +265,8 @@ static int vol_rm(int argc, char **argv)
 			fail("volume %s belongs to the environment %s (linoxs rm it first)", argv[i], users);
 	}
 	for (int i = 0; i < argc; i++) {
-		int l = vol_lock(argv[i], 1000);
-		if (l < 0)
-			fail("volume %s is in use", argv[i]);
-		/* Out of sight first, so that no run can find half of it. */
-		char *old = xasprintf("%s/volumes/.old-%d-%d", home(), (int)getpid(), i);
-		if (rename(vol_file(argv[i], ""), old))
-			fail("volume %s: %s", argv[i], strerror(errno));
-		remove_files(old);
-		close(l);
+		if (volume_remove(argv[i]))
+			return 1;
 		puts(argv[i]);
 	}
 	return 0;
@@ -252,5 +280,7 @@ int volume_cmd(int argc, char **argv)
 		return vol_ls(argc - 1, argv + 1);
 	if (argc && (!strcmp(argv[0], "rm") || !strcmp(argv[0], "remove")))
 		return vol_rm(argc - 1, argv + 1);
-	fail("usage: linoxs volume create [--size SIZE] NAME | ls [-q] | rm NAME...");
+	if (argc && !strcmp(argv[0], "prune"))
+		return volume_prune(argc - 1, argv + 1);
+	fail("usage: linoxs volume create [--size SIZE] NAME | ls [-q] | rm NAME... | prune [-a] [-f]");
 }

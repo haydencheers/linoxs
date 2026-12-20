@@ -26,6 +26,8 @@ struct opts {
 	int with_person;	/* for ssh: make that user, if not there */
 	int only_own;		/* cp: started for init's own programs, not for others */
 	struct list labels;
+	struct list expose;
+	int publish_all;	/* -P */
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
 };
@@ -44,6 +46,7 @@ char *read_line(const char *path);
 void read_args(const char *path, struct list *l);
 const char *exe_dir(void);
 char *image_dir(const char *image);
+void ports_of_image(struct opts *o, const char *dir);	/* -P: into O's ports */
 
 /* Parse options from V; returns the index of the first other word. */
 int parse(struct opts *o, int argc, char **argv);
@@ -64,6 +67,8 @@ void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((nore
 /* settings.c */
 void setting(struct opts *o, const char *name, const char *value);
 void put_settings(struct buf *cmd, const struct opts *o);
+
+void image_ports(const char *id, struct list *l);	/* inspect.c */
 
 /* health.c */
 void health_option(struct opts *o, const char *name, const char *value);
@@ -112,7 +117,18 @@ int container_create(struct opts *o, int argc, char **argv);
 extern const char *inspect_type;	/* inspect.c: what `linoxs volume inspect` says */
 int docker_word(int argc, char **argv);	/* -1: not one of them */
 
+/* upkeep.c */
+int cpu_count(const char *s);			/* linoxs.c */
+int image_prune(int argc, char **argv);
+int volume_prune(int argc, char **argv);
+int system_cmd(int argc, char **argv);
+int version(int argc, char **argv);
+
 /* volume.c */
+void volume_names(struct list *names);
+long long volume_room(const char *name);
+int volume_free(const char *name);		/* does nobody use it now? */
+int volume_remove(const char *name);
 struct locks { int fd[16], n; };
 int is_named(const char *vol);
 void volume_make(const char *name, const char *size);

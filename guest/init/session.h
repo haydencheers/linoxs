@@ -61,6 +61,7 @@ enum {
 	S_WAIT,		/* client -> keeper: send S_EXIT when the container ends */
 	S_MEMORY,	/* client -> keeper: asks for a descriptor of the machine's
 			 * memory; the answer, with it or not, carries it */
+	S_PAUSE,	/* client -> keeper, and back when done. arg: 1, or 0: go on */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */

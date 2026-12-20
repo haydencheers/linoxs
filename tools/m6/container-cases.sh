@@ -198,6 +198,45 @@ $D volume create vins >/dev/null
 c $D volume inspect -f '{{.Name}} {{.Driver}} {{.Scope}}' vins
 c $D volume inspect nosuch1
 c $D volume rm vins
+# --- pause, update, published ports
+$D run -d --name pa1 -m 128m --expose 81 --expose 82/udp $A sh -c 'i=0; while :; do i=$((i+1)); echo $i >/n; sleep 0.05; done' >/dev/null
+sleep 0.5
+c $D unpause pa1
+c $D pause pa1
+c $D pause pa1
+s '$D ps --filter name=pa1 --format "{{.Status}} {{.State}}" | sed "s/^Up .* (/Up (/"'
+c $D ps --filter status=paused --format '{{.Names}}'
+c $D ps --filter status=running --filter name=pa1 --format '{{.Names}}'
+c $D inspect -f '{{.State.Status}} {{.State.Paused}} {{.State.Running}}' pa1
+c $D inspect -f '{{json .Config.ExposedPorts}}' pa1
+c $D exec pa1 true
+c $D start pa1
+c $D rm pa1
+c $D unpause pa1
+s 'a=$($D exec pa1 cat /n); sleep 0.5; b=$($D exec pa1 cat /n); [ "$b" -gt "$a" ] && echo goes on'
+c $D pause pa1
+c $D stop -t 1 pa1
+s '$D ps -a --filter name=pa1 --format "{{.State}}"'
+c $D pause pa1
+c $D pause nosuch1
+c $D start pa1
+c $D pause pa1
+c $D kill pa1
+c $D wait pa1
+c $D update
+c $D update pa1
+c $D update -m 3m pa1
+c $D update --cpus x pa1
+c $D update --cpus 2 nosuch1
+# docker in linoxs adds a remark on the kernel it runs on
+s '$D update --memory 256m --cpus 2 pa1 | grep -v "Your kernel"'
+c $D inspect -f '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' pa1
+c $D start pa1
+c $D rm -f pa1
+$D run -d --name pb1 -P --expose 81 --expose 83 -p 18394:83 $A sleep 100 >/dev/null
+s '$D port pb1 | sed "s/ -> .*:/ /; s/ [3-6][0-9]*/ N/" | sort -u'
+c $D rm -f pb1
+c $D volume prune -f
 # --- health checks, stats
 H='{{.State.Health.Status}} {{.State.Health.FailingStreak}}'
 until_health() { i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "$2" ]; do sleep 0.05; i=$((i+1)); done; echo "$1 is $2"; }

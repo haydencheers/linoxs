@@ -388,6 +388,11 @@ void pass_fd(int s, int fd)
 	sendmsg(s, &m, 0);
 }
 
+static int as_it_is(int ms)
+{
+	return ms;
+}
+
 static void keeper(const char *name, int listener, const struct opts *o, struct buf *cmd)
 {
 	int to[2], from[2], mem[2], memory = -1, big = SES_WINDOW;
@@ -427,7 +432,10 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	nonblock(listener);
 
 	long long began = now_ms(), kill_at = 0;
+	unlink(file_of(name, "paused"));	/* the last one was killed */
 	health_load(name, o);
+	int paused = 0;
+	char *paused_file = file_of(name, "paused");
 	int ready = 0, keep = 0, programs = 0, used = 0, stopping = 0, gone = 0;
 	uint32_t grace = 0;	/* S_SHUTDOWN's arg */
 	uint32_t next_id = 1;
@@ -438,6 +446,12 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		int idle = !programs && !keep && (used || now_ms() - began > 30000);
 		if (idle && !stopping)
 			stopping = 1;
+		if (paused && (stopping || paused > 1)) {	/* to end, it must run */
+			paused = 0;
+			unlink(paused_file);
+			kill(vm, SIGCONT);
+			health_resumed();
+		}
 		if (stopping == 1) {
 			/* From here a new `run` waits for the lock and starts
 			 * the environment afresh. */
@@ -453,7 +467,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			mainp.kill_at = 0;
 			put_frame(&out, mainp.id, S_SIGNAL, SIGKILL | SES_ONE, NULL, 0);
 		}
-		if (!stopping && health_turn(&out, &next_id))
+		if (!stopping && !paused && health_turn(&out, &next_id))
 			programs++;
 		if (kill_at && now_ms() > kill_at) {
 			fprintf(stderr, "linoxs: the guest did not shut down; killed\n");
@@ -472,7 +486,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			pf[np++] = (struct pollfd){ .fd = ev ? c->fd : -1, .events = ev };
 		}
 		int polled = nclients;
-		if (poll(pf, (nfds_t)np, health_wait(mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
+		if (poll(pf, (nfds_t)np, (paused ? as_it_is : health_wait)(mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
 				mainp.kill_at - now_ms() < 500 ? mainp.kill_at - now_ms() : 500 : 0) :
 			 kill_at || !used ? 500 : -1)) < 0)
 			continue;
@@ -603,6 +617,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 						put_frame(&c->out, 0, S_READY, 0, NULL, 0);
 					break;
 				case S_STOP: {
+					paused *= 2;
 					struct ses_stop how = { 0 };
 					if (f.len == sizeof(how))
 						memcpy(&how, p, sizeof(how));
@@ -623,6 +638,25 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					}
 					break;
 				}
+				case S_PAUSE:
+					if (stopping || !ready)
+						break;
+					if (f.arg && !paused) {
+						FILE *pf_ = fopen(paused_file, "w");
+						if (pf_) {
+							fprintf(pf_, "%d\n", (int)vm);
+							fclose(pf_);
+						}
+						kill(vm, SIGSTOP);
+						paused = 1;
+					} else if (!f.arg && paused) {
+						paused = 0;
+						unlink(paused_file);
+						kill(vm, SIGCONT);
+						health_resumed();
+					}
+					put_frame(&c->out, 0, S_PAUSE, f.arg, NULL, 0);
+					break;
 				case S_MEMORY:
 					if (memory < 0) {	/* it may only just be starting */
 						struct pollfd w = { .fd = mem[0], .events = POLLIN };
@@ -639,6 +673,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					break;
 				}
 				case S_DATA: case S_EOF: case S_WINDOW: case S_SIGNAL: case S_SIZE:
+					if (f.type == S_SIGNAL && f.arg == 9)
+						paused *= 2;
 					if (f.type == S_SIGNAL && mainp.running && (!c->id || c->id == mainp.id)) {
 						put_frame(&out, mainp.id, S_SIGNAL, f.arg | SES_ONE, NULL, 0);
 						break;
@@ -712,6 +748,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			put_state(name, &mainp.st);
 	}
 	unlink(file_of(name, "ports"));
+	unlink(paused_file);
 	char text[4096] = "";
 	if (!ready) {
 		FILE *l = fopen(file_of(name, "log"), "r");
@@ -1183,6 +1220,8 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 		add(&args, argv[i]);
 	if (!args.n)
 		fail("no program given, and the image has no command");
+	if (is_paused(name))
+		fail("%s is paused: linoxs unpause %s first", name, name);
 
 	env_set(&envv, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "");
 	if (tty)
@@ -1618,6 +1657,7 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		copy_file(xasprintf("%s/%s", img, conf[i]), xasprintf("%s/%s", tmp, conf[i]));
 
 	if (container) {
+		ports_of_image(o, img);
 		health_make(tmp, strrchr(img, '/') ? strrchr(img, '/') + 1 : img, o);
 		copy_file(xasprintf("%s/stopsignal", img), xasprintf("%s/stopsignal", tmp));
 		if (entrypoint)
@@ -1649,6 +1689,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		save(f, "--add-host", o->hosts.v[i]);
 	for (int i = 0; i < o->labels.n; i++)
 		save(f, "--label", o->labels.v[i]);
+	for (int i = 0; i < o->expose.n; i++)
+		save(f, "--expose", o->expose.v[i]);
 	if (o->hostname)
 		save(f, "--hostname", o->hostname);
 	if (o->user)
@@ -1890,6 +1932,8 @@ int env_ls(int argc, char **argv)
 
 		if (env_info(n, &inf)) {
 			status = xasprintf("running, %d program%s", inf.programs, inf.programs == 1 ? "" : "s");
+			if (is_paused(n))
+				status = "paused";
 			if (!proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru))
 				mem = size_text((long long)ru.ri_phys_footprint);
 		}

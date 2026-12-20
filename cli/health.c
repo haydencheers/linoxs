@@ -327,6 +327,17 @@ int health_turn(struct buf *out, uint32_t *next_id)
 	return 1;
 }
 
+/* After a pause: as if that time had not passed. */
+void health_resumed(void)
+{
+	if (!h.runs)
+		return;
+	if (h.id)
+		h.deadline = now_ms() + h.timeout;
+	else
+		plan();
+}
+
 /* A frame from the guest: is it the check's? The keeper has acknowledged its
  * output, and counts programs. */
 void health_frame(const struct ses_frame *f, const char *p)

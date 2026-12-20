@@ -428,6 +428,9 @@ static int start(int argc, char **argv)
 		if (!name) {
 			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
 			bad = 1;
+		} else if (is_paused(name)) {
+			fprintf(stderr, "linoxs: %s is paused: linoxs unpause %s\n", name, name);
+			bad = 1;
 		} else if (!is_container(name)) {
 			if (attach || in)
 				fail("%s is an environment, with no main program to attach to", name);
@@ -714,9 +717,27 @@ static int rename_(int argc, char **argv)
 	return 0;
 }
 
+long long containers_pruned(void)
+{
+	int n, any = 0;
+	long long freed = 0;
+	struct con *c = containers(&n);
+
+	for (int i = 0; i < n; i++) {
+		long long own = own_bytes(file_of(c[i].name, "disk.ext4"));
+		if (c[i].up || delete(c[i].name, 0))
+			continue;
+		if (!any++)
+			puts("Deleted Containers:");
+		puts(c[i].id);
+		freed += own;
+	}
+	return freed;
+}
+
 static int prune(int argc, char **argv)
 {
-	int force = 0, n, any = 0;
+	int force = 0;
 	const struct word_opt t[] = { { "force", 'f', &force, 0, 0 }, { 0 } };
 
 	if (word_options(argc, argv, t, "container prune [-f]").n)
@@ -729,14 +750,7 @@ static int prune(int argc, char **argv)
 		if (!fgets(a, sizeof(a), stdin) || (a[0] != 'y' && a[0] != 'Y'))
 			return 0;
 	}
-	struct con *c = containers(&n);
-	for (int i = 0; i < n; i++) {
-		if (c[i].up || delete(c[i].name, 0))
-			continue;
-		if (!any++)
-			puts("Deleted Containers:");
-		puts(c[i].id);
-	}
+	printf("Total reclaimed space: %s\n", room_text(containers_pruned()));
 	return 0;
 }
 
@@ -775,13 +789,15 @@ static const char *span(long long ms)
 
 static const char *state_word(const struct con *c)
 {
-	return c->up && c->st.started && !c->st.finished ? "running" : c->st.started ? "exited" : "created";
+	return c->up && c->st.started && !c->st.finished ? is_paused(c->name) ? "paused" : "running" : c->st.started ? "exited" : "created";
 }
 
 static const char *status_text(const struct con *c)
 {
 	const char *w = state_word(c);
 
+	if (*w == 'p')
+		return xasprintf("Up %s (Paused)", span(wall_ms() - c->st.started));
 	if (*w == 'r') {
 		const char *h = health_word(c->name);
 		return xasprintf(!h ? "Up %s" : *h == 's' ? "Up %s (health: %s)" : "Up %s (%s)",
@@ -1044,7 +1060,7 @@ static int ps(int argc, char **argv)
 			}
 		}
 		if (!ok || (status_asked && !status_ok) || (health_asked && !health_ok) ||
-		    (!all && !most && strcmp(state_word(&c[i]), "running")))
+		    (!all && !most && strcmp(state_word(&c[i]), "running") && strcmp(state_word(&c[i]), "paused")))
 			continue;
 		add(&lines, fill_in(f, fields, field_of, &c[i], full));
 		shown++;
@@ -1183,7 +1199,8 @@ int docker_word(int argc, char **argv)
 	static const struct { const char *word; int (*f)(int, char **); } t[] = {
 		{ "start", start }, { "stop", stop }, { "rm", rm }, { "ps", ps }, { "logs", logs },
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
-		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "stats", container_stats }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
+		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "stats", container_stats },
+		{ "pause", container_pause }, { "unpause", container_unpause }, { "update", container_update }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
 	};
 
 	for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++)

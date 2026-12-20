@@ -92,6 +92,9 @@ check "--rm: gone after its VM is killed" "$(ls "$LINOXS_HOME/envs" | xargs)" "$
 L run -d --rm --name x2 alpine:3 sleep 300 >/dev/null; L run -d --name x3 alpine:3 sleep 300 >/dev/null
 kill -9 $(keeper x2) $(keeper x3); wait_for sh -c "[ -z \"\$(ps -axo command= | grep -E 'envs/x[23]/disk' | grep -v grep)\" ]"
 check "--rm: gone after linoxs itself is killed; without, kept" "$(L ps -a --format '{{.Names}} {{.Status}}') $(ls "$LINOXS_HOME/envs" | xargs)" "x3 Exited (255) $E x3"
+L run -d --name x5 alpine:3 sleep 300 >/dev/null; L pause x5 >/dev/null; kill -9 $(keeper x5)
+check "killed while a container is paused: it starts again" "$(L start x5) $(L ps --format '{{.Names}} {{.State}}')" "x5 x5 running"
+L rm -f x5 >/dev/null
 check "and that one starts again" "$(L start x3; L ps --format '{{.Names}}'; L rm -f x3)" "x3
 x3
 x3"

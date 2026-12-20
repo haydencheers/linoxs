@@ -22,10 +22,10 @@ enum {
 	O_PUBLISH, O_IMAGE, O_DISK, O_ROOT, O_MEM, O_CPUS, O_SIZE, O_MOUNT,
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
-	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH,
+	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH, O_EXPOSE,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
-	O_INTERACTIVE, O_TTY, O_NO_HEALTH,
+	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL,
 };
 
 static const struct {
@@ -66,6 +66,7 @@ static const struct {
 	{ "ulimit", 0, O_SETTING }, { "umask", 0, O_SETTING },
 	{ "read-only", 0, O_READ_ONLY },
 	{ "label", 'l', O_LABEL },
+	{ "expose", 0, O_EXPOSE }, { "publish-all", 'P', O_PUBLISH_ALL },
 	{ "health-cmd", 0, O_HEALTH }, { "health-interval", 0, O_HEALTH },
 	{ "health-retries", 0, O_HEALTH }, { "health-start-interval", 0, O_HEALTH },
 	{ "health-start-period", 0, O_HEALTH }, { "health-timeout", 0, O_HEALTH },
@@ -80,6 +81,8 @@ static void set(struct opts *o, int k, const char *v)
 	switch (table[k].what) {
 	case O_VOLUME: add(&o->vols, v); break;
 	case O_LABEL: add(&o->labels, v); break;
+	case O_EXPOSE: add(&o->expose, v); break;
+	case O_PUBLISH_ALL: o->publish_all = 1; break;
 	case O_HEALTH: case O_NO_HEALTH: health_option(o, table[k].name, v ? v : ""); break;
 	case O_ENV: add(&o->env, v); break;
 	case O_ENV_FILE: add(&o->env_files, v); break;
@@ -361,6 +364,34 @@ static int ports_at(char **s, int *from, int *to)
 	*from = (int)a;
 	*to = (int)b;
 	return a >= 1 && b <= 65535 && a <= b;
+}
+
+/* -P: every port that the image or --expose names, each at a free one here */
+void ports_of_image(struct opts *o, const char *dir)
+{
+	struct list all = { 0 };
+
+	if (!o->publish_all)
+		return;
+	image_ports(strrchr(dir, '/') ? strrchr(dir, '/') + 1 : dir, &all);
+	for (int i = 0; i < o->expose.n; i++)
+		add(&all, o->expose.v[i]);
+	for (int i = 0; i < all.n; i++) {
+		size_t n = strcspn(all.v[i], "/");
+		int given = 0;
+
+		if (all.v[i][n] && strcmp(all.v[i] + n, "/tcp")) {
+			fprintf(stderr, "linoxs: -P: port %s is not published: UDP needs -p PORT:%s\n", all.v[i], all.v[i]);
+			continue;
+		}
+		for (int k = 0; k < o->ports.n; k++) {		/* -p, or twice */
+			const char *p = strrchr(o->ports.v[k], ':');
+			p = p ? p + 1 : o->ports.v[k];
+			given |= strcspn(p, "/") == n && !strncmp(p, all.v[i], n);
+		}
+		if (!given)
+			add(&o->ports, xasprintf("%.*s", (int)n, all.v[i]));
+	}
 }
 
 const char *ports_file;		/* where publish() writes what it did */

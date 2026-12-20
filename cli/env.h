@@ -65,7 +65,15 @@ int env_info(const char *name, struct ses_info *inf);	/* 0: it does not run */
 char *fill_in(const char *format, const char *const (*heads)[2],
 	      const char *(*value)(const void *of, size_t field, int full), const void *of, int full);
 void columns(const struct list *lines);
+/* upkeep.c */
+int is_paused(const char *name);
+int container_pause(int argc, char **argv);
+int container_unpause(int argc, char **argv);
+int container_update(int argc, char **argv);
+const char *room_text(long long n);
+long long containers_pruned(void);		/* container.c; bytes */
 /* health.c */
+void health_resumed(void);
 void health_make(const char *dir, const char *image_id, const struct opts *o);
 struct js *health_config(const char *name);
 struct js *health_state(const char *name);
@@ -79,6 +87,9 @@ int health_turn(struct buf *out, uint32_t *next_id);
 void health_frame(const struct ses_frame *f, const char *p);
 /* inspect.c */
 struct js *image_config(const char *id);	/* its sha256 */
+/* A file of the store's refs: the image's ID, or NULL; *REF: its name */
+const char *image_named(const char *file, const char **ref);
+const char *env_image(const char *name);	/* the ID of what it was made of */
 char *read_file(const char *path);		/* or NULL */
 void time_text(long long ms, char s[64]);
 int inspect(int argc, char **argv);		/* inspect.c */

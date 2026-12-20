@@ -99,7 +99,7 @@ static void listen_to(struct row *r, int once)
 	r->fd = -1;
 	r->child = 0;
 	r->share = -1;
-	if (!env_info(r->name, &inf))
+	if (is_paused(r->name) || !env_info(r->name, &inf))
 		return;
 	r->vm = inf.vm_pid;
 	if (pipe(p))

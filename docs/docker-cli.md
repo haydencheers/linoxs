@@ -44,25 +44,27 @@ A row covers all options of its command, unless a section below lists them.
 | `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
 | `rename` | differs | Only while it is stopped |
-| `update` | to do | Memory and CPUs of an environment, at its next start |
+| `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. Environments too |
 | `export` | to do | With D.5, backup of an environment |
 | `diff` | to do | |
-| `pause`, `unpause` | to do | |
+| `pause`, `unpause` | same | The whole machine is held, and takes no CPU. `stop` and SIGKILL let it go on first, as docker's do. Environments too |
 | `images` | differs | Below; other columns |
 | `pull` | same | Below |
 | `load` | differs | Below; takes a file and a name |
 | `rmi` | differs | Below; also removes layers nothing uses |
 | `login`, `logout` | same | Below; the password goes to the macOS keychain |
-| `push`, `tag`, `save` | to do | |
+| `tag` | same | By name, not by ID |
+| `push`, `save` | to do | |
 | `history` | to do | |
 | `container prune` | same | Never environments made with `create NAME --image` |
-| `image prune` | to do | |
+| `image prune` | same | Below. An image without a name goes at once here, so without `--all` there is little to delete |
 | `volume create`, `volume ls`, `volume rm` | same | Below |
 | `volume inspect` | same | Below. `Mountpoint` is the volume's disk, a file on the Mac |
-| `volume prune` | to do | |
+| `volume prune` | same | Below. All volumes here have names, so only `--all` deletes any. Those of a container or environment stay, running or not |
 | `volume update` | no | Swarm |
-| `version`, `info`, `system info` | to do | |
-| `system df`, `system prune` | to do | |
+| `version` | differs | linoxs's own, one line |
+| `info`, `system info` | to do | |
+| `system df`, `system prune` | differs | Below. `df` lists environments in a row of their own; nothing prunes them. Sizes are what is not shared with other disks on the Mac |
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | to do | With D.4 |
@@ -103,7 +105,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--domainname` | same | |
 | `--entrypoint` | same | |
 | `--env`, `--env-file` | same | |
-| `--expose` | to do | Only informs; needed by `--publish-all` |
+| `--expose` | same | |
 | `--gpus` | no | B.3c |
 | `--group-add` | same | |
 | `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--no-healthcheck` | same | Containers only; a one-off run has nobody to tell |
@@ -126,7 +128,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--platform` | same | `linux/arm64` only; others are refused |
 | `--privileged` | differs | Ignored: always so, within the run's own machine |
 | `--publish` | same | |
-| `--publish-all` | to do | |
+| `--publish-all` | differs | `-P`. TCP only: a UDP port needs `-p`, with the port on the Mac |
 | `--pull` | differs | `missing`; others are refused |
 | `--quiet` | differs | Ignored: the progress lines stay |
 | `--read-only` | same | |
@@ -169,6 +171,11 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
 | `cp` | `--archive`, `--follow-link`, `--quiet` | | |
 | `stats` | `--all`, `--format`, `--no-stream`, `--no-trunc` | | |
+| `update` | `--cpus`, `--memory` | `--cpu-period`, `--cpu-quota` | `--blkio-weight`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--memory-reservation`, `--memory-swap`, `--pids-limit`, `--restart` |
+| `image prune` | `--all`, `--force` | `--filter` | |
+| `volume prune` | `--all`, `--force` | `--filter` | |
+| `system df` | | `--format`, `--verbose` | |
+| `system prune` | `--all`, `--force`, `--volumes` | `--filter` | |
 | `start` | `--attach`, `--interactive` | `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
 | `stop` | `--signal`, `--timeout` | | |
 | `restart` | `--signal`, `--timeout` | | |

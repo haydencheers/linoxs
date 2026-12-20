@@ -670,7 +670,7 @@ struct Main {
                 return note(try Logins.remove(reg) ? "logged out of \(reg)" : "not logged in to \(reg)")
             }
             let store = try Store()
-            try store.lock(exclusive: a.first == "rm")
+            try store.lock(exclusive: a.first == "rm" || a.first == "gc")
             switch (a.first, a.count) {
             case ("resolve", 2):
                 let r = try Reference(a[1])
@@ -688,12 +688,18 @@ struct Main {
                 let r = try Reference(a[2])
                 _ = try await store.load(a[1], as: r)
                 note("loaded \(r.short)")
+            case ("gc", 1):
+                try store.remove([])
+            case ("tag", 3):
+                let from = try Reference(a[1]), to = try Reference(a[2])
+                guard store.lookup(from) != nil else { throw fail("\(from.short): not in the store") }
+                try Data(contentsOf: store.refFile(from)).write(to: store.refFile(to), options: .atomic)
             case ("rm", 2...):
                 try store.remove(Array(a.dropFirst()))
             case ("list", 1):
                 try store.list()
             default:
-                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | rm REF... | login | logout")
+                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | tag REF NEW | rm REF... | gc | login | logout")
             }
         } catch let e as Failure {
             note(e.text)

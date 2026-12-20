@@ -77,7 +77,11 @@ static const char *usage_text =
 	"                                into it; also if it is stopped\n"
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
-	"              stats        (linoxs stats shows all that run)\n"
+	"              pause, unpause, stats        (linoxs stats shows all that run)\n"
+	"       linoxs update [-m SIZE] [--cpus N] NAME...   from its next start\n"
+	"       linoxs system df         what takes room on the Mac\n"
+	"       linoxs system prune, image prune, volume prune   delete what nothing uses\n"
+	"       linoxs tag IMAGE NAME    another name for an image\n"
 	"       linoxs container prune   delete those that have stopped\n"
 	"\n"
 	"Images\n"
@@ -147,6 +151,8 @@ static const char *usage_text =
 	"                                0.0.0.0 = all) to port GUEST inside; both\n"
 	"                                can be ranges, 8000-8010. Without HOST: a\n"
 	"                                free port\n"
+	"  -P, --publish-all             each TCP port that the image names, at a\n"
+	"                                free port of the Mac (linoxs port NAME)\n"
 	"      --no-net, --network none  no network (default: outbound access\n"
 	"                                through a userspace NAT, linoxs-net)\n"
 	"  -m, --mem SIZE                guest memory (default 512M; 2G for an\n"
@@ -423,7 +429,7 @@ char *image_dir(const char *image)
 }
 
 /* --cpus N. Docker takes shares of a CPU too ("1.5"): the next whole one. */
-static int cpu_count(const char *s)
+int cpu_count(const char *s)
 {
 	int n = 0, cores = 0;
 	size_t len = sizeof(n);
@@ -672,6 +678,7 @@ static int run(int argc, char **argv)
 		if (root || disk)
 			fail("--image cannot be used with --root or --disk");
 		conf = image_dir(image);
+		ports_of_image(&o, conf);
 		no_cwd = 1;
 	}
 
@@ -843,7 +850,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
-		{ "volume", volume_cmd },
+		{ "volume", volume_cmd }, { "system", system_cmd }, { "version", version },
 	};
 	/* docker's long forms */
 	if (argc >= 3 && !strcmp(argv[2], "inspect") && (!strcmp(argv[1], "container") ||
@@ -864,6 +871,8 @@ int main(int argc, char **argv)
 		argc--;
 		if (!strcmp(argv[1], "ls") || !strcmp(argv[1], "list"))
 			argv[1] = "images";
+		else if (!strcmp(argv[1], "prune"))
+			return fail_status = 1, image_prune(argc - 2, argv + 2);
 		else if (!strcmp(argv[1], "rm"))
 			argv[1] = "rmi";
 	}
@@ -889,7 +898,7 @@ int main(int argc, char **argv)
 	}
 	if (argc >= 2 && (!strcmp(argv[1], "pull") || !strcmp(argv[1], "load") ||
 			  !strcmp(argv[1], "images") || !strcmp(argv[1], "rmi") ||
-			  !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
+			  !strcmp(argv[1], "tag") || !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
 		char *helper = xasprintf("%s/linoxs-image", exe_dir());
 		if (!strcmp(argv[1], "images"))
 			argv[1] = "list";

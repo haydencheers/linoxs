@@ -168,6 +168,23 @@ static struct js *image(const char *w)
 	return o;
 }
 
+void image_ports(const char *id, struct list *l)
+{
+	struct js *x = js_get(js_get(image_config(id), "config"), "ExposedPorts");
+
+	for (int i = 0; x && i < x->n; i++)
+		add(l, x->v[i]->key);
+}
+
+const char *image_named(const char *file, const char **ref)
+{
+	struct list tags = { 0 };
+	char *name = decoded(file), *id = find_image(name, &tags);
+
+	*ref = short_name(name);
+	return id;
+}
+
 /* ---- volumes ---- */
 
 static struct js *volume(const char *w)
@@ -283,6 +300,22 @@ static struct js *args_of(const char *path, struct list *all)
 	return js_list(&l);
 }
 
+/* The image, as it was when this was made */
+const char *env_image(const char *name)
+{
+	char *img_name = read_line(file_of(name, "image")), line[256];
+	const char *img = NULL;
+	FILE *f = fopen(file_of(name, "image"), "r");
+
+	if (f && fgets(line, sizeof(line), f) && fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\n")] = 0;
+		img = strdup(line);
+	}
+	if (f)
+		fclose(f);
+	return img || !img_name ? img : find_image(img_name, NULL);
+}
+
 static struct js *or_unset(struct js *x)
 {
 	if (!x) {
@@ -314,22 +347,14 @@ static struct js *container(const char *w)
 	saved_options(name, &o);
 	int up = is_up(name);		/* before its state */
 	struct state st = get_state(name);
-	const char *state = con ? up && st.started && !st.finished ? "running" : st.started ? "exited" : "created" :
+	int paused = up && is_paused(name);
+	const char *state = paused ? "paused" : con ? up && st.started && !st.finished ? "running" : st.started ? "exited" : "created" :
 		up ? "running" : "exited";
 	if (con && !strcmp(state, "exited") && !st.finished)
 		st.status = 255;	/* linoxs or the Mac went down with it */
 
-	/* the image, as it was when this was made */
-	char *img_name = read_line(file_of(name, "image")), *img = NULL, line[256];
-	f = fopen(file_of(name, "image"), "r");
-	if (f && fgets(line, sizeof(line), f) && fgets(line, sizeof(line), f)) {
-		line[strcspn(line, "\n")] = 0;
-		img = strdup(line);
-	}
-	if (f)
-		fclose(f);
-	if (!img && img_name)
-		img = find_image(img_name, NULL);
+	char *img_name = read_line(file_of(name, "image"));
+	const char *img = env_image(name);
 	struct js *run = js_get(image_config(img), "config");
 
 	struct js *c = js_obj(), *s = js_obj(), *h = js_obj(), *k = js_obj(), *net = js_obj(), *x;
@@ -344,8 +369,8 @@ static struct js *container(const char *w)
 	js_set(c, "Args", rest.n ? js_list(&rest) : js_arr());
 
 	js_set(s, "Status", js_str(state));
-	js_set(s, "Running", js_bool(!strcmp(state, "running")));
-	js_set(s, "Paused", js_bool(0));
+	js_set(s, "Running", js_bool(paused || !strcmp(state, "running")));
+	js_set(s, "Paused", js_bool(paused));
 	js_set(s, "Restarting", js_bool(0));
 	js_set(s, "Dead", js_bool(0));
 	js_set(s, "ExitCode", js_num(st.status));
@@ -353,7 +378,7 @@ static struct js *container(const char *w)
 	js_set(s, "StartedAt", when(st.started));
 	js_set(s, "FinishedAt", when(st.finished));
 	struct js *health = health_state(name);
-	if (health && strcmp(state, "running"))		/* also if its keeper was killed */
+	if (health && !paused && strcmp(state, "running"))		/* also if its keeper was killed */
 		js_set(health, "Status", js_str("unhealthy"));
 	js_set(s, "Health", or_unset(health));
 	js_set(c, "State", s);
@@ -381,6 +406,8 @@ static struct js *container(const char *w)
 		js_set(exposed, x->v[i]->key, js_obj());
 		js_set(open, x->v[i]->key, js_null());
 	}
+	for (int i = 0; i < o.expose.n; i++)
+		js_set(exposed, strchr(o.expose.v[i], '/') ? o.expose.v[i] : xasprintf("%s/tcp", o.expose.v[i]), js_obj());
 	for (int i = 0; i < o.ports.n; i++) {
 		const char *ip, *host, *guest = port_spec(o.ports.v[i], &ip, &host);
 		js_set(asked, guest, binding(ip, host));

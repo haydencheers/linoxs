@@ -16,6 +16,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -39,6 +40,7 @@ struct session {
 	int hold;		/* -1, or: with it open, logind's session lasts */
 	int report;		/* -1, or: closed by exec, or says why not */
 	long long exit_ms;
+	int links;		/* SES_LINKS */
 };
 
 static struct session *ses[MAX_SESSIONS];
@@ -116,6 +118,58 @@ static char **push(char **v, int *n, char *s)
 	return v;
 }
 
+/*
+ * Links from programs without a window ($BROWSER): a pipe that all may write to,
+ * and a program that does. They go to the latest client that takes them, not to
+ * the one that the program began with: under tmux that may have gone long ago.
+ */
+#define LINKS "/dev/linoxs"
+static int links_fd = -1;
+
+static void make_links(void)
+{
+	static const char prog[] = "#!/bin/sh\nfor u; do\n"
+		"\t[ ${#u} -le 4000 ] && printf '%s\\n' \"$u\" >" LINKS "/links || exit 1\ndone\n";
+
+	if (links_fd >= 0)
+		return;
+	mkdir(LINKS, 0755);
+	chmod(LINKS, 0755);
+	if (mkfifo(LINKS "/links", 0622) && errno != EEXIST)
+		return;
+	chmod(LINKS "/links", 0622);
+	int fd = open(LINKS "/open-on-mac", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
+	if (fd < 0)
+		return;
+	int bad = write(fd, prog, sizeof(prog) - 1) != (ssize_t)sizeof(prog) - 1 || fchmod(fd, 0755);
+	close(fd);
+	if (!bad)
+		links_fd = open(LINKS "/links", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+}
+
+static void read_links(void)
+{
+	static char b[8192];
+	static size_t n;
+	ssize_t r = read(links_fd, b + n, sizeof(b) - n);
+	struct session *to = NULL;
+
+	if (r <= 0)
+		return;
+	n += (size_t)r;
+	for (int i = 0; i < MAX_SESSIONS; i++)
+		if (ses[i] && ses[i]->links && (!to || ses[i]->id > to->id))
+			to = ses[i];
+	for (char *e; (e = memchr(b, '\n', n)); ) {
+		if (to && e != b)
+			send_frame(to->id, S_LINK, 0, b, (uint32_t)(e - b));
+		n -= (size_t)(e + 1 - b);
+		memmove(b, e + 1, n);
+	}
+	if (n == sizeof(b))
+		n = 0;
+}
+
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
 	char **argv = NULL, **env = NULL, *user = "", *cwd = "", *person = NULL;
@@ -168,6 +222,14 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		ours[i] = pp[i ? 0 : 1];
 	}
 
+	if (!why && (flags & SES_LINKS)) {
+		int set = 0;
+		make_links();
+		for (int i = 0; i < ne; i++)
+			set |= !strncmp(env[i], "BROWSER=", 8);
+		if (links_fd >= 0 && !set)
+			env = push(env, &ne, "BROWSER=" LINKS "/open-on-mac");
+	}
 	if (!why && (flags & SES_REPORT) && pipe2(rep, O_CLOEXEC))
 		why = "cannot make a pipe";
 	if (!why && sysd.state == SYSD_UP && !(flags & (SES_OWN | SES_APPS | SES_NO_LOGIN)) &&
@@ -235,6 +297,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 	s->id = id;
 	s->pid = pid;
 	s->tty = !!(flags & SES_TTY);
+	s->links = !!(flags & SES_LINKS);
 	s->report = rep[0];
 	s->hold = hold[0];
 	s->credit[1] = s->credit[2] = SES_WINDOW;
@@ -457,7 +520,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[2 + 4 * MAX_SESSIONS];
+	static struct pollfd pf[3 + 4 * MAX_SESSIONS];
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -507,6 +570,8 @@ void serve_sessions(void)
 		}
 		if (sysd.state == SYSD_STARTING)
 			pf[n++] = (struct pollfd){ .fd = sysd.notify, .events = POLLIN };
+		if (links_fd >= 0)
+			pf[n++] = (struct pollfd){ .fd = links_fd, .events = POLLIN };
 		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
 		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
 			shut_down(0);
@@ -542,6 +607,8 @@ void serve_sessions(void)
 		}
 		pf[0].revents = 0;
 		reap();
+		if (links_fd >= 0)	/* now: before a client hears of an end */
+			read_links();
 		for (int i = 0; i < MAX_SESSIONS; i++) {
 			struct session *s = ses[i];
 			if (!s)

@@ -127,7 +127,7 @@ too (decision 0013).
 
 | | Needs in the environment | What it does here |
 |---|---|---|
-| Open a link (`xdg-open`, GLib, Qt, `$BROWSER`) | nothing | Opens on the Mac |
+| Open a link (`xdg-open`, GLib, Qt, `$BROWSER`) | nothing | Opens on the Mac, also from `linoxs shell` |
 | Notifications | nothing | The Mac's |
 | Portals: link, notification | `xdg-desktop-portal-gtk` | The same, through the two above |
 | Portal: choose a file | same | GTK's window, showing Linux's files, not the Mac's own dialog |

@@ -1004,6 +1004,51 @@ static ssize_t detach_keys(char *b, ssize_t n, int *leave)
 }
 
 /*
+ * A link from a program in Linux, for the Mac's browser or mail program. As
+ * window/notify.m's open_link: nothing that starts another program or opens a
+ * file, and no more than 5 in 10 seconds, whatever Linux sends.
+ */
+static void open_link(const char *p, size_t len)
+{
+	static const char *const kinds[] = { "http://", "https://", "mailto:" };
+	static long long times[5];
+	static int at;
+	const char *with = getenv("LINOXS_OPEN");	/* for tests */
+	char url[4097];
+	int ok = 0;
+
+	if (!len || len >= sizeof(url))
+		return;
+	for (size_t i = 0; i < len; i++)
+		if ((unsigned char)p[i] <= ' ' || p[i] == 127)
+			return;
+	memcpy(url, p, len);
+	url[len] = 0;
+	for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
+		ok |= !strncasecmp(url, kinds[i], strlen(kinds[i]));
+	if (!ok || (times[at] && now_ms() - times[at] < 10000))
+		return;
+	times[at] = now_ms();
+	at = (at + 1) % 5;
+
+	pid_t pid = fork(), w;
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDWR);
+		for (int i = 0; i < 3; i++)
+			dup2(null, i);
+		if (fork())		/* nobody waits for it */
+			_exit(0);
+		if (with)
+			execl(with, with, url, (char *)NULL);
+		else
+			execl("/usr/bin/open", "open", "-u", url, (char *)NULL);
+		_exit(127);
+	}
+	while (pid > 0 && (w = waitpid(pid, NULL, 0)) < 0 && errno == EINTR)
+		;
+}
+
+/*
  * Run one program (TYPE S_OPEN) or a container's main one (S_MAIN), with
  * REQUEST from build_request, and return its exit status. FLAGS: SES_*.
  * INPUT: our stdin is for it. -1: it was not started, as the environment was
@@ -1092,6 +1137,8 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 				if (f.type == S_DATA && (f.arg == 1 || f.arg == 2)) {
 					write_out((int)f.arg, p, f.len);
 					put_frame(&out, 0, S_WINDOW, f.arg, &n, sizeof(n));
+				} else if (f.type == S_LINK && (flags & SES_LINKS)) {
+					open_link(p, f.len);
 				} else if (f.type == S_WINDOW && f.len == sizeof(n)) {
 					memcpy(&n, p, sizeof(n));
 					credit += n;
@@ -1281,7 +1328,10 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	if (!started && (given->vols.n || given->systemd || given->ports.n || given->mem || given->no_net || given->set.n))
 		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
-	int status = attend(s, &req, S_OPEN, tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0, 1);
+	uint32_t flags = tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0;
+	if (!is_container(name))	/* those have docker's environment, no more */
+		flags |= SES_LINKS;
+	int status = attend(s, &req, S_OPEN, flags, 1);
 	warn_if_full();
 	apps_follow(name);
 	return status;

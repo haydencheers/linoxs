@@ -163,8 +163,16 @@ Plan S.5. `window/notify.m`, `start_links` in `guest/init/windows.c`.
   directory: what D-Bus has started, such as a portal, outlives the window for
   which it was.
 
-Only for programs started with `linoxs gui` or as an app: in `linoxs shell` there
-is no way to the Mac for either yet.
+Programs without a window (`linoxs shell`, `linoxs run ENVIRONMENT`) reach the Mac's
+browser too, through `$BROWSER`, which is what `xdg-open`, Python's `webbrowser`, npm
+and `gh` use there. It is a small program that writes to a pipe of our process 1
+(`/dev/linoxs`), which hands the link to the latest `linoxs` in a terminal; that
+opens it, under the same two limits. With no such terminal open, the link is
+dropped. A `$BROWSER` of the user's own stays. Not for containers, whose environment
+is docker's, and no notifications: those need a window program.
+
+A page that sends the browser back to a port of the program (as sign-ins do) finds
+it only if that port is published (`-p`).
 
 ## Programs that know only X11
 

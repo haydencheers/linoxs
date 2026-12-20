@@ -54,6 +54,9 @@ distro() { # DISTRO PORT
 	# programs, as without systemd
 	check "a program's input, output and exit status" "$(echo in | L run $E sh -c 'cat; echo err >&2; exit 7' 2>&1; echo $?)" "$(printf 'in\nerr\n7')"
 	check "a program that is not there" "$(R $E nosuch >/dev/null 2>&1; echo $?)" 127
+	printf '#!/bin/sh\necho "$1" >%s/link-%s\n' "$tmp" $1 >"$tmp/opener-$1"; chmod +x "$tmp/opener-$1"
+	check "a link opens on the Mac" "$(LINOXS_OPEN="$tmp/opener-$1" R $E sh -c '$BROWSER https://example.org/'
+		for _ in $(seq 100); do [ -s "$tmp/link-$1" ] && break; sleep 0.1; done; cat "$tmp/link-$1")" https://example.org/
 	"$X" run $E sleep 60 </dev/null & t=$!
 	for _ in $(seq 100); do L top $E | grep -q 'sleep 60' && break; done
 	kill -INT $t; wait $t; check "^C reaches it" "$?" 130
@@ -115,7 +118,7 @@ base fedora fedora:43 'dnf install -y -q systemd sudo postgresql-server nginx; p
 wait
 fuse='command -v bindfs >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends bindfs squashfuse squashfs-tools python3; }'
 "$T" 300 "$X" run systemd-debian sh -c "$fuse" </dev/null >/dev/null 2>&1; L stop systemd-debian >/dev/null 2>&1
-p=$((20000 + $$ % 20000))
+p=$((28000 + $$ % 3900))
 distro debian $p >"$tmp/1" 2>&1 & distro ubuntu $((p + 1)) >"$tmp/2" 2>&1 & distro fedora $((p + 2)) >"$tmp/3" 2>&1 &
 {
 	D=alpine

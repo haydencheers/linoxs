@@ -67,7 +67,7 @@ for i in 1 2 3 4 5 6 7 8; do S $A.linoxs "echo $i" </dev/null & done >"$tmp/par"
 check "eight connections at once" "$(sort "$tmp/par" | xargs)" "1 2 3 4 5 6 7 8"
 
 # What editors do: a server inside that is reached through forwarded ports
-p1=$((20000 + $$ % 10000)); p2=$((p1 + 10000)); p3=$((p1 + 20000))
+p1=$((34000 + $$ % 900)); p2=$((p1 + 1000)); p3=$((p1 + 2000))
 python3 -I -c 'import http.server as h, sys
 class H(h.BaseHTTPRequestHandler):
     def do_GET(s): s.send_response(200); s.end_headers(); s.wfile.write(b"from the Mac\n")

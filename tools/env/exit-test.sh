@@ -15,7 +15,7 @@ B="$root/build/host/linoxs"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-env.XXXXXX")
 E=t-$$-a
 F=t-$$-b
-port=$((20000 + $$ % 10000))
+port=$((32000 + $$ % 1900))
 fails=0
 L() { tools/lib/timeout.pl 90 "$B" "$@"; }
 cleanup() {
@@ -53,6 +53,20 @@ check "create's options are kept; run's come after" \
 check "exit status" "$(L run $E sh -c 'exit 42' </dev/null; echo $?) $(L run $E sh -c 'kill -9 $$' </dev/null; echo $?) $(L run $E nosuch </dev/null 2>/dev/null; echo $?)" "42 137 127"
 check "stdin, stdout and stderr are separate pipes" "$(printf 'one\ntwo\n' | L run $E sh -c 'cat; echo err >&2' 2>"$tmp/e2") $(cat "$tmp/e2")" "one
 two err"
+
+# Links of programs without a window open on the Mac
+printf '#!/bin/sh\necho "$1" >>%s/links\n' "$tmp" >"$tmp/opener"; chmod +x "$tmp/opener"
+K() { LINOXS_OPEN="$tmp/opener" L run "$@" </dev/null 2>&1; }
+K $E python3 -c 'import webbrowser; print(webbrowser.open("https://example.org/a?b=1&c=%20d"))' >/dev/null
+K -u nobody $E sh -c '"$BROWSER" mailto:a@example.org file:///etc/passwd /Applications/Calculator.app "http://x y" -a'
+wait_for sh -c "[ \$(wc -l <$tmp/links) -ge 2 ]"
+check "a link opens on the Mac, and nothing else does" "$(sort "$tmp/links" | xargs)" "https://example.org/a?b=1&c=%20d mailto:a@example.org"
+: >"$tmp/links"
+K $E sh -c 'for i in 1 2 3 4 5 6 7 8; do $BROWSER http://localhost/$i; done' >/dev/null
+wait_for sh -c "[ \$(wc -l <$tmp/links) -ge 5 ]"
+sleep 0.5	# for one too many
+check "no more than 5 links in 10 seconds" "$(wc -l <"$tmp/links" | tr -d ' ')" 5
+check "a \$BROWSER of one's own stays" "$(K -e BROWSER=w3m $E sh -c 'echo $BROWSER')" w3m
 
 # An ordinary user for programs with windows, called and numbered as on the Mac
 me=$(sed 's/:.*//' "$LINOXS_HOME/envs/$E/person")

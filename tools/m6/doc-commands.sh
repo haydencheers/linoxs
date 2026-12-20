@@ -25,7 +25,7 @@ until_() { local p=$1 o i; shift; for i in $(seq 180); do o=$("$@" 2>&1 </dev/nu
 web() { curl -s -m 5 "http://127.0.0.1:$1"; }
 is() { [ "$2" = yes ] && return; echo "$1: $2"; return 1; }
 has() { grep -q -- "$2" <<<"$3" && return; echo "$1: $(tail -3 <<<"$3")"; return 1; }
-P=$((21000 + $$ % 20000))
+P=$((24000 + $$ % 3900))
 
 nginx() {
 	echo mine >index.html

@@ -10,7 +10,7 @@ import importlib
 g = importlib.import_module("guest-streams")
 os.environ.setdefault("LINOXS_HOME", root + "/build/m6/store2")
 image = sys.argv[1] if len(sys.argv) > 1 else "linoxs-perf:1"
-base = 25000 + os.getpid() % 5000 * 4
+base = 40000 + os.getpid() % 1400 * 4
 fails = 0
 
 def result(ok, what):

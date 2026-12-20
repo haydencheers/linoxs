@@ -62,6 +62,8 @@ enum {
 	S_MEMORY,	/* client -> keeper: asks for a descriptor of the machine's
 			 * memory; the answer, with it or not, carries it */
 	S_PAUSE,	/* client -> keeper, and back when done. arg: 1, or 0: go on */
+	S_LINK,		/* init -> client, if SES_LINKS. Payload: a link that a
+			 * program wants opened */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */
@@ -74,6 +76,7 @@ enum {
 #define SES_APPS	128	/* no program: tell of all that have windows */
 #define SES_OWN		256	/* one of init's own programs (own.c) */
 #define SES_NO_LOGIN	512	/* it sees to that itself (sshd) */
+#define SES_LINKS	1024	/* the client opens links: $BROWSER shall lead to it */
 #define SES_WINDOWS	32	/* stdin and stdout are for windows.h, not the program */
 
 /* S_SIGNAL's arg: the signal, and: */

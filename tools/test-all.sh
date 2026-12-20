@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.." || exit 1
 make -s -C host || exit 1		# once, not by several at a time
 L=build/test-all; mkdir -p $L; rm -f $L/*
 S=${LINOXS_HOME:-$PWD/build/m6/store2}
+# Each set takes its ports from a range of its own:
+# flags 20000, images 24000, systemd 28000, env 32000, ssh 34000, m4 37000,
+# net 40000, compose 46000.
 t() { local n=$1; shift; { "$@" >$L/$n 2>&1; echo $? >$L/$n.status; } & }
 t m2 tools/m2/boot-test.sh
 t m3 env NCPUS=4 tools/m3/exit-test.sh

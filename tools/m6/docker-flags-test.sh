@@ -11,7 +11,7 @@ cd "$root" || exit 1
 export LINOXS_HOME="${LINOXS_HOME:-$root/build/m6/store2}"
 B="$root/build/host/linoxs"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-flags.XXXXXX")
-p=$((20000 + $$ % 1000 * 10))
+p=$((20000 + $$ % 400 * 10))
 fails=0
 D() { "$root/tools/lib/timeout.pl" 60 "$B" run "$@" </dev/null 2>&1; }
 check() {	# check NAME GOT WANT

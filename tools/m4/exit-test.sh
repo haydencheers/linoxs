@@ -83,7 +83,7 @@ if [ -x build/host/linoxs-net ]; then
 	run $B/busybox wget -q -O - http://example.com/ </dev/null >"$tmp/out" 2>&1; st=$?
 	check "outbound TCP through the NAT (wget example.com)" $(( st != 0 || $(grep -c -i '<html' "$tmp/out") == 0 )) "status $st"
 	# -p: a guest server on 8080 is reachable at 127.0.0.1:$port on the Mac
-	port=$((20000 + $$ % 20000))
+	port=$((37000 + $$ % 2900))
 	echo published >"$tmp/index.html"
 	tools/lib/timeout.pl 20 "$L" run -v "$tmp:/www" -p $port:8080 $B/busybox httpd -f -p 8080 -h /www </dev/null >/dev/null 2>&1 &
 	hp=$!

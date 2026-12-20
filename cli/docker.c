@@ -22,7 +22,7 @@ enum {
 	O_PUBLISH, O_IMAGE, O_DISK, O_ROOT, O_MEM, O_CPUS, O_SIZE, O_MOUNT,
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
-	O_STOP_SIGNAL, O_STOP_TIMEOUT,
+	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 	O_INTERACTIVE, O_TTY,
@@ -65,7 +65,7 @@ static const struct {
 	{ "shm-size", 0, O_SETTING }, { "sysctl", 0, O_SETTING },
 	{ "ulimit", 0, O_SETTING }, { "umask", 0, O_SETTING },
 	{ "read-only", 0, O_READ_ONLY },
-	{ "label", 'l', O_IGNORED_VALUE },
+	{ "label", 'l', O_LABEL },
 };
 #define N_TABLE (sizeof(table) / sizeof(*table))
 
@@ -75,6 +75,7 @@ static void set(struct opts *o, int k, const char *v)
 {
 	switch (table[k].what) {
 	case O_VOLUME: add(&o->vols, v); break;
+	case O_LABEL: add(&o->labels, v); break;
 	case O_ENV: add(&o->env, v); break;
 	case O_ENV_FILE: add(&o->env_files, v); break;
 	case O_WORKDIR: o->workdir = v; break;

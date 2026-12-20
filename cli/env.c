@@ -547,7 +547,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 				at += sizeof(f) + f.len;
 				switch (f.type) {
 				case S_OPEN:
-					if (c->id || stopping)
+					lost |= o->only_own && !(f.arg & SES_OWN);
+					if (c->id || stopping || lost)
 						break;
 					c->id = next_id++;
 					c->quiet = !!(f.arg & SES_QUIET);
@@ -558,7 +559,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 						put_frame(&out, c->id, S_EOF, 0, NULL, 0);
 					break;
 				case S_MAIN:
-					if (c->id || stopping)
+					lost |= o->only_own;	/* it comes again */
+					if (c->id || stopping || lost)
 						break;
 					if (mainp.running || !f.len) {
 						if (!mainp.running) {
@@ -1614,7 +1616,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 	}
 
 	FILE *f = fopen(xasprintf("%s/image", tmp), "w");
-	if (!f || fprintf(f, "%s\n", o->image) < 0 || fclose(f))
+	/* its name, and what that was then: inspect shows both */
+	if (!f || fprintf(f, "%s\n%s\n", o->image, strrchr(img, '/') ? strrchr(img, '/') + 1 : img) < 0 || fclose(f))
 		fail("%s: %s", tmp, strerror(errno));
 	f = fopen(xasprintf("%s/options", tmp), "w");
 	if (!f)
@@ -1630,6 +1633,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		save(f, "-e", envv.v[i]);
 	for (int i = 0; i < o->hosts.n; i++)
 		save(f, "--add-host", o->hosts.v[i]);
+	for (int i = 0; i < o->labels.n; i++)
+		save(f, "--label", o->labels.v[i]);
 	if (o->hostname)
 		save(f, "--hostname", o->hostname);
 	if (o->user)

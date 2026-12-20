@@ -176,6 +176,7 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		serve_windows = !!(flags & SES_WINDOWS);
 		serve_gpu = !!(flags & SES_GPU);
 		serve_apps = !!(flags & SES_APPS);
+		serve_own = !!(flags & SES_OWN);
 		/* theirs[] are all above 2: fds 0-2 are always open here */
 		for (int i = 0; i < 3; i++)
 			dup2(theirs[i], i);

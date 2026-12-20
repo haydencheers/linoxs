@@ -72,7 +72,10 @@ static const char *usage_text =
 	"       linoxs ps [-a] [-q]      list them\n"
 	"       linoxs logs [-f] [-n LINES] [-t] NAME\n"
 	"       linoxs exec [-it] [-d] [-e, -u, -w] NAME PROGRAM [ARGS...]\n"
-	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm\n"
+	"       linoxs cp NAME:PATH PATH, or PATH NAME:PATH    copy files out of it, or\n"
+	"                                into it; also if it is stopped\n"
+	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
+	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top\n"
 	"       linoxs container prune   delete those that have stopped\n"
 	"\n"
 	"Images\n"
@@ -834,6 +837,12 @@ int main(int argc, char **argv)
 		{ "volume", volume_cmd },
 	};
 	/* docker's long forms */
+	if (argc >= 3 && !strcmp(argv[2], "inspect") && (!strcmp(argv[1], "container") ||
+	    !strcmp(argv[1], "image") || !strcmp(argv[1], "volume"))) {
+		inspect_type = argv[1];
+		argv++;
+		argc--;
+	}
 	if (argc >= 3 && !strcmp(argv[1], "container")) {
 		argv++;
 		argc--;

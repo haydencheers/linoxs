@@ -847,6 +847,8 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	sigprocmask(SIG_SETMASK, &none, NULL);
 	if (isatty(0))
 		ioctl(0, TIOCSCTTY, 1);
+	if (serve_own)
+		own_program(argv);
 	uerr = resolve_user(user, &id);
 	if (uerr) {
 		fprintf(stderr, "linoxs: %s\n", uerr);

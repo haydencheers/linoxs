@@ -55,6 +55,34 @@ check "shell-less exec in it" "$(L exec alpine echo b)" b
 check "a throwaway run leaves nothing" "$(L run alpine:3 true </dev/null; L ps -aq | wc -l | tr -d ' ')" 1
 L rm -f alpine >/dev/null
 
+# cp, what docker cannot or does not do
+L run -d --name cpc -v "$tmp/shared:/shared" alpine:3 sh -c 'mkdir /q; echo "host only" >/q/a; exec sleep 300' >/dev/null
+echo env >"$tmp/ef"; L cp "$tmp/ef" $E:/root/; L cp $E:/root/ef "$tmp/ef2"
+check "cp to and from an environment that is stopped" "$(cat "$tmp/ef2") $(L run $E cat /root/f </dev/null)" "env mine"
+L cp "$tmp/ef" cpc:/shared/; check "cp into a shared folder" "$(cat "$tmp/shared/ef")" env
+xattr -w com.example.note x "$tmp/ef"; L cp "$tmp/ef" cpc:/q/; check "no ._ files of the Mac's" "$(L exec cpc ls -A /q | xargs)" "a ef"
+L exec cpc sh -c 'echo x >/q/s; chmod 4755 /q/s'; L cp cpc:/q/s "$tmp/s"
+check "setuid does not come to the Mac" "$(stat -f %Lp "$tmp/s") $(stat -f %Su "$tmp/s")" "755 $(id -un)"
+printf 'a\n' >"$tmp/Grüße ☃"; L cp "$tmp/Grüße ☃" cpc:/q/; check "names beyond ASCII, both ways" \
+	"$(L exec cpc ls /q | grep -c 'Grüße ☃') $(L cp "cpc:/q/Grüße ☃" "$tmp/u" && cat "$tmp/u")" "1 a"
+mkfile -n 300m "$tmp/big"; head -c 1000 /dev/urandom >>"$tmp/big"; L cp "$tmp/big" cpc:/q/; L cp cpc:/q/big "$tmp/big2"
+check "300 MB, mostly a hole, both ways" "$(cmp "$tmp/big" "$tmp/big2" && echo same)" same
+L exec cpc sh -c 'cd /q; mkdir -p t/u; head -c 100 /dev/zero | tr "\0" z >t/u/z; ln t/u/z t/hard; i=0; while [ $i -lt 300 ]; do echo $i >t/$i; i=$((i+1)); done'
+L cp cpc:/q/t "$tmp/t"; L cp "$tmp/t" cpc:/q/t2; check "300 files there and back" "$(L exec cpc sh -c 'diff -r /q/t /q/t2 && echo same')" same
+check "hard links stay so" "$(stat -f %l "$tmp/t/hard") $(L exec cpc stat -c %h /q/t2/hard)" "2 2"
+L cp cpc:/q - | L cp - $E:/srv; check "from one to another through a pipe" "$(L run $E cat /srv/q/a </dev/null)" "host only"
+check "all of /, but not what the kernel makes up" "$(L cp cpc:/ - | tar -tf - | grep -cE '^\./(proc|sys)/.')" 0
+L stop -t 0 cpc >/dev/null; (L cp "$tmp/big" cpc:/q/big3 & L start cpc >/dev/null; wait)
+check "start while cp has it: waits, then runs as it should" "$(L ps --format '{{.Names}} {{.State}}') $(L exec cpc stat -c %s /q/big3)" "cpc running 314573800"
+(cd "$tmp" && tar -cf - big) | L cp - cpc:/srv
+check "a tar of the Mac's with a file with holes" "$(L exec cpc md5sum /srv/big | cut -c1-32)" "$(md5 -q "$tmp/big")"
+L rm -f cpc >/dev/null
+
+# inspect of what docker has not
+check "inspect an environment" "$(L inspect -f '{{.Name}} {{.State.Status}} {{.Config.Image}}' $E)" "/$E exited debian:13"
+check "its output is JSON" "$(L inspect $E alpine:3 | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" 2
+check "asking for what is not known is an error" "$(L inspect -f '{{.HostConfig.CgroupParent}}' $E 2>&1 | tail -1)" "linoxs: --format: there is no CgroupParent"
+
 # --rm, whatever happens
 vm() { ps -axo pid=,command= | awk -v d="envs/$1/disk.ext4" '/linoxs-vm/ && index($0, d) && !/awk/ {print $1}'; }
 keeper() { ps -axo pid=,ppid= | awk -v v="$(vm "$1")" '$1==v{print $2}'; }

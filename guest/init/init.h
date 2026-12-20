@@ -13,6 +13,10 @@ extern int report_fd;
 void become(char **argv, char **env, const char *user, const char *cwd)
 	__attribute__((noreturn));
 
+/* own.c: cp and top, run by init itself */
+extern int serve_own;
+void own_program(char **argv) __attribute__((noreturn));
+
 /* windows.c */
 void make_person(const char *spec);	/* person.c: NAME:UID */
 extern int serve_windows, serve_gpu, serve_apps;

@@ -35,13 +35,13 @@ A row covers all options of its command, unless a section below lists them.
 | `exec` | same | Below |
 | `attach` | differs | Below. One terminal at a time |
 | `logs` | same | Below |
-| `inspect` | to do | |
-| `cp` | to do | A shared folder does it today |
+| `inspect` | same | Below. Fields without a meaning here are missing, so that asking for one is an error |
+| `cp` | same | Below. Also if it is stopped; environments too |
 | `kill` | same | Containers only |
 | `wait` | same | |
 | `restart` | same | |
 | `stats` | to do | `linoxs ls` shows memory and disk |
-| `top` | to do | `linoxs exec NAME ps` |
+| `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
 | `rename` | differs | Only while it is stopped |
 | `update` | to do | Memory and CPUs of an environment, at its next start |
@@ -58,7 +58,8 @@ A row covers all options of its command, unless a section below lists them.
 | `container prune` | same | Never environments made with `create NAME --image` |
 | `image prune` | to do | |
 | `volume create`, `volume ls`, `volume rm` | same | Below |
-| `volume inspect`, `volume prune` | to do | |
+| `volume inspect` | same | Below. `Mountpoint` is the volume's disk, a file on the Mac |
+| `volume prune` | to do | |
 | `volume update` | no | Swarm |
 | `version`, `info`, `system info` | to do | |
 | `system df`, `system prune` | to do | |
@@ -112,7 +113,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--interactive` | differs | Input is always passed on; with `--detach` as docker's |
 | `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--network-alias`, `--link` | to do | With D.4; docker itself calls `--link` old |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |
-| `--label` | differs | Ignored: `ps` does not know them yet |
+| `--label` | same | Seen by `inspect` and `ps --filter label=` |
 | `--label-file` | to do | With labels |
 | `--log-driver`, `--log-opt` | to do | Output is kept in one file without a limit, as docker's default |
 | `--memory` | differs | The machine's memory; docker's is a limit. Default 512 MB (environments 2 GB), not all there is |
@@ -164,13 +165,40 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
 | `volume ls` | `--quiet` | `--filter`, `--format` | `--cluster` |
 | `volume rm` | | `--force` | |
+| `volume inspect` | `--format` | | `--cluster` |
+| `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
+| `cp` | `--archive`, `--follow-link`, `--quiet` | | |
 | `start` | `--attach`, `--interactive` | `--detach-keys` | `--checkpoint`, `--checkpoint-dir` |
 | `stop` | `--signal`, `--timeout` | | |
 | `restart` | `--signal`, `--timeout` | | |
 | `kill` | `--signal` | | |
-| `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`), `--format` (only fields) | |
+| `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`, `label`), `--format` (only fields) | |
 | `logs` | `--follow`, `--tail`, `--timestamps` | `--details`, `--since`, `--until` | |
 | `exec` | `--detach`, `--env`, `--env-file`, `--interactive`, `--privileged`, `--tty`, `--user`, `--workdir` | `--detach-keys` | |
 | `attach` | | `--detach-keys`, `--no-stdin`, `--sig-proxy` | |
 | `container prune` | `--force` | `--filter` | |
 | `rm` | `--force`, `--volumes` | | `--link` |
+
+## `cp`, `top` and `inspect`
+
+A container need not have `tar` or `ps`: linoxs's own init reads and writes the
+files and lists the processes, and the Mac's `tar` does the other half of `cp`.
+For `cp`, what is stopped is started without its program, its ports and its
+network, and stopped again.
+
+`cp` differs from docker's in this:
+
+- Files that come to the Mac belong to its user, as in docker, and lose setuid and
+  setgid, which would then give that user's rights to others.
+- Files that go into a container lose what only the Mac has (Finder's notes,
+  access control lists).
+- Into a folder shared with the Mac, they belong to the Mac's user.
+
+`--format` takes the part of Go's templates that is in use: fields, variables,
+`index`, `json`, `range`, `if`, `with`, pipes, comparisons, `join`, `split`,
+`upper`, `lower`, `len`, `print`, `println`, `printf` (`%s`, `%d`, `%v`, `%q`).
+Anything else is an error. A whole part printed as it is (`{{.State}}`) looks
+different, as here it has names: `map[Dead:false ...]`.
+
+The address in `NetworkSettings` is the one in the container's own machine. The
+Mac cannot reach it, as with docker on a Mac; use a published port.

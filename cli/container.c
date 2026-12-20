@@ -75,7 +75,7 @@ static struct con *containers(int *n)
 }
 
 /* The environment that W, a name or the start of an ID, means; or NULL. */
-static const char *find(const char *w)
+const char *find_con(const char *w)
 {
 	const char *name = NULL;
 	int n;
@@ -94,9 +94,9 @@ static const char *find(const char *w)
 	return name;
 }
 
-static const char *must_find(const char *w)
+const char *must_find(const char *w)
 {
-	const char *n = find(w);
+	const char *n = find_con(w);
 
 	if (!n)
 		fail("no such container: %s (see linoxs ps -a, linoxs ls)", w);
@@ -189,15 +189,7 @@ static struct ses_stop stop_how(const char *name, const char *sig, const char *s
 
 /* ---- options of these words: anywhere on the line, as docker's ---- */
 
-struct word_opt {
-	const char *name;
-	char letter;
-	int *flag;		/* without a value */
-	const char **val;
-	struct list *list;
-};
-
-static struct list words(int argc, char **argv, const struct word_opt *t, const char *use)
+struct list word_options(int argc, char **argv, const struct word_opt *t, const char *use)
 {
 	struct list w = { 0 };
 
@@ -250,7 +242,7 @@ static struct list words(int argc, char **argv, const struct word_opt *t, const 
 
 static struct list names(int argc, char **argv, const struct word_opt *t, const char *use)
 {
-	struct list w = words(argc, argv, t, use);
+	struct list w = word_options(argc, argv, t, use);
 
 	if (!w.n)
 		fail("usage: linoxs %s", use);
@@ -261,12 +253,12 @@ static struct list names(int argc, char **argv, const struct word_opt *t, const 
 
 /* Our descriptor of NAME's lock, to wait with until all of it has ended,
  * also when its directory has gone. */
-static int watch_end(const char *name)
+int watch_end(const char *name)
 {
 	return open(file_of(name, "lock"), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 }
 
-static void wait_end(int l)
+void wait_end(int l)
 {
 	for (int i = 0; l >= 0 && flock(l, LOCK_SH | LOCK_NB) && i < 500; i++)
 		usleep(10000);
@@ -315,7 +307,7 @@ static int start_quiet(const char *name)
 		close(s);
 		if (any)
 			fail("%s stopped while starting", name);
-		/* it was just stopping: start it afresh */
+		usleep(20000);	/* it was just stopping, or only there for cp: start it afresh */
 		if (!env_exists(name))
 			fail("no such container: %s", name);
 	}
@@ -338,6 +330,8 @@ static int start_attached(const char *name, int new, int input)
 			fail("container %s is not running", name);
 		st = attend(s, &req, S_MAIN, flags, input);
 		close(s);
+		if (st < 0)
+			usleep(20000);
 	} while (st < 0 && env_exists(name));
 	if (st < 0)
 		fail("no such container: %s", name);
@@ -428,7 +422,7 @@ static int start(int argc, char **argv)
 	if ((attach || in) && w.n > 1)
 		fail("only one container can be attached to");
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 		if (!name) {
 			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
 			bad = 1;
@@ -522,7 +516,7 @@ static int stop(int argc, char **argv)
 	int bad = 0;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 		uint32_t grace;
 
 		if (!name) {
@@ -550,7 +544,7 @@ static int kill_(int argc, char **argv)
 	int bad = 0, n = signal_number(sig), started;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 		int s = name && is_container(name) && is_up(name) ? reach(name, NULL, &started) : -1;
 		struct buf b = { 0 };
 		char c[256];
@@ -588,7 +582,7 @@ static int restart(int argc, char **argv)
 	int bad = 0;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 		uint32_t grace;
 
 		if (!name) {
@@ -618,7 +612,7 @@ static int wait_(int argc, char **argv)
 	int bad = 0;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 		struct buf b = { 0 };
 		struct ses_frame f;
 		int status = -1;
@@ -688,7 +682,7 @@ static int rm(int argc, char **argv)
 	struct list w = names(argc, argv, t, "rm [-f] NAME...");
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find(w.v[i]);
+		const char *name = find_con(w.v[i]);
 
 		if (!name) {
 			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
@@ -723,7 +717,7 @@ static int prune(int argc, char **argv)
 	int force = 0, n, any = 0;
 	const struct word_opt t[] = { { "force", 'f', &force, 0, 0 }, { 0 } };
 
-	if (words(argc, argv, t, "container prune [-f]").n)
+	if (word_options(argc, argv, t, "container prune [-f]").n)
 		fail("usage: linoxs container prune [-f]");
 	if (!force) {
 		char a[16] = "";
@@ -829,7 +823,7 @@ static const char *command_text(const char *name, int full)
 }
 
 /* Its published ports: "80/tcp" in GUEST, "127.0.0.1:8080" in HOST */
-static void ports_of(const char *name, struct list *guest, struct list *host)
+void ports_of(const char *name, struct list *guest, struct list *host)
 {
 	FILE *f = fopen(file_of(name, "ports"), "r");
 	char g[32], h[128];
@@ -858,8 +852,41 @@ static const struct { const char *field, *head; } fields[] = {
 	{ "ID", "CONTAINER ID" }, { "Image", "IMAGE" }, { "Command", "COMMAND" },
 	{ "RunningFor", "CREATED" }, { "Status", "STATUS" }, { "Ports", "PORTS" },
 	{ "Names", "NAMES" }, { "State", "STATE" }, { "CreatedAt", "CREATED AT" },
+	{ "Labels", "LABELS" },
 };
 #define N_FIELDS (sizeof(fields) / sizeof(*fields))
+
+static int by_text(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* All of them, or the value of KEY, or NULL */
+static const char *label_of(const char *name, const char *key)
+{
+	struct opts o = { 0 };
+	struct buf b = { 0 };
+	const char *v = NULL;
+
+	saved_options(name, &o);
+	puts_(&b, "");
+	if (o.labels.n)
+		qsort(o.labels.v, (size_t)o.labels.n, sizeof(*o.labels.v), by_text);
+	for (int i = 0; i < o.labels.n; i++) {
+		const char *l = o.labels.v[i];
+		size_t n = strcspn(l, "=");
+
+		if (key && strlen(key) == n && !strncmp(l, key, n))
+			v = l[n] ? l + n + 1 : "";
+		puts_(&b, xasprintf("%s%s%s", i ? "," : "", l, l[n] ? "" : "="));
+	}
+	return key ? v : b.s;
+}
+
+static const char *labels_text(const char *name)
+{
+	return label_of(name, NULL);
+}
 
 static const char *field_of(const struct con *c, size_t f, int full)
 {
@@ -875,6 +902,7 @@ static const char *field_of(const struct con *c, size_t f, int full)
 	case 5: return ports_text(c->name);
 	case 6: return c->name;
 	case 7: return state_word(c);
+	case 9: return labels_text(c->name);
 	}
 	strftime(at, sizeof(at), "%Y-%m-%d %H:%M:%S %z %Z", localtime(&t));
 	return strdup(at);
@@ -904,7 +932,7 @@ static char *filled(const char *format, const struct con *c, int full)
 			if (!e || f == N_FIELDS)
 				fail("--format %s: only fields here, {{.ID}}, {{.Image}}, {{.Command}}, "
 				     "{{.RunningFor}}, {{.Status}}, {{.Ports}}, {{.Names}}, {{.State}}, "
-				     "{{.CreatedAt}}", format);
+				     "{{.CreatedAt}}, {{.Labels}}", format);
 			const char *v = c ? field_of(c, f, full) : fields[f].head;
 			puts_(&b, v ? v : "");
 			p = e + 1;
@@ -960,7 +988,7 @@ static int ps(int argc, char **argv)
 		{ "format", 0, 0, &format, 0 }, { "filter", 'f', 0, 0, &filters }, { 0 } };
 	const char *use = "ps [-a] [-q] [-l] [-n N] [--no-trunc] [-f FILTER] [--format FORMAT]";
 
-	if (words(argc, argv, t, use).n)
+	if (word_options(argc, argv, t, use).n)
 		fail("usage: linoxs %s", use);
 	struct con *c = containers(&n);
 	int most = latest ? 1 : last ? atoi(last) : 0, shown = 0;
@@ -990,11 +1018,15 @@ static int ps(int argc, char **argv)
 				regfree(&re);
 			} else if (len == 2 && !strncmp(filters.v[k], "id", 2)) {
 				ok &= !strncmp(c[i].id, v, strlen(v));
+			} else if (len == 5 && !strncmp(filters.v[k], "label", 5)) {
+				size_t w = strcspn(v, "=");
+				const char *has = label_of(c[i].name, strndup(v, w));
+				ok &= has && (!v[w] || !strcmp(has, v + w + 1));
 			} else if (len == 6 && !strncmp(filters.v[k], "status", 6)) {
 				status_asked = 1;
 				status_ok |= !strcmp(state_word(&c[i]), v);
 			} else {
-				fail("--filter %s: only name=, id= and status= here", filters.v[k]);
+				fail("--filter %s: only name=, id=, status= and label= here", filters.v[k]);
 			}
 		}
 		if (!ok || (status_asked && !status_ok) ||
@@ -1137,7 +1169,7 @@ int docker_word(int argc, char **argv)
 	static const struct { const char *word; int (*f)(int, char **); } t[] = {
 		{ "start", start }, { "stop", stop }, { "rm", rm }, { "ps", ps }, { "logs", logs },
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
-		{ "restart", restart }, { "rename", rename_ }, { "port", port }, { "prune", prune },
+		{ "restart", restart }, { "cp", container_cp }, { "top", container_top }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
 	};
 
 	for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++)

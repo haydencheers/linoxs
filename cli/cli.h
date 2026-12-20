@@ -24,6 +24,8 @@ struct opts {
 	int no_cwd, debug, no_net, rm, detach, interactive, tty;
 	int desktop;		/* for gui: the environment's ordinary user */
 	int with_person;	/* for ssh: make that user, if not there */
+	int only_own;		/* cp: started for init's own programs, not for others */
+	struct list labels;
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */
@@ -101,6 +103,7 @@ int signal_number(const char *s);	/* Linux's; or fail */
 int stop_seconds(const char *s);	/* -1: no limit; or fail */
 int container_run(struct opts *o, int argc, char **argv);
 int container_create(struct opts *o, int argc, char **argv);
+extern const char *inspect_type;	/* inspect.c: what `linoxs volume inspect` says */
 int docker_word(int argc, char **argv);	/* -1: not one of them */
 
 /* volume.c */

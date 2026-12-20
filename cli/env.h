@@ -39,6 +39,24 @@ void apps_renamed(const char *old, const char *name);
 void apps_removed(const char *dir);
 int env_stop_one(const char *name, uint32_t grace, struct ses_stop how);
 
+/* container.c, for cp.c and inspect.c */
+struct word_opt {		/* an option of docker's words */
+	const char *name;
+	char letter;
+	int *flag;		/* without a value */
+	const char **val;
+	struct list *list;
+};
+struct list word_options(int argc, char **argv, const struct word_opt *t, const char *use);
+const char *find_con(const char *w);	/* by name or ID, or NULL */
+const char *must_find(const char *w);
+int watch_end(const char *name);
+void wait_end(int l);
+void ports_of(const char *name, struct list *guest, struct list *host);
+int container_cp(int argc, char **argv);	/* cp.c */
+int container_top(int argc, char **argv);
+int inspect(int argc, char **argv);		/* inspect.c */
+
 /* A container's state: zero for what has not happened yet. */
 struct state {
 	long long started, finished;	/* ms since 1970 */

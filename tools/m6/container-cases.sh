@@ -129,3 +129,74 @@ s '$D run --cidfile $T/cid --name k7 alpine:3 true; wc -c <$T/cid | tr -d " "'
 s '$D run --entrypoint echo --name k8 alpine:3 a b; $D start -a k8'
 s '$D run -d --name k9 alpine:3 seq 1 200000 >/dev/null; $D logs -f k9 | tail -1; $D logs -n 2 k9; $D logs k9 | wc -l | tr -d " "'
 c $D rm k7 k8 k9
+
+# --- cp
+W=$T/cpw; mkdir -p $W/d/sub $W/o; cd $W || exit 1
+echo one >f; echo two >d/b; ln -s b d/l; chmod 750 d/b; chmod 700 d/sub; printf '' >'d/a name [x]*'
+touch -t 202001020304 f d/b
+LONG=$(printf 'n%.0s' $(seq 1 120)); mkdir -p d/$LONG; echo long >d/$LONG/$LONG
+export W LONG; LS='find /t /r -exec stat -c "%n %a %u:%g %F %s" {} + | sed "s/directory [0-9]*/directory/" | sort'
+$D run -d --name box1 $A sh -c 'mkdir -p /t/ex /t/ex2; echo x >/t/file; ln -s /t/ex /t/lnk; ln -s file /t/lf; echo up; exec sleep 300' >/dev/null; until_up box1 up
+for x in 'f box1:/t/' 'f box1:/t/new' 'f box1:/nosuch/' 'f box1:/nosuch/x' 'f box1:r' 'd box1:/t/d1' 'd box1:/t/d1' 'd/. box1:/t/d2' \
+	'd/. box1:/t/ex' 'd box1:/t/file' 'f box1:/t/lnk' 'f box1:/t/d1' 'd/l box1:/t/link' '-L d/l box1:/t/followed' 'nosuch box1:/t' \
+	'f nosuch:/t' 'f d' 'box1:/t box1:/r' 'f box1:/t/lf' 'd/ box1:/t/slash' '-q f box1:/t/quiet' '-a d box1:/t/ex2'; do c $D cp $x; done
+s '$D exec box1 sh -c "'"$(echo "$LS" | sed 's/"/\\"/g')"'" | grep -v "/ex2/"'
+s '$D exec box1 cat /t/d1/b /t/file /t/followed /t/d1/$LONG/$LONG'
+s '$D exec box1 stat -c "%Y" /t/new /t/d1/b | sort -u | wc -l | tr -d " "'
+s 'tar -cf - f d | $D cp - box1:/t/ex2; $D exec box1 sh -c "ls /t/ex2; cat /t/ex2/d/b"'
+s 'echo no tar | $D cp - box1:/t'
+s 'tar -cf - f | $D cp - box1:/t/none'
+s '$D cp box1:/t/d1 - | tar -tf - | sort'
+s '$D cp box1:/t/new - | tar -xOf - new'
+$D exec box1 sh -c 'cd /t/d1; ln b hard; mkfifo p; rm p; chmod 751 b; dd if=/dev/urandom of=big bs=1M count=20 2>/dev/null'
+for x in 'box1:/t/new o/' 'box1:/t/new o/as' 'box1:/t/d1 o/d1' 'box1:/t/d1 o/d1' 'box1:/t/d1/. o/d2' 'box1:/t/nosuch o' 'box1:/t/d1 o/as' \
+	'box1:/t/d1/l o/l' '-L box1:/t/d1/l o/ll' 'box1:/t/new o/nodir/' 'box1:/t/new o/no/dir' 'box1:/t/lnk o/lnk' 'box1:/t/lnk/. o/in' 'box1:t/new o/rel'; do c $D cp $x; done
+s 'find o | sort; cat o/as o/rel o/ll o/d1/$LONG/$LONG; ls -ld o/d1/b o/d1/sub | cut -c1-10; readlink o/l; readlink o/lnk'
+s '[ "$($D exec box1 md5sum /t/d1/big | cut -c1-32)" = "$( (md5sum o/d1/big || md5 -q o/d1/big) 2>/dev/null | cut -c1-32)" ] && echo the same'
+# of one that is stopped, or was never started
+$D create --name box2 $A sh -c 'cat /early' >/dev/null
+c $D cp f box2:/early
+c $D start -a box2
+c $D cp box2:/early o/early
+c $D ps -a --filter name=box2 --format "$NAMES"
+s 'cat o/early'
+
+# --- top
+s '$D top box1 | tail -n +2 | awk "{print \$NF}"'
+c $D top box2
+
+# --- labels
+$D run -d --name lab -l a=b --label only -l c=d=e $A sleep 300 >/dev/null
+for x in label=a label=a=b label=a=x label=only label=zz label=c=d=e; do c $D ps --filter $x --format '{{.Names}}'; done
+c $D ps --filter name=lab --format '{{.Labels}}'
+
+# --- inspect
+$D run -d --name ins -e 'Q=a "b"' -w /tmp -u 1000:1000 -h box -p 18393:80 -v $W:/m:ro -l a=b --tmpfs /scratch -m 512m \
+	--add-host h:1.2.3.4 --stop-timeout 3 $A sleep 300 >/dev/null
+c $D inspect nosuch1
+for x in '{{.State.Status}} {{.State.Running}} {{.State.ExitCode}} {{.Name}} {{.Path}} {{.Args}}' '{{.Config.Env}}' '{{json .Config.Env}}' \
+	'{{json .Config.Labels}} {{index .Config.Labels "a"}} [{{index .Config.Labels "zz"}}]' '{{.Nope}}' '{{.State.Nope}}' '{{nofunc .}}' '{{if' \
+	'{{range .Config.Env}}<{{.}}>{{end}}' '{{range $i, $e := .Config.Env}}{{$i}}={{$e}};{{end}}' \
+	'{{range $p, $c := .NetworkSettings.Ports}}{{$p}} -> {{(index $c 0).HostPort}}{{end}}' '{{(index (index .NetworkSettings.Ports "80/tcp") 0).HostPort}}' \
+	'{{.Config.User}} {{.Config.WorkingDir}} {{.Config.Hostname}} {{.Config.Image}} {{.Config.Cmd}} {{json .Config.Entrypoint}}' \
+	'{{json .HostConfig.PortBindings}} {{.HostConfig.Memory}} {{.HostConfig.AutoRemove}} {{.HostConfig.NetworkMode}} {{json .HostConfig.ExtraHosts}} {{.HostConfig.RestartPolicy.Name}}' \
+	'{{range .Mounts}}{{.Type}} {{.Destination}} {{.RW}} {{.Mode}}{{println}}{{end}}' '{{json .HostConfig.Tmpfs}}' '{{.Config.StopTimeout}}' \
+	'{{if .State.Running}}yes{{else}}no{{end}} {{if not .State.Paused}}a{{else if .State.Dead}}b{{end}}' \
+	'{{if .State.Paused}}a{{else if .State.Running}}b{{else}}c{{end}}' '{{with .State}}{{.Status}}{{end}}' '{{len .Args}} {{len .Name}}' \
+	'{{join .Args ","}} {{upper .Path}} {{.Path | printf "%s-%q"}}' '{{printf "%s:%d" .Path .State.ExitCode}}' '{{eq .State.Status "running"}} {{ne .Path "x"}}' \
+	'{{- /* note */ -}} a {{- .Path -}} b' '{{$s := .State}}{{$s.Status}} {{$.Path}}' '{{and .State.Running .Path}} {{or .State.Dead "x"}}' \
+	'{{range .HostConfig.Dns}}x{{else}}none{{end}}' '{{index .Args 5}}' '{{"}}"}}' '{{split .Name "s"}}'; do c $D inspect -f "$x" ins; done
+s '$D inspect ins | grep -E "^        \"(Path|Name|Platform|RestartCount)\""'
+s '$D inspect --type image ins; $D inspect --type container alpine:3'
+s '$D inspect -f "{{.Name}}" ins nosuch1 box2'
+s '$D inspect -f "{{.State.Status}} {{.State.StartedAt}}" box2 | cut -d" " -f1'
+c $D container inspect -f '{{.State.Status}}' ins
+c $D image inspect -f '{{.RepoTags}} {{.Os}}/{{.Architecture}} {{.Config.Cmd}} {{.Config.Env}} {{len .RootFS.Layers}}' $A
+c $D image inspect nosuch1
+s '$D inspect -f "{{.RootFS.Layers}}" alpine:3 | cut -c1-8'
+$D volume create vins >/dev/null
+c $D volume inspect -f '{{.Name}} {{.Driver}} {{.Scope}}' vins
+c $D volume inspect nosuch1
+c $D volume rm vins
+cd /
+c $D rm -f box1 box2 lab ins

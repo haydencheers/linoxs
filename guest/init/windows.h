@@ -71,6 +71,9 @@ enum {
 	/* Both ways */
 	W_X11,		/* from the machine: a program wants X11. Back: pieces of
 			 * x11.tar (tools/guest/x11.sh); an empty one is the end */
+
+	/* From the machine */
+	W_OPEN,		/* payload: a link that a program wants opened */
 };
 
 #define W_GPU_IDS 0xc0000000u

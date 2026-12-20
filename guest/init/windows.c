@@ -901,6 +901,71 @@ no:
 	bus_fd = -1;
 }
 
+/*
+ * Links open on the Mac, unless the user has chosen a browser in Linux: a program
+ * for them that is found before others, and a pipe to us.
+ */
+static int open_fd = -1;
+
+static void put_file(const char *name, mode_t mode, const char *fmt, const char *arg)
+{
+	char path[160];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+	if (fd < 0)
+		return;
+	dprintf(fd, fmt, arg);
+	fchmod(fd, mode);
+	close(fd);
+}
+
+static char **start_links(char **env)
+{
+	char path[160], *all;
+	const char *was = "/usr/local/share:/usr/share";
+
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "XDG_DATA_DIRS=", 14) && (*v)[14])
+			was = *v + 14;
+	snprintf(path, sizeof(path), "%s/links", dir);
+	if (mkfifo(path, 0600) || (open_fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return env;
+	snprintf(path, sizeof(path), "%s/share", dir);
+	mkdir(path, 0700);
+	snprintf(path, sizeof(path), "%s/share/applications", dir);
+	mkdir(path, 0700);
+	/* A pipe takes up to 4096 bytes in one piece */
+	put_file("open-on-mac", 0700, "#!/bin/sh\nfor u; do\n\t[ ${#u} -le 4000 ] && printf '%%s\\n' \"$u\" >%s/links || exit 1\ndone\n", dir);
+	put_file("share/applications/linoxs-open.desktop", 0600,
+		 "[Desktop Entry]\nType=Application\nName=The Mac's browser\nExec=%s/open-on-mac %%u\nNoDisplay=true\n"
+		 "MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;\n", dir);
+	put_file("share/applications/mimeinfo.cache", 0600, "[MIME Cache]\nx-scheme-handler/http=%1$s;\n"
+		 "x-scheme-handler/https=%1$s;\nx-scheme-handler/mailto=%1$s;\n", "linoxs-open.desktop");
+	if (asprintf(&all, "%s/share:%s", dir, was) > 0)
+		env = with(env, "XDG_DATA_DIRS", all, 1);
+	snprintf(path, sizeof(path), "%s/open-on-mac", dir);
+	return with(env, "BROWSER", path, 0);
+}
+
+static void read_links(void)
+{
+	static char b[8192];
+	static size_t n;
+	ssize_t r = read(open_fd, b + n, sizeof(b) - n);
+
+	if (r <= 0)
+		return;
+	n += (size_t)r;
+	for (char *e; (e = memchr(b, '\n', n)); ) {
+		frame(W_OPEN, 0, 0, b, (size_t)(e - b));
+		n -= (size_t)(e + 1 - b);
+		memmove(b, e + 1, n);
+	}
+	if (n == sizeof(b))
+		n = 0;
+}
+
 /* What the shared bus or the user's systemd starts shall have a window too: in
  * the Mac's process of the latest program that has some. */
 static void tell_bus(char **env)
@@ -916,7 +981,7 @@ static void tell_bus(char **env)
 		environ = env;
 		execl(prog, prog, "--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND",
 		      "QT_QPA_PLATFORM", "GSK_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GTK_MODULES", "NO_AT_BRIDGE",
-		      "GTK_A11Y", "VN_DEBUG", "VTEST_SOCKET_NAME", (char *)NULL);
+		      "GTK_A11Y", "BROWSER", "XDG_DATA_DIRS", "VN_DEBUG", "VTEST_SOCKET_NAME", (char *)NULL);
 		_exit(127);
 	}
 	if (pid > 0)
@@ -1353,7 +1418,7 @@ static void serve(int listener, pid_t prog)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	while (1) {
-		struct pollfd pf[6 + MAX_CLIENTS + 64];
+		struct pollfd pf[7 + MAX_CLIENTS + 64];
 		struct thing *at[64];
 		int n = 2, nt = 0, st;
 		pid_t p;
@@ -1387,9 +1452,12 @@ static void serve(int listener, pid_t prog)
 		pf[ib + 1] = (struct pollfd){ .fd = gpu_fd, .events = POLLIN };
 		for (int i = 0; i < 2; i++)
 			pf[ib + 2 + i] = (struct pollfd){ .fd = x_is == X_WAITS ? x_fd[i] : -1, .events = POLLIN };
+		pf[ib + 4] = (struct pollfd){ .fd = open_fd, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(ib + 4), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 5), status < 0 ? 1000 : 100) < 0)
 			continue;
+		if (pf[ib + 4].revents)
+			read_links();
 		if (pf[ib + 2].revents || pf[ib + 3].revents) {
 			x_is = X_ASKED;
 			frame(W_X11, 0, 0, NULL, 0);
@@ -1603,6 +1671,7 @@ char **start_windows(char **env, char **argv, int bus)
 	for (size_t i = 0; i < sizeof(defaults) / sizeof(*defaults); i++)
 		if (strcmp(defaults[i][0], "GTK_MODULES") || has_module())
 			env = with(env, defaults[i][0], defaults[i][1], 0);
+	env = start_links(env);
 	find_mine(env);
 	if (bus)
 		env = start_bus(env);
@@ -1617,7 +1686,7 @@ char **start_windows(char **env, char **argv, int bus)
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd && i != gpu_fd && i != x_fd[0] && i != x_fd[1])
+			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1])
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

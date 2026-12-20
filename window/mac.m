@@ -1430,6 +1430,8 @@ BOOL test_command(NSString *line)
 		printf("%s\n", [[m.itemArray valueForKey:@"title"] componentsJoinedByString:@"; "].UTF8String);
 	} else if ([c isEqual:@"menu"]) {
 		printf("%s\n", menus_test([line substringFromIndex:MIN(line.length, 5)]).UTF8String);
+	} else if ([@[ @"opened", @"notes", @"note" ] containsObject:c]) {
+		printf("%s\n", notify_test(w).UTF8String);
 	} else if ([c isEqual:@"front"]) {
 		printf("%d %d\n", NSApp.isActive, focus != nil);
 	} else if ([c isEqual:@"number"] && win) {

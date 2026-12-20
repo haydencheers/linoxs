@@ -53,7 +53,7 @@ $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 $(OUT)/linoxs-window: $(wildcard $(ROOT)/window/*) $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter -fobjc-arc $(filter %.m,$^) \
-		-framework Cocoa -framework Metal -framework QuartzCore -framework ImageIO -framework Carbon -o $@
+		-framework Cocoa -framework Metal -framework QuartzCore -framework ImageIO -framework Carbon -framework UserNotifications -o $@
 
 # The GPU for Linux programs (decision 0014): a separate program, of ours and
 # the parts of virglrenderer (MIT) that it needs. It loads the Mac's Vulkan

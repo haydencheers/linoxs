@@ -213,6 +213,12 @@ extern BOOL bus_there;
 void bus_in(const uint8_t *p, size_t n);
 void bus_call(NSString *to, NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args, void (^then)(NSArray *));
 void bus_signal(NSString *path, NSString *iface, NSString *member, NSString *sig, NSArray *args);
+/* notify.m: links and notifications */
+void open_link(NSString *s);
+void notify_bus(void);
+NSArray *notify_message(NSString *path, NSString *iface, NSString *member, NSArray *a, NSString **sig);
+NSString *notify_test(NSArray<NSString *> *w);
+
 void menus_start(NSMenu *bar);
 void menus_bus(void);
 BOOL menus_message(BOOL signal, NSString *from, NSString *path, NSString *iface, NSString *member, NSArray *a);

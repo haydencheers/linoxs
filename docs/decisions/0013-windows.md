@@ -142,6 +142,28 @@ environment. GNOME's programs (Nautilus) share no menu bar, as they have none.
   is waited for, up to 100 turns of the relay's loop, as long as a process of
   its is there.
 
+## Links and notifications
+
+Plan S.5. `window/notify.m`, `start_links` in `guest/init/windows.c`.
+
+- **Links.** A web or mail address that a program in a window opens, with
+  `xdg-open`, GLib, Qt or `$BROWSER`, opens in the Mac's browser or mail program.
+  For this the programs find a handler of ours before others; if the user has
+  chosen a browser in Linux (`xdg-settings`), that one wins. The Mac takes only
+  `http`, `https` and `mailto`, and no more than 5 in 10 seconds: a program in
+  Linux shall not be able to start others on the Mac or to flood it.
+- **Notifications.** The window program is `org.freedesktop.Notifications` on the
+  D-Bus of the session and shows them as macOS's, with the program's own icon, as
+  it is a Mac app. Buttons and clicks go back to the program. macOS asks the user
+  once for each app whether it may, at its first notification. Pictures in a
+  notification, urgency and how long it stays are not passed on.
+- Where windows share a D-Bus (`--init systemd`, decision 0016), the first window
+  program shows the notifications of all; the line below the title names the
+  program if it is another.
+
+Only for programs started with `linoxs gui` or as an app: in `linoxs shell` there
+is no way to the Mac for either yet.
+
 ## Programs that know only X11
 
 (Plan G.8, 20 Dec 2026.) The environment needs its distribution's `xwayland`;

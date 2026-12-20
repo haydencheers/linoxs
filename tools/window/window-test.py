@@ -444,6 +444,46 @@ def menus():
     check('Paste from the Edit menu and with Cmd-V, in a terminal', got == 'from the menu, and by key', repr(got))
 
 
+def desktop():
+    """Links open on the Mac; notifications are the Mac's (here: kept by linoxs-window, not shown)"""
+    g = Gui('mousepad')
+    g.until('window')
+    env = sh("tr '\\0' '\\n' </proc/$(pgrep -u user -x mousepad)/environ | grep -E '^(XDG_|DBUS|BROWSER|WAYLAND|HOME)' | sed \"s/'//g; s/=\\(.*\\)/='\\1'/\" | tr '\\n' ' '")
+
+    def user(cmd):
+        r = linoxs('exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; %s' % (env, cmd))
+        return (r.stdout + r.stderr).strip()
+    a = user('gio open https://example.org/a?b=c%20d; gio mime x-scheme-handler/https | head -1; xdg-open mailto:me@example.org')
+    b = g.until('mailto', 5, 'opened')
+    check('links open on the Mac: by GLib, by xdg-open', b == 'https://example.org/a?b=c%20d mailto:me@example.org', (a, b))
+    user('for i in file:///etc/passwd /Applications/Calculator.app ssh://x javascript:1 x-apple.systempreferences: "$(printf %05000d 1)"; do $BROWSER "$i"; done; '
+         'for i in 1 2 3 4 5 6 7 8 9; do $BROWSER http://many/$i; done')
+    b = g.until('many/3', 5, 'opened')
+    time.sleep(.2)
+    b = g.do('opened')
+    check('nothing but web and mail, and no flood of them', b.split()[2:] == ['http://many/%d' % i for i in (1, 2, 3)], b)
+
+    call = 'gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.'
+    a = user(call + 'GetServerInformation; ' + call + 'GetCapabilities')
+    check('a notification service is there', "'linoxs'" in a and "'actions'" in a, a)
+    a = user(call + """Notify Build 0 '' 'Done: 3 < 4' 'It took 5 s' '["default", "", "log", "Show Log"]' '{"urgency": <byte 1>}' 5000; """ +
+             call + "Notify mousepad 0 '' Saved '' '[]' '{}' -- -1")
+    b = g.do('notes')
+    check('two notifications', b == '1 [Build] Done: 3 < 4: It took 5 s (default,,log,Show Log); 2 [] Saved:  ()', (a, b))
+    p = subprocess.Popen([LINOXS, 'exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; timeout 3 gdbus monitor --session --dest org.freedesktop.Notifications' % env],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    p.stdout.readline(), p.stdout.readline()
+    g.do('note 1 log', 'note 2')
+    user(call + "Notify x 7 '' Again '' '[]' '{}' 0; " + call + 'CloseNotification 7')
+    a = p.communicate()[0]
+    check('the program hears what was chosen, and that they are closed', all(x in a for x in
+          ("ActionInvoked (uint32 1, 'log')", 'NotificationClosed (uint32 1, uint32 2)', 'NotificationClosed (uint32 2, uint32 2)',
+           'NotificationClosed (uint32 7, uint32 3)')) and a.count('ActionInvoked') == 1, a)
+    check('none are left', g.do('notes') == '', g.do('notes'))
+    g.do('close 0')
+    g.end()
+
+
 def shared():
     """With systemd, all windows of a user have one login: one D-Bus, one systemd --user"""
     a, b = Gui('pcmanfm-qt'), Gui('kate')
@@ -525,6 +565,8 @@ def setup():
     if sh('command -v Xwayland xterm xclip gperiodic java javac').count('/') < 6:	# before X11
         sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
            'xwayland xterm xclip gperiodic default-jre default-jdk-headless')
+    if not sh('command -v xdg-open'):	# before links
+        sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xdg-utils')
     sh('pkill -u user; rm -rf /home/user/demo /home/user/.config /home/user/.local /tmp/linoxs-gui.*; '
        'mkdir -p /home/user/demo/Documents /home/user/demo/Music; cd /home/user/demo; '
        'cp /usr/share/common-licenses/GPL-2 licence.txt; echo hi >notes.txt; chown -R user:user /home/user')
@@ -535,6 +577,7 @@ def main():
     if SYSTEMD:
         shared()
         menus()
+        desktop()
         linoxs('stop', NAME)
         print('%d failed' % failed)
         return failed != 0
@@ -604,6 +647,7 @@ def main():
     spotlight()
     x11()
     menus()
+    desktop()
 
     g = Gui('foot', 'sh', '-c', 'cat >/home/user/typed')
     g.until('window')

@@ -277,12 +277,14 @@ static void message(const uint8_t *b, size_t len, size_t body)
 		if (then)
 			then(b[1] == 2 ? args : nil);
 	} else if (f[@3] && f[@7]) {
-		BOOL known = menus_message(b[1] == 4, f[@7], f[@1] ?: @"", f[@2] ?: @"", f[@3], args);
+		NSString *sig = nil;
+		NSArray *out = b[1] == 1 ? notify_message(f[@1] ?: @"", f[@2] ?: @"", f[@3], args, &sig) : nil;
+		BOOL known = out || menus_message(b[1] == 4, f[@7], f[@1] ?: @"", f[@2] ?: @"", f[@3], args);
 		if (b[1] == 1 && !(b[2] & 1)) {
 			NSMutableDictionary *to = [@{ @5: [Var of:@(its) as:@"u"], @6: [Var of:f[@7] as:@"s"] } mutableCopy];
 			if (!known)
 				to[@4] = [Var of:@"org.freedesktop.DBus.Error.UnknownMethod" as:@"s"];
-			post(known ? 2 : 3, to, nil, nil);
+			post(known ? 2 : 3, to, sig, out);
 		}
 	}
 }
@@ -294,6 +296,7 @@ void bus_in(const uint8_t *p, size_t n)
 		waits = [NSMutableDictionary new];
 		got = [NSMutableData new];
 		menus_bus();
+		notify_bus();
 	}
 	[got appendBytes:p length:n];
 	size_t at = 0;

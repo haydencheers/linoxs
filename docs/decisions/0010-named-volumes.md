@@ -14,7 +14,9 @@ write the directory (`./NAME`).
 
 **Each volume is an ext4 filesystem in a sparse file**,
 `~/.linoxs/volumes/NAME/disk.ext4`, attached as a disk of its own
-(`/dev/ubdb` and on). A directory of the Mac cannot keep Linux owners. The file
+(`/dev/ubdb` and on). When this was decided, a directory of the Mac could not keep Linux
+owners; now it can (decision 0006), but a volume is still faster, and knows upper
+and lower case. The file
 takes what is stored in it; space that is freed inside goes back to the Mac.
 A new one takes 8 MB. `--size` is a limit, 100 GB by default, and cannot be
 changed later.

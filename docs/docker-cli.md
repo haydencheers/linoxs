@@ -145,7 +145,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--umask` | same | |
 | `--use-api-socket` | no | |
 | `--user` | same | |
-| `--volume` | same | A missing folder is made, as docker does |
+| `--volume` | same | A missing folder is made, as docker does. `chown` works in a shared folder; on the Mac the files stay yours (decision 0006) |
 | `--volume-driver` | no | |
 | `--volumes-from` | to do | |
 | `--workdir` | same | |

@@ -95,11 +95,41 @@ image, which is pulled if it is missing.
 | `--cap-drop`, `--cap-add`, `--dns`, `--dns-option`, `--dns-search`, `--domainname`, `--group-add`, `--pids-limit`, `--read-only`, `--shm-size`, `--sysctl`, `--ulimit`, `--umask`, `--security-opt` | the same, carried out by init (`guest/init/settings.c`). Of `--security-opt`, `no-new-privileges`; there is no seccomp filter, AppArmor or SELinux. For a running environment they wait for its next start |
 | anything else | refused, not ignored; every option of docker's is in `docs/docker-cli.md` |
 
+## Owners in shared folders (20 Dec 2026)
+
+Databases and web servers `chown` their data folder when they start, then give up
+root. On macOS only root may give a file away, so that failed, and with it the
+documented `-v /my/own/datadir:...` of PostgreSQL, Redis, MongoDB and nginx.
+
+- `chown` in a shared folder is remembered beside the file, in the extended
+  attribute `dev.linoxs.owner`, and Linux sees that owner from then on, in later
+  runs too. On the Mac the file stays the user's own.
+- What a program without root's rights makes is its own. What root makes shows
+  as the Mac user's (501), as before.
+- The file flag `nodump` marks files that have the attribute, so that others cost
+  nothing: it comes with every `stat`. (It means "leave out" only to the old
+  `dump` program.)
+- Lost if a Mac program replaces the file by a new one, as many editors do when
+  they save; then it is the Mac user's again. A file that its owner may not read
+  (mode 0200, say) shows the Mac user too.
+
+| Microseconds a file | Shared folder | Named volume |
+|---|---|---|
+| create, 1 byte | 80 | 16 |
+| `stat`, not cached | 6.1 | 2.8 |
+| `stat` of one with an owner of its own | 18 | 2.7 |
+| `chown` | 43 | 2.3 |
+
+(Apple M4 Pro, 24 GB, macOS 26.7.3, 20 Dec 2026; a Python loop over 5,000 files,
+the median of 5, twice with the same result to within 3%. A video encoder was
+using about 3 of the CPUs meanwhile, so an idle Mac may do better.)
+
+Code: `host/os-darwin/hostfs.c`, `hostfs_new_owner` in the kernel. Checked by
+`tools/env/owners.sh`.
+
 ## Not done
 
 - The NAT links Homebrew's libslirp and glib dynamically, so
   `linoxs-net` runs only where they are installed. A distributable build
   would bundle or statically link them (licences: get advice first).
-- UID/GID mapping on hostfs: the program runs as root and sees Mac files
-  as owned by uid 501.
 - Several terminals at once: only the first gets window-size updates.

@@ -109,4 +109,10 @@ db; check "and after its VM was killed" "$(sql 'select count(*) from t')" "50000
 L stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null; L rm $P-db 2>/dev/null
 check "volume rm" "$(L volume rm $P-pg)" "$P-pg"
 check "and it is gone" "$("$X" volume ls -q | grep -c "^$P-pg$")$(ls -d "$LINOXS_HOME/volumes/$P-pg" 2>/dev/null)" "0"
+
+# Linux's owners in a folder of the Mac's
+mkdir "$tmp/own"
+check "chown, and who made a file, in a shared folder" "$(L run --no-net -v "$tmp/own:/data" -v "$root/tools/env:/t:ro" -w /data debian:13 sh /t/owners.sh 2>&1)" "$(cat tools/env/owners.txt)"
+check "kept for the next machine" "$(L run --no-net -v "$tmp/own:/data" -w /data debian:13 stat -c '%n %u:%g' l ro d/f d/sub/g | xargs)" "l 7:7 ro 999:999 d/f 999:999 d/sub/g 999:999"
+check "the Mac's own owner and contents stay" "$(stat -f %u "$tmp/own/ro") $(cat "$tmp/own/d/f")" "$(id -u) mine"
 [ $fails = 0 ] && echo PASS || { echo FAIL; exit 1; }

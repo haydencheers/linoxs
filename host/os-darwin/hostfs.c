@@ -13,6 +13,9 @@
  * - no statx: lstat/fstat, with st_birthtimespec as btime;
  * - renameat2 flags map to renamex_np (RENAME_EXCL, RENAME_SWAP);
  * - utimensat/futimens keep nanoseconds, which utimes() dropped;
+ * - owners: only root may give a file away on macOS, and we are not. What
+ *   chown asks for is kept in an extended attribute and shown from then on;
+ *   the flag UF_NODUMP, which comes with every stat, says that there is one;
  * - errno values are Linux ones (NEG_ERRNO).
  */
 #include <dirent.h>
@@ -25,6 +28,7 @@
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "internal.h"
@@ -53,12 +57,70 @@ static void stat_to_hostfs(const struct stat *st, struct hostfs_stat *p)
 	p->dev.min = minor(st->st_dev);
 }
 
+#define OWNER "dev.linoxs.owner"	/* "UID:GID" */
+
+/* The owner that Linux shall see, if it is not macOS's */
+static void owner(const char *path, int fd, struct stat *st)
+{
+	char b[32];
+	unsigned int u, g;
+	ssize_t n;
+
+	if (!(st->st_flags & UF_NODUMP))
+		return;
+	n = fd >= 0 ? fgetxattr(fd, OWNER, b, sizeof(b) - 1, 0, 0) :
+		getxattr(path, OWNER, b, sizeof(b) - 1, 0, XATTR_NOFOLLOW);
+	if (n <= 0)
+		return;
+	b[n] = 0;
+	if (sscanf(b, "%u:%u", &u, &g) == 2) {
+		st->st_uid = u;
+		st->st_gid = g;
+	}
+}
+
+static int set_owner(const char *path, int fd, int has_uid, uid_t uid, int has_gid, gid_t gid)
+{
+	struct stat st, now;
+	char b[32];
+	int r, locked;
+
+	if (fd >= 0 ? fstat(fd, &st) : lstat(path, &st))
+		return NEG_ERRNO();
+	now = st;
+	owner(path, fd, &now);
+	if (!has_uid)
+		uid = now.st_uid;
+	if (!has_gid)
+		gid = now.st_gid;
+	if (uid == now.st_uid && gid == now.st_gid)
+		return 0;
+	if (st.st_uid != geteuid())	/* not ours to give */
+		return -LINUX_EPERM;
+	snprintf(b, sizeof(b), "%u:%u", uid, gid);
+	/* macOS wants write permission for this, also of the owner */
+	locked = !(st.st_mode & S_IWUSR) && !S_ISLNK(st.st_mode);
+	if (locked && (fd >= 0 ? fchmod(fd, (st.st_mode & 07777) | S_IWUSR) :
+		       chmod(path, (st.st_mode & 07777) | S_IWUSR)))
+		return NEG_ERRNO();
+	r = fd >= 0 ? fsetxattr(fd, OWNER, b, strlen(b), 0, 0) :
+		setxattr(path, OWNER, b, strlen(b), 0, XATTR_NOFOLLOW);
+	if (!r && !(st.st_flags & UF_NODUMP))
+		r = fd >= 0 ? fchflags(fd, st.st_flags | UF_NODUMP) :
+			lchflags(path, st.st_flags | UF_NODUMP);
+	r = r ? NEG_ERRNO() : 0;
+	if (locked)
+		(void)(fd >= 0 ? fchmod(fd, st.st_mode & 07777) : chmod(path, st.st_mode & 07777));
+	return r == -LINUX_EACCES ? -LINUX_EPERM : r;
+}
+
 int stat_file(const char *path, struct hostfs_stat *p, int fd)
 {
 	struct stat st;
 
 	if ((fd >= 0 ? fstat(fd, &st) : lstat(path, &st)) < 0)
 		return NEG_ERRNO();
+	owner(path, fd, &st);
 	stat_to_hostfs(&st, p);
 	return 0;
 }
@@ -208,10 +270,10 @@ int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
 			return NEG_ERRNO();
 	}
 	if (v & (LINUX_ATTR_UID | LINUX_ATTR_GID)) {
-		uid_t u = (v & LINUX_ATTR_UID) ? attrs->ia_uid : (uid_t)-1;
-		gid_t g = (v & LINUX_ATTR_GID) ? attrs->ia_gid : (gid_t)-1;
-		if (fd >= 0 ? fchown(fd, u, g) : lchown(file, u, g))
-			return NEG_ERRNO();
+		err = set_owner(file, fd, !!(v & LINUX_ATTR_UID), attrs->ia_uid,
+				!!(v & LINUX_ATTR_GID), attrs->ia_gid);
+		if (err)
+			return err;
 	}
 	if (v & LINUX_ATTR_SIZE) {
 		if (fd >= 0 ? ftruncate(fd, attrs->ia_size) : truncate(file, attrs->ia_size))

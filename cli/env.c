@@ -1199,6 +1199,9 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 	const char *user = o->user ? o->user : read_line(file_of(name, "user"));
 	const char *dir = o->workdir ? o->workdir : read_line(file_of(name, "workdir"));
 	const char *person = read_line(file_of(name, "person"));
+	/* an image that says nothing: in an environment, the user's home */
+	if ((!dir || !*dir) && is_container(name))
+		dir = "/";
 	if (!person && o->with_person)
 		person = person_here();
 	if (person) {

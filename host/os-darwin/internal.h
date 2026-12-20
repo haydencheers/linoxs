@@ -19,6 +19,7 @@ extern const struct linoxs_downcalls linoxs_downcalls;
 
 /* Linux errno values the host returns on its own account. */
 #define LINUX_EPERM	1
+#define LINUX_EACCES	13
 #define LINUX_ENOENT	2
 #define LINUX_EIO	5
 #define LINUX_ENOMEM	12

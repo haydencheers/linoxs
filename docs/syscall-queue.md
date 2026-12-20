@@ -58,6 +58,9 @@ nginx the six most common are four fifths of them.
 
 ## Recommendation: stop here
 
+(Reopened by the owner on 20 Dec 2026 as a spike, plan P.8, to weigh the measured
+speed against the extra CPU time.)
+
 - The gain is at most 1.2 to 1.5 times for a server's thread, and it keeps a
   second core busy. nginx, Apache and PostgreSQL use several processes: the
   same core gives them more as another worker.

@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <regex.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "cli.h"
+#include "env.h"
 
 #define DEFAULT_SIZE "100G"	/* a limit; the file grows as it is used */
 #define MAX_VOLUMES 15		/* the kernel has 16 disks, / is one */
@@ -230,50 +231,110 @@ int volume_remove(const char *name)
 	return 0;
 }
 
+static const char *const vol_fields[][2] = { { "Name", "VOLUME NAME" }, { "Driver", "DRIVER" }, { "Scope", "SCOPE" },
+	{ "Mountpoint", "MOUNTPOINT" }, { "Labels", "LABELS" }, { 0 } };
+
+static const char *vol_field(const void *of, size_t f, int full)
+{
+	(void)full;
+	switch (f) {
+	case 0: return of;
+	case 3: return vol_file(of, "disk.ext4");
+	case 4: return "";
+	}
+	return "local";
+}
+
 static int vol_ls(int argc, char **argv)
 {
-	int quiet = argc == 1 && (!strcmp(argv[0], "-q") || !strcmp(argv[0], "--quiet"));
-	struct list names = { 0 };
+	int quiet = 0;
+	const char *format = NULL;
+	struct list filters = { 0 }, names = { 0 }, lines = { 0 };
+	const struct word_opt t[] = { { "quiet", 'q', &quiet, 0, 0 }, { "format", 0, 0, &format, 0 },
+		{ "filter", 'f', 0, 0, &filters }, { 0 } };
+	const char *use = "volume ls [-q] [-f FILTER] [--format FORMAT]";
 
-	if (argc > quiet)
-		fail("usage: linoxs volume ls [-q]");
+	if (word_options(argc, argv, t, use).n)
+		fail("usage: linoxs %s", use);
+	const char *f = quiet ? "{{.Name}}" : format;
+	int table = f && !strncmp(f, "table ", 6);
+	if (table) {
+		f += 6;
+		add(&lines, fill_in(f, vol_fields, vol_field, NULL, 0));
+	}
+	for (int k = 0; k < filters.n; k++) {
+		const char *v = filters.v[k];
+		if (strncmp(v, "name=", 5) && strncmp(v, "driver=", 7) && strcmp(v, "dangling=true") &&
+		    strcmp(v, "dangling=1") && strcmp(v, "dangling=false") && strcmp(v, "dangling=0"))
+			fail("--filter %s: only name=, dangling= and driver= here", v);
+	}
 	volume_names(&names);
-	if (!quiet)
+	if (!f)
 		printf("%-28s %-8s %8s  %s\n", "NAME", "STATUS", "DISK", "ENVIRONMENTS");
 	for (int i = 0; i < names.n; i++) {
 		const char *n = names.v[i];
-		if (quiet) {
-			puts(n);
-			continue;
+		int ok = 1, named = 0, like = 0;
+
+		for (int k = 0; k < filters.n; k++) {
+			const char *v = filters.v[k];
+			if (!strncmp(v, "name=", 5)) {
+				regex_t re;
+				if (regcomp(&re, v + 5, REG_EXTENDED | REG_NOSUB))
+					fail("--filter %s: not understood", v);
+				named = 1;
+				like |= !regexec(&re, n, 0, NULL, 0);
+				regfree(&re);
+			} else if (!strcmp(v, "dangling=true") || !strcmp(v, "dangling=1")) {
+				ok &= !*volume_users(n);
+			} else if (!strncmp(v, "driver=", 7)) {
+				ok &= !strcmp(v + 7, "local");
+			} else {
+				ok &= !!*volume_users(n);
+			}
 		}
-		printf("%-28s %-8s %8s  %s\n", n, volume_free(n) ? "free" : "in use",
-		       size_text(volume_room(n)), volume_users(n));
+		if (!ok || (named && !like))
+			continue;
+		if (f)
+			add(&lines, fill_in(f, vol_fields, vol_field, n, 0));
+		else
+			printf("%-28s %-8s %8s  %s\n", n, volume_free(n) ? "free" : "in use",
+			       size_text(volume_room(n)), volume_users(n));
 	}
+	if (table)
+		columns(&lines);
+	else
+		for (int i = 0; i < lines.n; i++)
+			puts(lines.v[i]);
 	return 0;
 }
 
 static int vol_rm(int argc, char **argv)
 {
-	if (!argc || argv[0][0] == '-')
-		fail("usage: linoxs volume rm NAME...");
-	for (int i = 0; i < argc; i++) {
-		check_name(argv[i]);
-		if (!exists(argv[i]))
-			fail("there is no volume %s", argv[i]);
-		const char *users = volume_users(argv[i]);
+	int force = 0;
+	const struct word_opt t[] = { { "force", 'f', &force, 0, 0 }, { 0 } };
+	struct list w = word_options(argc, argv, t, "volume rm [-f] NAME...");
+
+	if (!w.n)
+		fail("usage: linoxs volume rm [-f] NAME...");
+	for (int i = 0; i < w.n; i++) {
+		check_name(w.v[i]);
+		if (!exists(w.v[i]) && !force)
+			fail("there is no volume %s", w.v[i]);
+		const char *users = exists(w.v[i]) ? volume_users(w.v[i]) : "";
 		if (*users)
-			fail("volume %s belongs to the environment %s (linoxs rm it first)", argv[i], users);
+			fail("volume %s belongs to the environment %s (linoxs rm it first)", w.v[i], users);
 	}
-	for (int i = 0; i < argc; i++) {
-		if (volume_remove(argv[i]))
+	for (int i = 0; i < w.n; i++) {
+		if (exists(w.v[i]) && volume_remove(w.v[i]))
 			return 1;
-		puts(argv[i]);
+		puts(w.v[i]);
 	}
 	return 0;
 }
 
 int volume_cmd(int argc, char **argv)
 {
+	fail_status = 1;	/* as docker */
 	if (argc && !strcmp(argv[0], "create"))
 		return vol_create(argc - 1, argv + 1);
 	if (argc && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list")))

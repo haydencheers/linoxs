@@ -261,6 +261,33 @@ c $D export
 c $D export -o /nosuch/x ex1
 c $D rm ex1
 c $D volume rm exv
+# --- options of logs and volume
+$D run --name lg1 $A sh -c 'echo one; echo err >&2; sleep 2; echo two; sleep 2; echo three' >/dev/null 2>&1
+s 't=$($D logs -t lg1 2>/dev/null | sed -n "s/ two//p"); $D logs --since "$t" lg1; echo; $D logs --until "$t" lg1 | head -1; $D logs --since "${t%.*}Z" lg1 | tail -2; TZ=UTC $D logs --since "${t%.*}" lg1 | tail -1'
+c $D logs --since 1h lg1
+c $D logs --until 1h lg1
+c $D logs --since 2020-01-01 --until 2020-01-02T10:30 lg1
+c $D logs --since 2020-01-01T10:30:15.5+02:00 -n 1 lg1
+c $D logs --since 1577836800 lg1
+c $D logs --since 99999999999 lg1
+c $D logs --since yesterday lg1
+c $D logs --details lg1
+s '$D logs --details -t -n 1 lg1 | sed "s/^[-0-9]*T[0-9:.]*Z /TIME /"'
+s '$D logs -f --until 1s lg1 | wc -l | tr -d " "'
+c $D rm lg1
+$D volume create va1 >/dev/null; $D volume create vb1 >/dev/null; $D create --name vu1 -v va1:/v $A true >/dev/null
+c $D volume ls --filter name=va1 --format '{{.Name}} {{.Driver}} {{.Scope}}'
+c $D volume ls -q -f name=va -f name=vb
+c $D volume ls -q -f dangling=true -f name=v.1
+c $D volume ls -q -f dangling=false
+c $D volume ls -q -f driver=nosuch
+c $D volume ls --format 'table {{.Name}} {{.Driver}}' -f name=vb1
+c $D volume ls -f nosuch=1
+c $D volume rm va1
+c $D volume rm nosuch1
+c $D volume rm -f nosuch1 vb1
+c $D rm vu1
+c $D volume rm va1
 # --- health checks, stats
 H='{{.State.Health.Status}} {{.State.Health.FailingStreak}}'
 until_health() { i=0; while [ $i -lt 200 ] && [ "$($D inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" != "$2" ]; do sleep 0.05; i=$((i+1)); done; echo "$1 is $2"; }

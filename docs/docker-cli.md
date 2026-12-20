@@ -167,8 +167,8 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `export` | `--output` | | |
 | `login` | `--password`, `--password-stdin`, `--username` | | |
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
-| `volume ls` | `--quiet` | `--filter`, `--format` | `--cluster` |
-| `volume rm` | | `--force` | |
+| `volume ls` | `--format` (only fields), `--quiet` | `--filter` (only `name`, `dangling`, `driver`) | `--cluster` |
+| `volume rm` | `--force` | | |
 | `volume inspect` | `--format` | | |
 | `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
 | `cp` | `--archive`, `--follow-link`, `--quiet` | | |
@@ -183,7 +183,7 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `restart` | `--signal`, `--timeout` | | |
 | `kill` | `--signal` | | |
 | `ps` | `--all`, `--last`, `--latest`, `--no-trunc`, `--quiet` | `--size`; `--filter` (only `name`, `id`, `status`, `health`, `label`), `--format` (only fields) | |
-| `logs` | `--follow`, `--tail`, `--timestamps` | `--details`, `--since`, `--until` | |
+| `logs` | `--details`, `--follow`, `--since`, `--tail`, `--timestamps`, `--until` | | |
 | `exec` | `--detach`, `--env`, `--env-file`, `--interactive`, `--privileged`, `--tty`, `--user`, `--workdir` | `--detach-keys` | |
 | `attach` | | `--detach-keys`, `--no-stdin`, `--sig-proxy` | |
 | `container prune` | `--force` | `--filter` | |

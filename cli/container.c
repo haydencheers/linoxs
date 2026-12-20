@@ -1103,6 +1103,8 @@ static int port(int argc, char **argv)
 struct reader {
 	int fd;
 	long long skip;		/* lines not to show */
+	long long since, until;	/* ms; 0: any time */
+	int details;
 	int times, inside[3], shown[3];
 };
 
@@ -1128,13 +1130,16 @@ static long long read_output(struct reader *r, int show)
 
 			if (!r->inside[h.stream]) {
 				r->inside[h.stream] = 1;
-				r->shown[h.stream] = lines++ >= r->skip || show > 1;
+				r->shown[h.stream] = (lines++ >= r->skip || show > 1) &&
+					h.ms >= r->since && (!r->until || h.ms <= r->until);
 				if (show && r->shown[h.stream] && r->times) {
 					time_t t = h.ms / 1000;
 					char s[32];
 					strftime(s, sizeof(s), "%Y-%m-%dT%H:%M:%S", gmtime(&t));
 					fprintf(to, "%s.%03d000000Z ", s, (int)(h.ms % 1000));
 				}
+				if (show && r->shown[h.stream] && r->details)
+					putc(' ', to);	/* what a log driver adds: nothing here */
 			}
 			if (show && r->shown[h.stream])
 				fwrite(p, 1, (size_t)(e - p), to);
@@ -1147,13 +1152,68 @@ static long long read_output(struct reader *r, int show)
 	}
 }
 
+/*
+ * A point in time as docker takes it, in ms: how long ago ("1h30m", "1.5s"), a
+ * date or date and time, of the Mac's time zone unless it names one, or seconds
+ * since 1970.
+ */
+static long long point_in_time(const char *s, const char *option)
+{
+	static const struct { const char *name; double ms; } units[] = { { "ns", 1e-6 }, { "us", 1e-3 }, { "µs", 1e-3 },
+		{ "ms", 1 }, { "h", 3600e3 }, { "m", 60e3 }, { "s", 1e3 } };
+	static const char *const forms[] = { "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H", "%Y-%m-%d" };
+	const char *p = s;
+	double ms = 0, v, sign = 1;
+	char *e;
+
+	if (*p == '-' || *p == '+')
+		sign = *p++ == '-' ? -1 : 1;
+	while (isdigit((unsigned char)*p) || *p == '.') {
+		size_t u, n = sizeof(units) / sizeof(*units);
+		v = strtod(p, &e);
+		for (u = 0; u < n && strncmp(e, units[u].name, strlen(units[u].name)); u++)
+			;
+		if (u == n)
+			break;
+		ms += v * units[u].ms;
+		p = e + strlen(units[u].name);
+		if (!*p)
+			return wall_ms() - (long long)(sign * ms);
+	}
+	for (size_t i = 0; i < sizeof(forms) / sizeof(*forms); i++) {
+		struct tm tm = { .tm_isdst = -1 };
+		int h = 0, m = 0, n = 0;
+		const char *r = strptime(s, forms[i], &tm);
+
+		if (!r)
+			continue;
+		ms = 0;
+		if (*r == '.' && !i) {
+			ms = strtod(r, &e) * 1000;
+			r = e;
+		}
+		if (!*r)
+			return mktime(&tm) * 1000LL + (long long)ms;
+		if (!strcmp(r, "Z"))
+			return timegm(&tm) * 1000LL + (long long)ms;
+		if ((*r == '+' || *r == '-') && sscanf(r + 1, "%2d:%2d%n", &h, &m, &n) == 2 && !r[1 + n])
+			return (timegm(&tm) - (*r == '-' ? -1 : 1) * (h * 3600 + m * 60)) * 1000LL + (long long)ms;
+	}
+	v = strtod(s, &e);
+	if (!*s || *e || !isdigit((unsigned char)*s))
+		fail("--%s %s: want a time (2026-12-20T17:00:00), or how long ago (10m)", option, s);
+	return (long long)(v * 1000);
+}
+
 static int logs(int argc, char **argv)
 {
 	int follow = 0, times = 0;
-	const char *tail = NULL;
-	const struct word_opt t[] = { { "follow", 'f', &follow, 0, 0 }, { "timestamps", 't', &times, 0, 0 },
+	const char *tail = NULL, *since = NULL, *until = NULL;
+	int details = 0;
+	const struct word_opt t[] = { { "since", 0, 0, &since, 0 }, { "until", 0, 0, &until, 0 },
+		{ "details", 0, &details, 0, 0 }, { "follow", 'f', &follow, 0, 0 }, { "timestamps", 't', &times, 0, 0 },
 		{ "tail", 'n', 0, &tail, 0 }, { 0 } };
-	const char *use = "logs [-f] [-t] [-n LINES] NAME";
+	const char *use = "logs [-f] [-t] [-n LINES] [--since TIME] [--until TIME] NAME";
 	struct list w = names(argc, argv, t, use);
 
 	if (w.n != 1)
@@ -1161,7 +1221,9 @@ static int logs(int argc, char **argv)
 	const char *name = must_find(w.v[0]);
 	if (!is_container(name))
 		fail("%s is an environment: its programs' output went to whoever started them", name);
-	struct reader r = { .times = times };
+	struct reader r = { .times = times, .details = details };
+	r.since = since && *since ? point_in_time(since, "since") : 0;
+	r.until = until && *until ? point_in_time(until, "until") : 0;
 	/* Exists from the start, so that it can be followed */
 	r.fd = open(file_of(name, "output"), O_RDONLY | (follow ? O_CREAT : 0), 0600);
 	if (r.fd < 0)
@@ -1185,7 +1247,7 @@ static int logs(int argc, char **argv)
 		if (follow && !up && l >= 0)
 			flock(l, LOCK_UN);
 		read_output(&r, first ? 1 : 2);
-		if (!up)
+		if (!up || (r.until && wall_ms() > r.until))
 			return 0;
 		struct timespec wait = { 0, 250000000 };
 		kevent(kq, NULL, 0, &ev, 1, &wait);

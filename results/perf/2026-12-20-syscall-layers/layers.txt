@@ -1,0 +1,12 @@
+17:19  up 11:14, 3 users, load averages: 6.20 14.63 19.07
+leave the VM and return                720 ns  (710 to 728)
+trap, all registers, no Linux          767 ns  (764 to 773)
+getppid, 1 CPU                         827 ns  (818 to 846)
+read_1B_zero, 1 CPU                    826 ns  (821 to 851)
+pread_1KB_file, 1 CPU                  891 ns  (878 to 899)
+pipe_write+read_2calls, 1 CPU         1702 ns  (1672 to 1719)
+getppid, 4 CPU                         814 ns  (805 to 832)
+read_1B_zero, 4 CPU                    847 ns  (838 to 869)
+pread_1KB_file, 4 CPU                  909 ns  (898 to 938)
+pipe_write+read_2calls, 4 CPU         1743 ns  (1715 to 1754)
+17:19  up 11:15, 3 users, load averages: 6.02 13.50 18.45

@@ -33,8 +33,8 @@ the registers into memory and leaves the VM. `hv_vcpu_run` returns in
 linoxs-vm, and the Linux kernel, an ordinary function call away, handles the
 call as it would on any machine. Then the program resumes.
 
-**Why?** Partly because it had not been done and we wanted to know if it could
-be. But it gives real things:
+**Why?** Mostly because it had not been done and we wanted to know if it could
+be (see [Could a normal VM do this?](#could-a-normal-vm-do-this)). What it gives:
 
 - A real Linux kernel, so everything Linux has works: namespaces, cgroups,
   overlayfs, netfilter, ptrace, BPF, systemd, Docker. Not an imitation of
@@ -161,6 +161,38 @@ docker's model throws work away; a development system should keep it.
 **SSH without a port** ([0015](decisions/0015-ssh.md)): `ssh` runs
 `linoxs ssh --stdio NAME` as its connection, which starts the environment if
 need be and one `sshd` for that connection. Nothing listens on the Mac.
+
+## Could a normal VM do this?
+
+Yes, all of it. Nothing linoxs does needs the kernel outside the VM, and other
+projects have done most of it with the kernel inside:
+
+| linoxs | With the kernel in a VM |
+|---|---|
+| No daemon, one process per machine | libkrun and krunvm start a small VM for each command |
+| Linux windows as Mac windows | a Wayland proxy over a virtual device, as ChromeOS does (sommelier, virtio-wl) |
+| The GPU | the same Venus protocol over virtio-gpu, as krunkit does on the Mac |
+| Sound | a virtual sound card (virtio-snd) |
+| Memory given back to the Mac | balloon drivers and free page reporting |
+| Mac folders and their changes | virtiofs; passing on changes is harder, and OrbStack does it |
+| Ports, SSH, environments, docker's commands, desktops, the app | do not depend on where the kernel is |
+
+And system calls would be about ten times faster.
+
+What the design gives is convenience, not features:
+
+- **One process holds it all.** The kernel reads a window's pixels, calls
+  macOS or opens a Mac file directly, with no virtual device or protocol in
+  between. That made Mac folders, windows and published ports quick to build.
+- **The kernel is an ordinary Mac program.** lldb debugs it, Instruments
+  profiles it, and its crash is a process's crash. The byte-at-a-time memory
+  copy was found by profiling the kernel with the Mac's own tools.
+- **No virtual hardware:** no devices to emulate, no drivers for them in the
+  guest.
+
+So the real answer to "why this way" is: because it had not been done, and we
+wanted to know if it works and what it costs. It works; it costs system calls.
+The features would carry over to a conventional VM.
 
 ## What we chose not to do
 

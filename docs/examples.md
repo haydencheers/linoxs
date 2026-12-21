@@ -154,6 +154,14 @@ linoxs update --volume-rm /home/me/notes.md dev
 linoxs update -m 8G --cpus 8 dev                 # from its next start
 ```
 
+A program in an environment that listens on a TCP port is on the Mac's
+`localhost` by itself, with no `-p`:
+
+```sh
+linoxs run dev python3 -m http.server 8000 &     # then http://localhost:8000
+linoxs port dev                                  # 8000/tcp -> 127.0.0.1:8000
+```
+
 Options given to `create` are kept for every run in it. Ubuntu, Fedora, Alpine
 and the like work as environments too: any image.
 

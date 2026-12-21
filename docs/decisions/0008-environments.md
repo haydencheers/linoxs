@@ -100,6 +100,34 @@ again until there was room; with all of these blocks none of 8, as before the ch
 `create` and `run -d` now refuse, as `copy` does, when the Mac has less than 256 MB
 left.
 
+### Ports by themselves (22 Dec 2026, plan R.2)
+
+A program in an environment that listens on a TCP port is on the Mac's
+`localhost` under the same number, without `-p`, as with VS Code's and
+OrbStack's: `npm run dev` in an environment, then `http://localhost:5173` in
+Safari.
+
+- A process of init's (`guest/init/ports.c`, `linoxs-ports` in `ps`) reads
+  `/proc/net/tcp` and `tcp6`: every second for half a minute after a change,
+  else every three. It tells init "+PORT" or "-PORT"; init tells the keeper
+  (`S_PORT`); the keeper tells `linoxs-net` over a socket pair
+  (`--control`), which listens on the Mac's 127.0.0.1:PORT with
+  `slirp_add_hostfwd` and stops with `slirp_remove_hostfwd`. So it is the
+  path of `-p` ports, at run time.
+- Listened on everywhere (`0.0.0.0`, `::`) or on 10.0.2.15: forwarded as is.
+  On `127.0.0.1` or `::1` only, as many development servers do: the watcher
+  listens on 10.0.2.15:PORT itself and relays each connection to the
+  program's loopback address.
+- Only 127.0.0.1 on the Mac: nothing in the environment is offered to the
+  network by itself. A port the Mac has already is left alone (linoxs-net
+  answers "no"); `-p` ports are left to `-p`.
+- Containers do not get it, as docker's do not; `LINOXS_AUTO_PORTS=0` turns
+  it off for an environment's start. `linoxs port ENV` and `ps` show them
+  (`envs/NAME/ports-auto`).
+- Cost, measured (M4 Pro, macOS 26.7.3, Alpine environment idle, CPU time of
+  the VM process over 60 s): 0.25% of a CPU with it, 0.13% without.
+- Test: `tools/net/auto-ports-test.py` (9 checks).
+
 ## Limits
 
 - `fsync` reaches macOS, not necessarily the SSD's cells: a killed
@@ -107,5 +135,6 @@ left.
 - `/run` and `/tmp` are on the disk and are kept, as in a stopped and
   restarted Docker container.
 - Terminal output makes two more hops than in a one-off run.
+- Ports by themselves are TCP only; UDP needs `-p`.
 - `linoxs run --image` stays a throwaway run unless it has `--name` or `-d`
   (decision 0012).

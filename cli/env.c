@@ -396,9 +396,81 @@ static int as_it_is(int ms)
 	return ms;
 }
 
+/* ---- ports forwarded by themselves (plan R.2, guest/init/ports.c) ---- */
+
+static int auto_ctl = -1;		/* to linoxs-net, which forwards them */
+static struct list auto_on;		/* "PORT", forwarded now */
+
+/* Is PORT one that -p publishes? Then it is there already. */
+static int published_tcp(const struct opts *o, int port)
+{
+	for (int i = 0; i < o->ports.n; i++) {
+		const char *p = o->ports.v[i], *slash = strchr(p, '/'), *colon = strrchr(p, ':');
+		if (slash && strncmp(slash, "/tcp", 4))
+			continue;
+		if (atoi(colon ? colon + 1 : p) == port)
+			return 1;
+	}
+	return 0;
+}
+
+static void auto_write(const char *name)
+{
+	char *path = file_of(name, "ports-auto"), *tmp = xasprintf("%s.new", path);
+	FILE *f = fopen(tmp, "w");
+
+	for (int i = 0; f && i < auto_on.n; i++)
+		fprintf(f, "%s/tcp 127.0.0.1:%s\n", auto_on.v[i], auto_on.v[i]);
+	if (f && !fclose(f))
+		rename(tmp, path);
+}
+
+/* linoxs-net's answers: "ok PORT", "no PORT" (the Mac's is taken), "off PORT" */
+static void auto_answers(const char *name)
+{
+	static char b[4096];
+	static size_t n;
+	ssize_t r;
+	int changed = 0;
+
+	while ((r = read(auto_ctl, b + n, sizeof(b) - 1 - n)) > 0) {
+		n += (size_t)r;
+		b[n] = 0;
+		char *line = b, *end;
+		while ((end = strchr(line, '\n'))) {
+			*end = 0;
+			char word[8];
+			int port;
+			if (sscanf(line, "%7s %d", word, &port) == 2) {
+				char *p = xasprintf("%d", port);
+				int at = -1;
+				for (int i = 0; i < auto_on.n; i++)
+					if (!strcmp(auto_on.v[i], p))
+						at = i;
+				if (!strcmp(word, "ok") && at < 0) {
+					add(&auto_on, p);
+					changed = 1;
+				} else if (!strcmp(word, "off") && at >= 0) {
+					auto_on.v[at] = auto_on.v[--auto_on.n];
+					changed = 1;
+				}
+			}
+			line = end + 1;
+		}
+		n -= (size_t)(line - b);
+		memmove(b, line, n);
+	}
+	if (r == 0) {
+		close(auto_ctl);
+		auto_ctl = -1;
+	}
+	if (changed)
+		auto_write(name);
+}
+
 static void keeper(const char *name, int listener, const struct opts *o, struct buf *cmd)
 {
-	int to[2], from[2], mem[2], memory = -1, big = SES_WINDOW;
+	int to[2], from[2], mem[2], memory = -1, big = SES_WINDOW, ctl[2] = { -1, -1 };
 	struct buf in = { 0 }, out = { 0 };
 
 	signal(SIGPIPE, SIG_IGN);
@@ -416,11 +488,22 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, mem))
 		fail("socketpair: %s", strerror(errno));
 	fcntl(mem[0], F_SETFD, FD_CLOEXEC);
+	/* An environment's ports reach the Mac by themselves; a container's
+	 * only with -p, as docker's. LINOXS_AUTO_PORTS=0: not at all. */
+	const char *want_auto = getenv("LINOXS_AUTO_PORTS");
+	if (!o->no_net && !is_container(name) && !(want_auto && !strcmp(want_auto, "0")) &&
+	    !socketpair(AF_UNIX, SOCK_STREAM, 0, ctl)) {
+		fcntl(ctl[0], F_SETFD, FD_CLOEXEC);
+		puts_(cmd, " LINOXS_PORTS=1");
+	}
+	unlink(file_of(name, "ports-auto"));
 	pid_t vm = fork();
 	if (vm < 0)
 		fail("fork: %s", strerror(errno));
 	if (vm == 0) {
 		setenv("LINOXS_MEM_TO", xasprintf("%d", mem[1]), 1);
+		if (ctl[1] >= 0)
+			setenv("LINOXS_NET_CTL", xasprintf("%d", ctl[1]), 1);
 		signal(SIGPIPE, SIG_DFL);
 		signal(SIGINT, SIG_DFL);
 		dup2(to[1], 0);
@@ -430,6 +513,11 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	close(to[1]);
 	close(from[1]);
 	close(mem[1]);
+	if (ctl[1] >= 0) {
+		close(ctl[1]);
+		auto_ctl = ctl[0];
+		nonblock(auto_ctl);
+	}
 	nonblock(to[0]);
 	nonblock(from[0]);
 	nonblock(listener);
@@ -479,7 +567,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		}
 
 		int np = 3;
-		pf = realloc(pf, (size_t)(np + nclients + 1) * sizeof(*pf));
+		pf = realloc(pf, (size_t)(np + nclients + 2) * sizeof(*pf));	/* the microphone, linoxs-net */
 		pf[0] = (struct pollfd){ .fd = from[0], .events = POLLIN };
 		pf[1] = (struct pollfd){ .fd = out.len ? to[0] : -1, .events = POLLOUT };
 		pf[2] = (struct pollfd){ .fd = listener, .events = POLLIN };
@@ -490,6 +578,8 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		}
 		int polled = nclients, micp = np;
 		pf[np++] = (struct pollfd){ .fd = out.len < 8 * SES_MAX ? sound_mic_fd() : -1, .events = POLLIN };
+		int ctlp = np;
+		pf[np++] = (struct pollfd){ .fd = auto_ctl, .events = POLLIN };
 		if (poll(pf, (nfds_t)np, (paused ? as_it_is : health_wait)(mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
 				mainp.kill_at - now_ms() < 500 ? mainp.kill_at - now_ms() : 500 : 0) :
 			 kill_at || !used ? 500 : -1)) < 0)
@@ -502,6 +592,9 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			if (n > 0)
 				put_frame(&out, 0, S_MIC_DATA, 0, mic, (uint32_t)n);
 		}
+
+		if (pf[ctlp].revents && auto_ctl >= 0)
+			auto_answers(name);
 
 		/* the guest */
 		if (pf[0].revents) {
@@ -518,6 +611,15 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 				}
 				if (f.type == S_MIC) {
 					sound_mic((int)f.arg);
+					continue;
+				}
+				if (f.type == S_PORT) {
+					int port = (int)(f.arg & 0xffff);
+					if (auto_ctl >= 0 && !published_tcp(o, port)) {
+						char line[16];
+						int k = snprintf(line, sizeof(line), "%c%d\n", f.arg >> 16 ? '+' : '-', port);
+						(void)!write(auto_ctl, line, (size_t)k);
+					}
 					continue;
 				}
 				struct client *c = client_of(f.id);
@@ -768,6 +870,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			put_state(name, &mainp.st);
 	}
 	unlink(file_of(name, "ports"));
+	unlink(file_of(name, "ports-auto"));
 	unlink(paused_file);
 	char text[4096] = "";
 	if (!ready) {

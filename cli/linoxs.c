@@ -549,6 +549,10 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 					add(&h, "-p");
 					add(&h, udp.v[k]);
 				}
+				if (getenv("LINOXS_NET_CTL")) {	/* the keeper's: ports by themselves */
+					add(&h, "--control");
+					add(&h, getenv("LINOXS_NET_CTL"));
+				}
 				add(&h, NULL);
 				setsid();	/* our ^C is for the program, not for it */
 				execv(helper, (char *const *)h.v);

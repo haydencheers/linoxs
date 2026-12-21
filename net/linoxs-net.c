@@ -187,6 +187,43 @@ static const SlirpCb callbacks = {
 	.unregister_poll_socket = unregister_poll_socket,
 };
 
+/* ---- ports forwarded by themselves (linoxs's keeper, plan R.2) ---- */
+
+/* "+PORT": forward the Mac's 127.0.0.1:PORT to the guest's; "-PORT": no
+ * more. Answers "ok PORT", "no PORT" (taken on the Mac), "off PORT". */
+static int control(Slirp *slirp, int fd, struct in_addr lo, struct in_addr guest)
+{
+	static char b[4096];
+	static size_t n;
+	ssize_t r = read(fd, b + n, sizeof(b) - 1 - n);
+
+	if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR))
+		return -1;
+	if (r < 0)
+		return 0;
+	n += (size_t)r;
+	b[n] = 0;
+	char *line = b, *end;
+	while ((end = strchr(line, '\n'))) {
+		*end = 0;
+		int port = atoi(line + 1);
+		char a[32];
+		int k = 0;
+		if (port > 0 && port < 65536 && *line == '+')
+			k = snprintf(a, sizeof(a), "%s %d\n", slirp_add_hostfwd(slirp, 0, lo, port, guest, port) < 0 ? "no" : "ok", port);
+		else if (port > 0 && port < 65536 && *line == '-') {
+			slirp_remove_hostfwd(slirp, 0, lo, port);
+			k = snprintf(a, sizeof(a), "off %d\n", port);
+		}
+		if (k)
+			(void)!write(fd, a, (size_t)k);
+		line = end + 1;
+	}
+	n -= (size_t)(line - b);
+	memmove(b, line, n);
+	return 0;
+}
+
 /* ---- main ---- */
 
 static void usage(void)
@@ -206,7 +243,7 @@ static int parse_port(const char *s, char **end)
 int main(int argc, char **argv)
 {
 	pid_t parent = 0;
-	int ready = -1, mtu = 1500;
+	int ready = -1, mtu = 1500, ctl = -1;
 	const char *fwd[64];
 	int nfwd = 0;
 
@@ -220,6 +257,8 @@ int main(int argc, char **argv)
 			fwd[nfwd++] = argv[++i];
 		else if (!strcmp(a, "--ready") && i + 1 < argc)
 			ready = atoi(argv[++i]);
+		else if (!strcmp(a, "--control") && i + 1 < argc)
+			ctl = atoi(argv[++i]);
 		else if (!strcmp(a, "--mtu") && i + 1 < argc)
 			mtu = atoi(argv[++i]);
 		else if (!strcmp(a, "--debug"))
@@ -329,6 +368,7 @@ bad:
 		npfds = 0;
 		int fi = add_poll(frame_fd, SLIRP_POLL_IN, NULL);
 		int ki = add_poll(kq, SLIRP_POLL_IN, NULL);
+		int ci = ctl >= 0 ? add_poll(ctl, SLIRP_POLL_IN, NULL) : -1;
 		slirp_pollfds_fill_socket(slirp, &timeout, add_poll, NULL);
 
 		int n = poll(pfds, npfds, (int)timeout);
@@ -351,6 +391,10 @@ bad:
 					goto out;	/* peer closed */
 				break;
 			}
+		}
+		if (n > 0 && ci >= 0 && pfds[ci].revents && control(slirp, ctl, lo, guest) < 0) {
+			close(ctl);
+			ctl = -1;
 		}
 		slirp_pollfds_poll(slirp, n < 0, get_revents, NULL);
 

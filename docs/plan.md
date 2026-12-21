@@ -264,7 +264,7 @@ built from source.
 
 | # | Task | Who | Needs | Status |
 |---|---|---|---|---|
-| R.2 | Ports forwarded by themselves: a program in an environment that starts listening is reachable on the Mac's `localhost` without `-p`, as in VS Code and OrbStack. The published-port path (`os-linoxs/hostport.c`) exists; what is missing is noticing new listeners | Claude | | to do |
+| R.2 | Ports forwarded by themselves: a program in an environment that starts listening is reachable on the Mac's `localhost` without `-p`, as in VS Code and OrbStack. The published-port path (`os-linoxs/hostport.c`) exists; what is missing is noticing new listeners | Claude | | done 22 Dec 2026: init watches `/proc/net/tcp*`, the keeper has `linoxs-net` forward each to the Mac's 127.0.0.1 at run time; loopback-only listeners relayed; environments only (decision 0008) |
 | R.3 | User-defined networks: `network create`, `--network NAME`, containers that reach each other by name, what Compose files need. On its own it does not run them: `docker compose` speaks Docker's API, which linoxs has not (that stays in an environment with Docker) | Claude | | to do |
 | R.4 | x86-64 images: Rosetta for Linux needs Apple's Virtualization framework, which linoxs does not use. Try FEX-Emu, an x86-64 emulator that is an ordinary arm64 Linux program, in an environment. A spike first | Claude | | idea |
 | R.5 | Start at login and `--restart`: a small launchd agent that starts chosen environments when the user logs in, and restarts containers that end | Claude | | to do |

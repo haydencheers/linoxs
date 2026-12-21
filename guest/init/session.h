@@ -68,6 +68,9 @@ enum {
 			 * channels, 32-bit float (decision 0018) */
 	S_MIC,		/* init -> keeper, id 0: arg 1, a program records; 0, none */
 	S_MIC_DATA,	/* keeper -> init, id 0: samples from the microphone, as S_SOUND */
+	S_PORT,		/* init -> keeper, id 0: a TCP port is listened on (arg:
+			 * the port | 1 << 16) or not any more (arg: the port),
+			 * for the Mac's localhost (ports.c, plan R.2) */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */

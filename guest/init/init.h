@@ -77,4 +77,7 @@ void volumes_down(void);
 
 void x_dir_is_roots(void);	/* windows.c */
 
+/* ports.c: watches TCP ports for the Mac's localhost; its pipe */
+int ports_start(void);
+
 #endif

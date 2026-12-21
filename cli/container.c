@@ -851,15 +851,18 @@ static const char *command_text(const char *name, int full)
 /* Its published ports: "80/tcp" in GUEST, "127.0.0.1:8080" in HOST */
 void ports_of(const char *name, struct list *guest, struct list *host)
 {
-	FILE *f = fopen(file_of(name, "ports"), "r");
 	char g[32], h[128];
 
-	while (f && fscanf(f, "%31s %127s", g, h) == 2) {
-		add(guest, strdup(g));
-		add(host, strdup(h));
+	/* -p's, then those that an environment forwards by itself */
+	for (int k = 0; k < 2; k++) {
+		FILE *f = fopen(file_of(name, k ? "ports-auto" : "ports"), "r");
+		while (f && fscanf(f, "%31s %127s", g, h) == 2) {
+			add(guest, strdup(g));
+			add(host, strdup(h));
+		}
+		if (f)
+			fclose(f);
 	}
-	if (f)
-		fclose(f);
 }
 
 static const char *ports_text(const char *name)

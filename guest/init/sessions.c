@@ -424,6 +424,29 @@ static void read_sound(void)
 		send_frame(0, S_SOUND, 0, b, (uint32_t)r);
 }
 
+/* "+PORT" and "-PORT" lines from ports.c, to the keeper */
+static void read_ports(int fd)
+{
+	static char b[4096];
+	static size_t n;
+	ssize_t r;
+
+	while ((r = read(fd, b + n, sizeof(b) - 1 - n)) > 0) {
+		n += (size_t)r;
+		b[n] = 0;
+		char *line = b, *end;
+		while ((end = strchr(line, '\n'))) {
+			*end = 0;
+			int port = atoi(line + 1);
+			if ((*line == '+' || *line == '-') && port > 0 && port < 65536)
+				send_frame(0, S_PORT, (uint32_t)port | (*line == '+' ? 1u << 16 : 0), NULL, 0);
+			line = end + 1;
+		}
+		n -= (size_t)(line - b);
+		memmove(b, line, n);
+	}
+}
+
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
 	char **argv = NULL, **env = NULL, *user = "", *cwd = "", *person = NULL;
@@ -798,7 +821,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[5 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound, microphone */
+	static struct pollfd pf[6 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound, microphone, ports */
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -814,6 +837,8 @@ void serve_sessions(void)
 	if (getenv("LINOXS_INIT"))
 		systemd_start();
 	int told = 0;
+	/* An environment's ports, for the Mac's localhost (the keeper asks) */
+	int ports_fd = getenv("LINOXS_PORTS") ? ports_start() : -1;
 
 	while (1) {
 		int n = 1, wait_ms = -1;
@@ -853,6 +878,8 @@ void serve_sessions(void)
 			pf[n++] = (struct pollfd){ .fd = links_fd, .events = POLLIN };
 		if (sound_fd >= 0)
 			pf[n++] = (struct pollfd){ .fd = sound_fd, .events = POLLIN };
+		if (ports_fd >= 0)
+			pf[n++] = (struct pollfd){ .fd = ports_fd, .events = POLLIN };
 		if (mic_fd >= 0 && !mic_on)	/* room in it: recording begins */
 			pf[n++] = (struct pollfd){ .fd = mic_fd, .events = POLLOUT };
 		if (mic_on && (wait_ms < 0 || wait_ms > 250))	/* has it ended? */
@@ -896,6 +923,8 @@ void serve_sessions(void)
 			read_links();
 		if (sound_fd >= 0)
 			read_sound();
+		if (ports_fd >= 0)
+			read_ports(ports_fd);
 		mic_check();
 		for (int i = 0; i < MAX_SESSIONS; i++) {
 			struct session *s = ses[i];

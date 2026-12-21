@@ -103,7 +103,10 @@ GNOME's Terminal will not start without one (exit status 8).
   watchers are clients of the Mac's window and would keep it open after the
   desktop has ended: it now ends with the desktop (its process id).
 - Desktops made before these are brought up to date when next opened, or by
-  `linoxs apps`, once (`envs/NAME/desktop-v3`).
+  `linoxs apps`, once (`envs/NAME/desktop-v4`); only marked so when every
+  script went in. Opened from its Mac app or the Dock a desktop is `linoxs gui
+  NAME /usr/local/bin/linoxs-desktop`, not `linoxs desktop`: that brings it up
+  to date too (it did not, and an owner's GNOME kept its old size and Log Out).
 
 ## Tested
 

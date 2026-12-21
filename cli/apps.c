@@ -276,16 +276,23 @@ int env_apps(int argc, char **argv)
 		a.dir = new_dir(name);
 	}
 	save(name, &a);
-	/* A desktop made before desktops had an entry: give it one first */
-	if (!access(file_of(name, "desktop"), F_OK) && access(file_of(name, "desktop-v3"), F_OK)) {
-		char *argv2[] = { "/bin/sh", xasprintf("%s/linoxs-desktop", exe_dir()), "refresh", (char *)name, NULL };
-		pid_t pid;
-		int st;
-		if (!posix_spawn(&pid, argv2[0], NULL, NULL, argv2, environ))
-			while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
-				;
-	}
+	desktop_refresh(name);	/* a desktop made before desktops had an entry */
 	return renew(name, &a);
+}
+
+/* A desktop made by an older linoxs: bring its scripts and entry up to date,
+ * once (linoxs-desktop's up_to_date). For linoxs apps, and for linoxs gui:
+ * its Mac app and the Dock open it with that, not with linoxs desktop */
+void desktop_refresh(const char *name)
+{
+	if (access(file_of(name, "desktop"), F_OK) || !access(file_of(name, "desktop-v4"), F_OK))
+		return;
+	char *argv2[] = { "/bin/sh", xasprintf("%s/linoxs-desktop", exe_dir()), "refresh", (char *)name, NULL };
+	pid_t pid;
+	int st;
+	if (!posix_spawn(&pid, argv2[0], NULL, NULL, argv2, environ))
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+			;
 }
 
 /* A session has ended: were programs installed or removed? */

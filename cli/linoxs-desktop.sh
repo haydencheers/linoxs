@@ -361,24 +361,26 @@ install_into() {	# NAME KIND
 	gnome_session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session'
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
-	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v3"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v4"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
 # Desktops made before there was an entry (for the name and icon), a title in
-# the session script, and GNOME's Log Out and size: once (desktop-v3)
+# the session script, and GNOME's Log Out and size: once (desktop-v4)
 up_to_date() {	# NAME
 	name=$1
-	[ ! -f "$HOME_STORE/envs/$name/desktop-v3" ] || return 0
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v4" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
 	echo "linoxs: bringing $name's desktop up to date" >&2
 	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
 		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
-	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' || true
-	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' || true
-	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' || true
-	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v3"
+	# Only if all of it went in is it done: otherwise again the next time
+	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' &&
+	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' &&
+	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
+	plasma_inner | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v4"
 }
 
 [ $# -ge 1 ] || usage

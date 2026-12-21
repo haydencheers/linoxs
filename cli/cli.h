@@ -90,6 +90,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 int env_create(int argc, char **argv);
 int env_shell(int argc, char **argv);
 int env_gui(int argc, char **argv);
+void desktop_refresh(const char *name);
 int env_apps(int argc, char **argv);	/* apps.c */
 int env_ssh(int argc, char **argv);	/* ssh.c */
 int env_up(int argc, char **argv);	/* project.c */

@@ -1454,6 +1454,8 @@ int env_gui(int argc, char **argv)
 	char *java = xasprintf("J2D_UISCALE=%d", scale && atoi(scale) > 0 ? atoi(scale) : 2);
 	o.env = with_first(&o.env, java);
 	o.desktop = 1;
+	if (argc > n + 1 && !strcmp(argv[n + 1], "/usr/local/bin/linoxs-desktop"))
+		desktop_refresh(name);
 	build_request(name, &o, 0, argc - n - 1, argv + n + 1, &req);
 	int s = reach(name, &o, &started);
 

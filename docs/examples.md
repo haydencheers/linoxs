@@ -201,6 +201,12 @@ menu and windows. The clipboard, the keyboard layout, Retina scaling, full
 screen and notifications are the Mac's. X11 programs work too, through
 Xwayland.
 
+Drags work between Linux programs, and between them and the Mac. A file
+dropped on a Linux window, on a Linux app's Dock icon, or opened with the
+Finder's Open With is opened where it is if it is in a folder the environment
+shares (`-v`); otherwise a copy goes into `~/Dropped` in the environment. A
+Linux file dragged to the Finder is copied there.
+
 ```sh
 linoxs run -u root dev apt-get install -y thunar mousepad gimp
 linoxs gui dev thunar                            # a Mac window

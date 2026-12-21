@@ -556,7 +556,8 @@ static void send_icon(const char *app)
 #define MAX_ACTIONS 16
 
 static struct entry {
-	char id[256], icon[512], categories[512];
+	char id[256], icon[512], categories[512], types[1024];
+	char *open[MAX_WORDS + 1];	/* Exec with its %f, %F, %u and %U */
 	struct action {
 		char key[64], name[256];
 		char *argv[MAX_WORDS + 1];
@@ -566,8 +567,9 @@ static struct entry {
 } mine_is;
 
 /* Exec's words: "..." with \ in it, %f and the like left out as we open
- * nothing, and flatpak's @@ around them too */
-static void split(const char *s, char **argv)
+ * nothing, and flatpak's @@ around them too. FILES: keep %f, %F, %u and %U,
+ * for the Mac to put files in (W_RUN). */
+static void split_as(const char *s, char **argv, int files)
 {
 	int n = 0;
 
@@ -591,6 +593,10 @@ static void split(const char *s, char **argv)
 			} else if (c == '%' && s[1]) {
 				if (*++s != '%') {
 					field = 1;
+					if (files && strchr("fFuU", *s) && k < sizeof(w) - 2) {
+						w[k++] = '%';
+						w[k++] = *s;
+					}
 					continue;
 				}
 			}
@@ -602,6 +608,11 @@ static void split(const char *s, char **argv)
 			argv[n++] = strdup(w);
 	}
 	argv[n] = NULL;
+}
+
+static void split(const char *s, char **argv)
+{
+	split_as(s, argv, 0);
 }
 
 static const char *base(const char *p)
@@ -660,6 +671,8 @@ static void free_entry(struct entry *e)
 	for (int i = 0; i < e->n; i++)
 		for (int k = 0; e->a[i].argv[k]; k++)
 			free(e->a[i].argv[k]);
+	for (int k = 0; e->open[k]; k++)
+		free(e->open[k]);
 	memset(e, 0, sizeof(*e));
 }
 
@@ -697,12 +710,17 @@ static int read_entry(const char *dir, const char *file, struct entry *e, char *
 		v += strspn(v, " \t");
 		if (!strcmp(line, "Name"))
 			snprintf(a->name, sizeof(a->name), "%s", v);
-		else if (!strcmp(line, "Exec") && !a->argv[0])
+		else if (!strcmp(line, "Exec") && !a->argv[0]) {
 			split(v, a->argv);
+			if (a == e->a)
+				split_as(v, e->open, 1);
+		}
 		else if (a != e->a)
 			;
 		else if (!strcmp(line, "Icon"))
 			snprintf(e->icon, sizeof(e->icon), "%s", v);
+		else if (!strcmp(line, "MimeType"))
+			snprintf(e->types, sizeof(e->types), "%s", v);
 		else if (!strcmp(line, "Categories"))
 			snprintf(e->categories, sizeof(e->categories), "%s", v);
 		else if (!strcmp(line, "Actions"))
@@ -788,6 +806,16 @@ static void send_entry(void)
 			ADD(e->a[0].argv[i]);
 		for (int i = 1; i < e->n; i++)
 			ADD(e->a[i].name);
+		/* Newer: after a word that no action has as its name, what it
+		 * opens and how (W_RUN) */
+		ADD("\001");
+		ADD(e->types);
+		for (words = 0; e->open[words]; words++)
+			;
+		snprintf(count, sizeof(count), "%d", words);
+		ADD(count);
+		for (int i = 0; i < words; i++)
+			ADD(e->open[i]);
 #undef ADD
 	}
 	frame(W_APP, 0, 0, b, n);
@@ -871,16 +899,25 @@ static void as_program(void)
 		close(null);
 }
 
-static void run_action(uint32_t i)
+/* Action I of the entry, or WORDS (P, LEN): each with its 0 */
+static void run_action(uint32_t i, const char *p, size_t len)
 {
-	if (i >= (uint32_t)mine_is.n)
+	char *words[256];
+	int n = 0;
+
+	for (size_t at = 0; at < len && n < 255; at += strnlen(p + at, len - at) + 1)
+		words[n++] = (char *)p + at;
+	words[n] = NULL;
+	if (!n && i >= (uint32_t)mine_is.n)
+		return;
+	if (len && (!n || p[len - 1]))
 		return;
 	if (fork())
 		return;
 	signal(SIGPIPE, SIG_DFL);
 	signal(SIGINT, SIG_DFL);
 	as_program();
-	char **argv = mine_is.a[i].argv;
+	char **argv = n ? words : mine_is.a[i].argv;
 	environ = run_env;
 	execvp(argv[0], argv);
 	fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(errno));
@@ -1379,6 +1416,73 @@ static void x_run(void)
 	}
 }
 
+/* LINOXS_OPEN_WAIT=1, from a Mac app that was started to open files: the
+ * program waits for the words to run, from the first W_RUN, which come
+ * through this pipe. None, or none within 60 s: its own. */
+static int open_wait = -1;
+
+static void open_with(const char *p, size_t len)
+{
+	for (size_t at = 0; at < len;) {
+		ssize_t r = write(open_wait, p + at, len - at);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		at += (size_t)r;
+	}
+	close(open_wait);
+	open_wait = -1;
+}
+
+/* W_DROP: names for files from the Mac, in ~/Dropped, made empty (each 'f'
+ * or 'd', then its name), so that nothing there is written over. Back: the
+ * user and group, then the path of each, or an empty one */
+static void drop_names(uint32_t id, const char *p, size_t len)
+{
+	static char b[65536];
+	const char *home = NULL;
+	char dirp[1024];
+	size_t n = 0;
+
+	for (char **v = run_env; v && *v; v++)
+		if (!strncmp(*v, "HOME=", 5))
+			home = *v + 5;
+	snprintf(dirp, sizeof(dirp), "%s/Dropped", home && *home ? home : "/tmp");
+	mkdir(dirp, 0755);
+	n += (size_t)snprintf(b, sizeof(b), "%u:%u", (unsigned)getuid(), (unsigned)getgid()) + 1;
+	for (size_t at = 0; at < len && n < sizeof(b) - 2048; at += strnlen(p + at, len - at) + 1) {
+		const char *w = p + at;
+		char path[2048] = "";
+		if (strnlen(w, len - at) >= len - at || (*w != 'f' && *w != 'd') || !w[1] ||
+		    strchr(w + 1, '/') || !strcmp(w + 1, ".") || !strcmp(w + 1, "..")) {
+			b[n++] = 0;
+			continue;
+		}
+		const char *name = w + 1, *dot = *w == 'f' ? strrchr(name, '.') : NULL;
+		if (dot == name)
+			dot = NULL;
+		int stem = dot ? (int)(dot - name) : (int)strlen(name);
+		for (int k = 1; k < 1000; k++) {
+			if (k == 1)
+				snprintf(path, sizeof(path), "%s/%s", dirp, name);
+			else
+				snprintf(path, sizeof(path), "%s/%.*s (%d)%s", dirp, stem, name, k, dot ? dot : "");
+			int fd = *w == 'd' ? mkdir(path, 0755) : open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+			if (fd >= 0) {
+				if (*w == 'f')
+					close(fd);
+				break;
+			}
+			*path = 0;
+			if (errno != EEXIST)
+				break;
+		}
+		n += (size_t)snprintf(b + n, sizeof(b) - n, "%s", path) + 1;
+	}
+	frame(W_DROP, id, 0, b, n);
+}
+
 static void handle(struct win_frame *f, char *p)
 {
 	struct client *c = client_of(f->type == W_DATA || f->type == W_GONE ? f->id : f->arg);
@@ -1521,7 +1625,13 @@ static void handle(struct win_frame *f, char *p)
 		}
 		return;
 	case W_RUN:
-		run_action(f->id);
+		if (open_wait >= 0)
+			open_with(p, f->len);
+		else
+			run_action(f->id, p, f->len);
+		return;
+	case W_DROP:
+		drop_names(f->id, p, f->len);
 		return;
 	case W_SPLIT:
 		for (int h = 0; h < MAX_HELD; h++)
@@ -2060,8 +2170,40 @@ int serve_windows, serve_gpu;	/* sessions.c: this program is for `linoxs gui` */
  * Make the socket and start serving it. Returns in a new process, which is to
  * become the program ARGV, with the environment for it. BUS: with a D-Bus.
  */
-char **start_windows(char **env, char **argv, int bus)
+static char **wait_for_words(int fd, char **argv)
 {
+	static char b[65536];
+	static char *words[256];
+	struct pollfd p = { fd, POLLIN, 0 };
+	size_t n = 0;
+	int k = 0;
+
+	while (n < sizeof(b) - 1) {
+		int r = poll(&p, 1, n ? 5000 : 60000);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		ssize_t got = read(fd, b + n, sizeof(b) - 1 - n);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0)
+			break;
+		n += (size_t)got;
+	}
+	close(fd);
+	if (!n || b[n - 1])
+		return argv;
+	for (size_t at = 0; at < n && k < 255; at += strlen(b + at) + 1)
+		words[k++] = b + at;
+	words[k] = NULL;
+	return words;
+}
+
+char **start_windows(char **env, char ***argvp, int bus)
+{
+	char **argv = *argvp;
+	int waits[2] = { -1, -1 };
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	static const char *const defaults[][2] = {
 		/* Toolkits that would look for X first, or for a GPU */
@@ -2140,6 +2282,14 @@ char **start_windows(char **env, char **argv, int bus)
 		env = start_bus(env);
 	if (logged_in)
 		tell_bus(env);
+	for (int i = 0; env[i]; i++)
+		if (!strcmp(env[i], "LINOXS_OPEN_WAIT=1")) {
+			for (int k = i; env[k]; k++)
+				env[k] = env[k + 1];
+			if (pipe2(waits, O_CLOEXEC))
+				waits[0] = waits[1] = -1;
+			break;
+		}
 	run_env = env;
 	find_entry(argv);
 	adopt(env);
@@ -2159,14 +2309,21 @@ char **start_windows(char **env, char **argv, int bus)
 	if (pid) {
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
+		if (waits[0] >= 0)
+			close(waits[0]);
+		open_wait = waits[1];
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd && i != adopt_ctl && !is_adopted(i))
+			if (i != s && i != open_wait && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd && i != adopt_ctl && !is_adopted(i))
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();
 		if (bus_fd >= 0)
 			frame(W_BUS, 0, 0, NULL, 0);
 		serve(s, pid);
+	}
+	if (waits[0] >= 0) {
+		close(waits[1]);
+		*argvp = wait_for_words(waits[0], argv);
 	}
 	as_program();
 	return env;

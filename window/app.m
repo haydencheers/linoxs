@@ -14,9 +14,13 @@
  *                   looks: the store, and what names the environment there
  *                   (its file mac-apps, cli/apps.c)
  *   LinoxsWindow    which linoxs-window it has a copy of; LinoxsIcon: which icon
+ *   LinoxsOpen      Exec with its %f, %F, %u or %U, for files that it is to
+ *                   open; their types (MimeType) are in CFBundleDocumentTypes,
+ *                   so that the Dock and the Finder's Open With offer it
  */
 #import "window.h"
 #import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <mach-o/dyld.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -240,6 +244,25 @@ static uint64_t hash(const void *p, NSUInteger n)	/* FNV-1a */
 	return h;
 }
 
+/* The Mac's types for a .desktop file's MimeType: those that it knows */
+static NSArray<NSString *> *types_of(NSString *mime)
+{
+	NSMutableOrderedSet *t = [NSMutableOrderedSet new];
+
+	for (NSString *m in [mime componentsSeparatedByString:@";"]) {
+		if ([m isEqual:@"inode/directory"]) {
+			[t addObject:UTTypeFolder.identifier];
+			continue;
+		}
+		if (!m.length || [m hasPrefix:@"x-scheme-handler/"])
+			continue;
+		UTType *u = [UTType typeWithMIMEType:m];
+		if (u && !u.dynamic)
+			[t addObject:u.identifier];
+	}
+	return t.array;
+}
+
 /* The Info.plist for W_APP's payload P, or nil. PUB: published(ENV) */
 static NSMutableDictionary *info_for(NSData *p, NSData *icon, NSString *env, NSString *linoxs,
 				     NSArray *options, NSDictionary *pub, NSString *window)
@@ -255,9 +278,16 @@ static NSMutableDictionary *info_for(NSData *p, NSData *icon, NSString *env, NSS
 		[s addObject:x];
 		at += n + 1;
 	}
+	/* After "\001", from a newer relay: MimeType and Exec with files */
+	NSUInteger mark = [s indexOfObject:@"\001"];
+	NSArray<NSString *> *more = mark == NSNotFound ? @[] : [s subarrayWithRange:NSMakeRange(mark + 1, s.count - mark - 1)];
+	if (mark != NSNotFound)
+		s = [[s subarrayWithRange:NSMakeRange(0, mark)] mutableCopy];
 	NSUInteger words = s.count > 4 ? (NSUInteger)MAX(0, s[3].intValue) : 0;
 	if (!words || s.count < 4 + words)
 		return nil;
+	NSUInteger opens = more.count > 1 ? (NSUInteger)MAX(0, more[1].intValue) : 0;
+	NSArray<NSString *> *open = more.count >= 2 + opens && opens ? [more subarrayWithRange:NSMakeRange(2, opens)] : nil;
 
 	const char *e = env.UTF8String;
 	NSMutableString *ident = pub ? [NSMutableString stringWithFormat:@"linoxs.k%@.", pub[@"key"]] :
@@ -285,6 +315,16 @@ static NSMutableDictionary *info_for(NSData *p, NSData *icon, NSString *env, NSS
 		@"LinoxsWindow": stamp(window) ?: @"",
 		@"LinoxsIcon": [NSString stringWithFormat:@"%lu %016llx", (unsigned long)icon.length, hash(icon.bytes, icon.length)],
 	} mutableCopy];
+	NSArray *types = more.count ? types_of(more[0]) : nil;
+	if (open && types.count) {
+		info[@"LinoxsOpen"] = open;
+		info[@"CFBundleDocumentTypes"] = @[ @{
+			@"CFBundleTypeName": @"Linux files",
+			@"CFBundleTypeRole": @"Editor",
+			@"LSHandlerRank": @"Alternate",	/* never the Mac's choice by itself */
+			@"LSItemContentTypes": types,
+		} ];
+	}
 	if (pub) {
 		info[@"LinoxsKey"] = pub[@"key"];
 		info[@"LinoxsHome"] = env.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
@@ -419,12 +459,33 @@ static NSString *my_env(NSDictionary *info)
 	return nil;
 }
 
+/* The environment's directory, and linoxs, whether linoxs gui started us or
+ * the Dock did */
+NSString *app_env(void)
+{
+	char **a = window_argv;
+
+	if (a && a[1] && a[2] && a[3] && a[4] && a[5] && a[6])
+		return @(a[5]);
+	return app_info() ? my_env(app_info()) : nil;
+}
+
+NSString *app_linoxs(void)
+{
+	char **a = window_argv;
+
+	if (a && a[1] && a[2] && a[3] && a[4] && a[5] && a[6])
+		return @(a[6]);
+	return app_info()[@"LinoxsCommand"];
+}
+
 /*
  * Start `linoxs gui` for the program, which is otherwise the one to start us.
+ * OPENING: we were started to open files: the program waits for them (W_RUN).
  * It sends us the memory's descriptor. FD: from it, to it, memory (-1: it has
  * failed, see app_failed).
  */
-void app_launch(int fd[3])
+void app_launch(int fd[3], BOOL opening)
 {
 	NSDictionary *info = app_info();
 	NSString *env = my_env(info);
@@ -446,6 +507,8 @@ void app_launch(int fd[3])
 	}
 	renew(info);
 	[a addObjectsFromArray:info[@"LinoxsOptions"]];
+	if (opening)
+		[a addObjectsFromArray:@[ @"-e", @"LINOXS_OPEN_WAIT=1" ]];
 	[a addObject:env.lastPathComponent];
 	[a addObjectsFromArray:info[@"LinoxsProgram"]];
 	for (NSString *x in a)

@@ -886,7 +886,7 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 		/* Desktop programs talk to each other over D-Bus, and wait for
 		 * it if it is not there. Without a PROGRAM to run, its own
 		 * error is the better one. */
-		env = start_windows(env, argv, in_path(argv[0], env));
+		env = start_windows(env, &argv, in_path(argv[0], env));
 	}
 	say("exec %s as %d:%d", argv[0], id.uid, id.gid);
 	exec_prog(argv, env);

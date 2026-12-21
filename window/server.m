@@ -1053,8 +1053,11 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		NSString *m = S(a);
 		NSNumber *pipe = take_fd(c);
 		Source *s = o->link;
+		Incoming *in = objc_getAssociatedObject(o, "in");
 		if (![pipe isKindOfClass:NSNumber.class]) {
 			a->bad = YES;
+		} else if (in) {
+			[in send:m to:pipe.unsignedIntValue];
 		} else if (objc_getAssociatedObject(o, "mac")) {
 			mac_receive(m, pipe.unsignedIntValue);
 		} else if (s && s->client) {
@@ -1389,6 +1392,9 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_MEMORY:
 		if (f->len >= 8)
 			memory(f->id, f->arg, p, f->len);
+		break;
+	case W_DROP:
+		drop_reply(f->id, (const char *)p, f->len);
 		break;
 	case W_OPEN:
 		open_link([[NSString alloc] initWithBytes:p length:f->len encoding:NSUTF8StringEncoding]);

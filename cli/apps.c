@@ -30,6 +30,9 @@
 extern char **environ;
 
 uint64_t programs_stamp;	/* env.c: from the end of the last session */
+/* What the apps are made with: another, and they are made again after the
+ * next session (2: the files that each opens, 22 Dec 2026) */
+#define APPS_MADE 2
 
 struct apps {
 	char *key, *dir;
@@ -234,7 +237,7 @@ static int renew(const char *name, struct apps *a)
 		fail("%s was started by an older linoxs: linoxs stop %s, then try again", name, name);
 	if (status || !WIFEXITED(st) || WEXITSTATUS(st))
 		return status ? status : 1;
-	a->stamp = programs_stamp;
+	a->stamp = programs_stamp ^ APPS_MADE;
 	save(name, a);
 	return 0;
 }
@@ -303,7 +306,7 @@ void apps_follow(const char *name)
 	pid_t pid;
 	int st;
 
-	if (!programs_stamp || !get(file_of(name, "mac-apps"), &a) || a.stamp == programs_stamp || access(a.dir, F_OK))
+	if (!programs_stamp || !get(file_of(name, "mac-apps"), &a) || a.stamp == (programs_stamp ^ APPS_MADE) || access(a.dir, F_OK))
 		return;
 	char *argv[] = { xasprintf("%s/linoxs", exe_dir()), "apps", (char *)name, NULL };
 	posix_spawn_file_actions_init(&f);

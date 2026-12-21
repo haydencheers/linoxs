@@ -5,6 +5,7 @@
  */
 #import "window.h"
 #import <Carbon/Carbon.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <objc/runtime.h>
 #include <sys/mman.h>
 
@@ -188,6 +189,9 @@ static struct {
 	__weak Obj *offer, *device;
 	uint32_t action;
 	NSWindow *picture;
+	BOOL mac, here;		/* the Mac's drag now; dropped on a window of ours */
+	NSDictionary *got;	/* what the source gave, for the Mac's */
+	Incoming *in;		/* a drag from elsewhere */
 } drag;
 
 /* The Mac's y goes up from the first screen's bottom */
@@ -729,6 +733,125 @@ void mac_receive(NSString *mime, uint32_t pipe)
 
 /* ---- drags from one Linux window to another, or within one ---- */
 
+/* What the source gives of the types that the Mac's drag carries, into
+ * drag.got; THEN when all are in, or after half a second */
+static void drag_read(Source *s, void (^then)(void))
+{
+	NSArray<NSString *> *want = drag_types(s->mimes);
+	NSMutableDictionary *got = [NSMutableDictionary new];
+	__block NSUInteger left = want.count;
+	__block BOOL done = NO;
+	void (^end)(void) = ^{
+		if (done)
+			return;
+		done = YES;
+		drag.got = got;
+		then();
+	};
+
+	drag.got = nil;
+	for (NSString *m in want)
+		read_source(s, m, ^(NSData *d) {
+			if (d.length)
+				got[m] = d;
+			if (!--left)
+				end();
+		});
+	flush();
+	if (!want.count)
+		end();
+	else
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), end);
+}
+
+static uint32_t actions_of(NSDragOperation op)
+{
+	return (op & NSDragOperationMove ? 2 : op & (NSDragOperationCopy | NSDragOperationGeneric) ? 1 : 0);
+}
+
+static NSDragOperation op_of(uint32_t a)
+{
+	return (a & 1 ? NSDragOperationCopy : 0) | (a & 2 ? NSDragOperationMove : 0) | (a & 4 ? NSDragOperationGeneric : 0);
+}
+
+static void drag_native_end(NSDragOperation op);
+static void drag_leave(void);
+
+@interface DragOut : NSObject <NSDraggingSource> @end
+@implementation DragOut
+- (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c
+{
+	Source *src = drag.source;
+	NSDragOperation op = src ? op_of((uint32_t)src->actions) : 0;
+	return op ?: NSDragOperationCopy;
+}
+- (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)op
+{
+	drag_native_end(op);
+}
+@end
+static DragOut *drag_out;
+
+/* The Linux drag becomes the Mac's, which can end in any window */
+static void drag_native(void)
+{
+	NSView *v = last_mouse.window.contentView;
+	Source *s = drag.source;
+	NSImage *img = [drag.picture.contentView isKindOfClass:NSImageView.class] ? ((NSImageView *)drag.picture.contentView).image : nil;
+
+	if (!v || !s)
+		return;
+	NSArray<id<NSPasteboardWriting>> *w = drag_writers(drag.got ?: @{}, (uint32_t)s->actions);
+	NSMutableArray<NSDraggingItem *> *items = [NSMutableArray new];
+	NSPoint at = [v convertPoint:last_mouse.locationInWindow fromView:nil];
+	NSArray<NSString *> *files = drag.got[@"text/uri-list"] ? uri_files(drag.got[@"text/uri-list"]) : @[];
+	for (NSUInteger i = 0; i < w.count; i++) {
+		NSDraggingItem *d = [[NSDraggingItem alloc] initWithPasteboardWriter:w[i]];
+		NSImage *one = img.isValid && img.size.width > 1 ? img : nil;
+		if (!one && i < files.count)
+			one = [NSWorkspace.sharedWorkspace iconForContentType:
+				[UTType typeWithFilenameExtension:files[i].pathExtension] ?: UTTypeData];
+		if (!one)
+			one = [NSImage imageWithSystemSymbolName:@"doc.plaintext" accessibilityDescription:nil];
+		NSSize z = img == one ? one.size : NSMakeSize(32, 32);
+		[d setDraggingFrame:NSMakeRect(at.x - z.width / 2 + 6 * i, at.y - z.height / 2 + 6 * i, z.width, z.height) contents:one];
+		[items addObject:d];
+	}
+	if (!drag_out)
+		drag_out = [DragOut new];
+	drag_leave();
+	[drag.picture orderOut:nil];
+	drag.mac = YES;
+	drag.here = NO;
+	NSDraggingSession *ds = [v beginDraggingSessionWithItems:items event:last_mouse source:drag_out];
+	ds.animatesToStartingPositionsOnCancelOrFail = YES;
+	flush();
+}
+
+/* Dropped, or not. On a window of ours the drop has been made already. */
+static void drag_native_end(NSDragOperation op)
+{
+	Source *s = drag.source;
+
+	drag.on = drag.mac = NO;
+	buttons = 0;
+	[drag.picture orderOut:nil];
+	drag.picture = nil;
+	if (s && !drag.here) {
+		if (op == NSDragOperationNone) {
+			event(s, 2, "");
+		} else if (s->version >= 3) {
+			event(s, 5, "u", actions_of(op) & (uint32_t)s->actions ?: 1);
+			event(s, 3, "");
+			event(s, 4, "");
+		}
+	}
+	drag.here = NO;
+	drag.over = nil;
+	drag.offer = nil;
+	flush();
+}
+
 void drag_start(Client *c, Source *s, Surface *icon)
 {
 	if (!buttons || drag.on) {
@@ -760,6 +883,11 @@ void drag_start(Client *c, Source *s, Surface *icon)
 		[w setFrameTopLeftPoint:NSMakePoint(m.x + 4, m.y - 4)];
 		[w orderFront:nil];
 	}
+	if (s && !test_mode)
+		drag_read(s, ^{
+			if (drag.on && drag.source == s && buttons && !drag.mac)
+				drag_native();
+		});
 }
 
 static void drag_leave(void)
@@ -814,11 +942,13 @@ static void drag_motion(Win *w, NSPoint p)
 void drag_negotiate(Obj *offer)
 {
 	Source *s = offer->link;
+	Incoming *in = objc_getAssociatedObject(offer, "in");
 	NSArray<NSNumber *> *a = objc_getAssociatedObject(offer, "actions");
 
-	if (!s || offer != drag.offer || offer->version < 3)
+	if ((!s && !in) || offer != drag.offer || offer->version < 3)
 		return;
-	uint32_t both = (uint32_t)s->actions & a[0].unsignedIntValue, best = a[1].unsignedIntValue, act = 0;
+	uint32_t have = s ? (uint32_t)s->actions : in->actions;
+	uint32_t both = have & a[0].unsignedIntValue, best = a[1].unsignedIntValue, act = 0;
 	if (NSEvent.modifierFlags & NSEventModifierFlagOption && both & 1)
 		act = 1;		/* as in the Finder */
 	else if (both & best)
@@ -829,7 +959,7 @@ void drag_negotiate(Obj *offer)
 		return;
 	drag.action = act;
 	event(offer, 2, "u", act);
-	if (s->version >= 3)
+	if (s && s->version >= 3)
 		event(s, 5, "u", act);
 }
 
@@ -859,6 +989,85 @@ void drag_finish(Obj *offer)
 
 	if (s && s->version >= 3)
 		event(s, 4, "");
+}
+
+/* ---- drags from elsewhere: the Mac's own, or a Linux drag (ours too) ---- */
+
+/* An offer of what a drag from elsewhere has */
+static Obj *in_offer(Obj *dev, Incoming *in)
+{
+	Obj *o = server_object(dev->client, OFFER, dev->version);
+
+	objc_setAssociatedObject(o, "in", in, OBJC_ASSOCIATION_RETAIN);
+	event(dev, 0, "o", o);
+	for (NSString *m in in->mimes)
+		event(o, 0, "s", m);
+	if (o->version >= 3)
+		event(o, 1, "u", in->actions);
+	return o;
+}
+
+/* Over window W, at P in its view: which surface, and what would happen */
+static NSDragOperation drop_over(Win *w, NSPoint p, NSPasteboard *pb, NSDragOperation mask, id from, NSInteger seq)
+{
+	BOOL own = from && from == drag_out && drag.mac && drag.source;
+	Surface *over = w->xdg ? [w->xdg->surface at:in_root(w, p)] : nil;
+
+	if (!own && (!drag.in || drag.in->seq != seq || drag.in->pb != pb)) {
+		drag.in = [Incoming from:pb mask:mask];
+		drag.in->seq = seq;
+	}
+	if (!own && !drag.in->mimes.count)
+		over = nil;
+	NSPoint here = in_root(w, p), o = over ? over.offset : NSZeroPoint;
+	here = NSMakePoint(here.x - o.x, here.y - o.y);
+	if (over != drag.over) {
+		drag_leave();
+		Obj *dev = over ? objects(over->client, DEVICE).firstObject : nil;
+		if (dev) {
+			drag.over = over;
+			drag.device = dev;
+			drag.action = 0;
+			drag.offer = own ? offer_for(dev, drag.source, YES) : in_offer(dev, drag.in);
+			event(dev, 1, "uoffo", next_serial(), over, here.x, here.y, drag.offer);
+		}
+	} else if (over) {
+		event(drag.device, 3, "uff", ms(), here.x, here.y);
+	}
+	flush();
+	Obj *offer = drag.offer;
+	if (!drag.over || !offer || !objc_getAssociatedObject(offer, "ok"))
+		return NSDragOperationNone;
+	return offer->version < 3 ? NSDragOperationCopy : op_of(drag.action) & mask;
+}
+
+static void drop_away(void)
+{
+	drag_leave();
+	flush();
+}
+
+static BOOL drop_here(Win *w, NSPoint p, NSPasteboard *pb, NSDragOperation mask, id from, NSInteger seq)
+{
+	BOOL own = from && from == drag_out && drag.mac && drag.source;
+	NSDragOperation op = drop_over(w, p, pb, mask, from, seq);
+	Source *s = own ? drag.source : nil;
+	Incoming *in = own ? nil : drag.in;
+
+	if (!op) {
+		drop_away();
+		return NO;
+	}
+	event(drag.device, 4, "");
+	if (s && s->version >= 3)
+		event(s, 3, "");
+	drag.here = own;
+	drag.over = nil;
+	drag.offer = nil;
+	drag.in = nil;		/* its offer keeps it */
+	[in take];
+	flush();
+	return YES;
 }
 
 /* ---- windows ---- */
@@ -926,6 +1135,21 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 	modifiers(e.modifierFlags, NO);
 	scroll(-e.scrollingDeltaX, -e.scrollingDeltaY, e.hasPreciseScrollingDeltas);
 	flush();
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)d { return [self draggingUpdated:d]; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)d
+{
+	return drop_over(win, [self convertPoint:d.draggingLocation fromView:nil], d.draggingPasteboard,
+			 d.draggingSourceOperationMask, d.draggingSource, d.draggingSequenceNumber);
+}
+- (void)draggingExited:(id<NSDraggingInfo>)d { drop_away(); }
+- (BOOL)wantsPeriodicDraggingUpdates { return YES; }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)d { return YES; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)d
+{
+	return drop_here(win, [self convertPoint:d.draggingLocation fromView:nil], d.draggingPasteboard,
+			 d.draggingSourceOperationMask, d.draggingSource, d.draggingSequenceNumber);
 }
 
 - (void)keyDown:(NSEvent *)e
@@ -1034,6 +1258,10 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 	view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
 	window.contentView = view;
 	[window makeFirstResponder:view];
+	if (top)
+		[view registerForDraggedTypes:[@[ linoxs_drag_type, NSPasteboardTypeFileURL, NSPasteboardTypeURL,
+			NSPasteboardTypeString, NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeTIFF ]
+			arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
 	sent = want = z;
 	[wins addObject:self];
 
@@ -1452,6 +1680,8 @@ void mac_start(void)
  *   number N: the Mac's, for screencapture |
  *   stats: pictures copied, MB, ms for that, windows drawn; since the last
  * Windows count from 0, the oldest. Each answers with a line. */
+static NSString *drag_test;
+
 BOOL test_command(NSString *line)
 {
 	NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
@@ -1539,6 +1769,51 @@ BOOL test_command(NSString *line)
 	} else if ([c isEqual:@"stats"]) {
 		printf("%ld %.1f %.2f %ld\n", stats.uploads, stats.bytes / 1e6, stats.seconds * 1e3, stats.draws);
 		memset(&stats, 0, sizeof(stats));
+	} else if ([c isEqual:@"dragout"] && w.count > 1 && drag.on && drag.source) {
+		/* As if the drag went to another program: what the Mac's drag
+		 * would have, onto pasteboard W[1]; "dragged" tells */
+		NSString *name = w[1];
+		drag_test = nil;
+		drag_read(drag.source, ^{
+			NSPasteboard *pb = [NSPasteboard pasteboardWithName:name];
+			[pb clearContents];
+			NSArray *wr = drag_writers(drag.got ?: @{}, (uint32_t)drag.source->actions);
+			[pb writeObjects:wr];
+			NSMutableArray *a = [NSMutableArray new];
+			for (id x in wr)
+				[a addObject:[x isKindOfClass:NSClassFromString(@"Promise")] ? @"promise" : @"item"];
+			drag.mac = YES;
+			drag_native_end(NSDragOperationCopy);
+			drag_test = [NSString stringWithFormat:@"%@ %@", [a componentsJoinedByString:@","],
+				[[pb.pasteboardItems.firstObject types] componentsJoinedByString:@","]];
+		});
+		printf("ok\n");
+	} else if ([c isEqual:@"dragged"]) {
+		printf("%s\n", drag_test.UTF8String ?: "");
+	} else if (([c isEqual:@"dragover"] || [c isEqual:@"dragdrop"]) && win && w.count > 4) {
+		/* A drag from pasteboard W[4] over window N at X Y, or dropped there */
+		NSPasteboard *pb = [NSPasteboard pasteboardWithName:w[4]];
+		NSDragOperation all = NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric;
+		if ([c isEqual:@"dragover"])
+			printf("%lu\n", (unsigned long)drop_over(win, NSMakePoint(x, y), pb, all, nil, pb.changeCount));
+		else
+			printf("%d\n", drop_here(win, NSMakePoint(x, y), pb, all, nil, pb.changeCount));
+	} else if ([c isEqual:@"files"] && w.count > 2) {
+		/* Mac files onto pasteboard W[1], as the Finder drags them */
+		NSPasteboard *pb = [NSPasteboard pasteboardWithName:w[1]];
+		NSMutableArray *u = [NSMutableArray new];
+		for (NSString *f in [w subarrayWithRange:NSMakeRange(2, w.count - 2)])
+			[u addObject:[NSURL fileURLWithPath:f]];
+		[pb clearContents];
+		printf("%d\n", [pb writeObjects:u]);
+	} else if ([c isEqual:@"open"] && w.count > 1) {	/* as from the Dock or Open With */
+		NSMutableArray *u = [NSMutableArray new];
+		for (NSString *f in [w subarrayWithRange:NSMakeRange(1, w.count - 1)])
+			[u addObject:[NSURL fileURLWithPath:f]];
+		open_files(u);
+		printf("ok\n");
+	} else if ([c isEqual:@"copyout"] && w.count > 2) {	/* a promise kept */
+		printf("%d\n", copy_out(w[1], w[2]));
 	} else if ([c isEqual:@"text"]) {
 		printf("%s\n", [board stringForType:NSPasteboardTypeString].UTF8String ?: "");
 	} else if ([c isEqual:@"copyimage"] && w.count > 1) {	/* a PNG file on the clipboard */

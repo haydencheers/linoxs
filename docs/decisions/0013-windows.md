@@ -141,6 +141,55 @@ Mac app, with its name and icon. Unasked for after 20 s, or declined, it stays.
 - Test: `tools/window/split-test.py` (foot, then Thunar from it; either
   closed first; GNOME Calculator's three connections in one app).
 
+## Drags and files (22 Dec 2026)
+
+Each Linux program is its own Mac process (above), so a drag that stayed
+inside one linoxs-window could not reach another program's window. Now a
+Linux drag becomes the Mac's own drag, and every Linux window takes drops
+(`window/mac.m`, files in `window/drop.m`):
+
+- **Out of a Linux window.** When a program starts a drag with data, we ask
+  it at once for the types that the Mac's drag carries (files, text, HTML,
+  PNG, links), and within half a second start a Mac drag with them. On the
+  pasteboard, as `org.linoxs.drag`: the environment and what the program
+  gave of each type. For other Mac programs: text, HTML, PNG, links, and for
+  each file either its Mac path, if it is in a folder that the environment
+  shares (`-v`), or a file promise, which the Finder has kept by `linoxs cp`
+  when it is dropped.
+- **Into a Linux window**, from anywhere: the window's surface under the
+  pointer gets a Wayland drag offer. From a program of the same environment
+  it is what that program gave, so Thunar's file reaches Mousepad as
+  `/home/user/demo/licence.txt` and moves between two Thunars stay moves. From
+  the Mac (or another environment) it is a copy: a file in a shared folder
+  under its path in the machine; any other is copied into `~/Dropped` with
+  `linoxs cp`, as the program's user. The relay picks free names there and
+  makes them empty first (`W_DROP`), so that two `notes.txt` become `notes.txt`
+  and `notes (2).txt`. Promised files (from Mail, Photos, another
+  environment) are kept in a temporary folder first.
+- A drag within one program without data (moving a tab) stays as before.
+
+**Dock and Open With.** Each app's `Info.plist` lists the Mac's types for its
+`.desktop` file's `MimeType` (`CFBundleDocumentTypes`, rank `Alternate`, so it
+is never the Mac's choice by itself), and `LinoxsOpen`, its `Exec` with `%f`,
+`%F`, `%u` or `%U`. So the Dock takes files dropped on its icon, and the
+Finder's Open With lists it. The files come in as for a drop, and `Exec` runs
+with them in the program's session (`W_RUN` with words): GTK and Qt programs
+that run once hand them to the window already open. Started by the files, the
+app starts `linoxs gui -e LINOXS_OPEN_WAIT=1`: the program waits for its words
+(up to 60 s), so it starts with the file instead of empty. This is Linux's own
+way too: docks, file managers and "Open With" there read the same two keys.
+
+- Apps made before this get the types after the next session of their
+  environment ends (`APPS_MADE` in `cli/apps.c`), or with `linoxs apps NAME`;
+  the relay that sends them is the machine's init, so a running environment
+  needs `linoxs stop` first.
+- Test: `tools/window/drop-test.py` (10 checks): a Mac file dropped on
+  Mousepad, twice; a file of a shared folder; Thunar's drag as the Mac sees
+  it, and kept as a promise; that drag dropped on Mousepad, another app; a
+  file from the Dock, with the program running and starting it. The tests
+  call the functions that the Mac's drag calls, on pasteboards of their own;
+  the Mac's drag itself, with the real mouse, is to be tried by hand.
+
 ## The menu bar
 
 Linux programs share their menus over D-Bus, in two ways, and hide their own
@@ -256,8 +305,9 @@ Pro with macOS 26.7.3, environment running, files read before.
 - X11 programs draw with the CPU: Xwayland wants a `/dev/dri` for the GPU. Those
   that know nothing of scaling (xclock, xeyes) are sharp but half as large on a
   Retina screen.
-- No input methods (Chinese, Japanese), no touch, no sound, no drags between
-  Linux windows and the Mac's. A window
+- No input methods (Chinese, Japanese), no touch, no sound. A file dropped
+  from the Mac that is in no shared folder is a copy in `~/Dropped`: changes
+  stay there. A window
   cannot be wider or higher than 16384 pixels (Metal's limit).
 - linoxs-window can read all of its machine's memory. It is ours and runs as
   the owner, as the machine itself does.

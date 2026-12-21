@@ -20,7 +20,7 @@ void own_program(char **argv) __attribute__((noreturn));
 /* windows.c */
 void make_person(const char *spec);	/* person.c: NAME:UID */
 extern int serve_windows, serve_gpu, serve_apps;
-char **start_windows(char **env, char **argv, int bus);
+char **start_windows(char **env, char ***argv, int bus);
 void list_apps(char **env) __attribute__((noreturn));
 uint64_t programs_stamp(void);
 int in_path(const char *prog, char **env);

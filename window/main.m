@@ -152,8 +152,26 @@ NSMenu *dock_menu(void)
 	return m;
 }
 
+static BOOL launched, channel_up;
+static NSMutableArray<NSURL *> *to_open;
+static void start_channel(void);
+
 @interface App : NSObject <NSApplicationDelegate> @end
 @implementation App
+/* Files dropped on the Dock's icon, or opened with the Finder's Open With */
+- (void)application:(NSApplication *)a openURLs:(NSArray<NSURL *> *)urls
+{
+	if (!channel_up) {		/* they started us: the program waits for them */
+		[to_open addObjectsFromArray:urls];
+		return;
+	}
+	open_files(urls);
+}
+- (void)applicationDidFinishLaunching:(NSNotification *)n
+{
+	if (!channel_up)
+		start_channel();
+}
 - (void)act:(NSMenuItem *)i { channel_send(W_RUN, (uint32_t)i.tag, 0, NULL, 0); }
 - (NSMenu *)applicationDockMenu:(NSApplication *)a { return dock_menu(); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a
@@ -188,6 +206,26 @@ static NSMenu *menu(NSMenu *bar, NSString *title)
 }
 
 char **window_argv;
+static char *test;
+
+static void start_channel(void)
+{
+	pthread_t t;
+
+	channel_up = YES;
+	if (launched) {
+		int fd[3];
+		program_waits = to_open.count > 0;
+		app_launch(fd, program_waits);
+		from_fd = fd[0];
+		to_fd = fd[1];
+		memory_fd = fd[2];
+	}
+	pthread_create(&t, NULL, reader, NULL);
+	if (to_open.count)
+		open_files(to_open);
+	to_open = nil;
+}
 
 int main(int argc, char **argv)
 {
@@ -196,25 +234,21 @@ int main(int argc, char **argv)
 	window_argv = argv;
 	if (argc == 4 && !strcmp(argv[1], "--apps"))
 		@autoreleasepool { return all_apps(argv); }
-	BOOL app = app_info() != nil, launched = app && argc < 5;
+	BOOL app = app_info() != nil;
+	launched = app && argc < 5;
+	to_open = [NSMutableArray new];
 	if (argc < 5 && !app) {
 		fprintf(stderr, "linoxs-window is started by: linoxs gui NAME PROGRAM\n");
 		return 2;
 	}
 	signal(SIGPIPE, SIG_IGN);
-	if (launched) {
-		int fd[3];
-		app_launch(fd);
-		from_fd = fd[0];
-		to_fd = fd[1];
-		memory_fd = fd[2];
-	} else {
+	if (!launched) {
 		from_fd = atoi(argv[2]);
 		to_fd = atoi(argv[3]);
 		memory_fd = atoi(argv[4]);
 	}
 	signal(SIGINT, SIG_IGN);	/* linoxs passes it to the program */
-	char *test = getenv("LINOXS_WINDOW_TEST");
+	test = getenv("LINOXS_WINDOW_TEST");
 	test_mode = test && !getenv("LINOXS_WINDOW_SHOW");
 	sender = dispatch_queue_create("send", DISPATCH_QUEUE_SERIAL);
 	@autoreleasepool {
@@ -246,7 +280,8 @@ int main(int argc, char **argv)
 		menus_start(bar);
 		NSApp.windowsMenu = m;
 		mac_start();
-		pthread_create(&t, NULL, reader, NULL);
+		if (!launched)		/* else when files to open have come, if any */
+			start_channel();
 		if (test)
 			pthread_create(&t, NULL, tester, test);
 		[NSApp run];

@@ -30,7 +30,8 @@ from that:
   Mac's clipboard, keyboard layout, notifications and Retina scaling. Vulkan
   runs on the Mac's GPU, sound plays through the Mac's output. A program that
   another starts gets its own Dock icon too. `linoxs apps` puts them all in
-  Spotlight and Launchpad.
+  Spotlight and Launchpad. Files drag between Linux programs and the Finder,
+  onto Dock icons, and open from the Finder's Open With.
 - **Whole Linux desktops**, Xfce, KDE Plasma or GNOME, each in one Mac window,
   with one command.
 - **docker's commands, the same output**, for running images: most scripts and

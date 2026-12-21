@@ -224,7 +224,14 @@ static int copy_to(const char *src, const char *name, const char *dst, int follo
 			if (!strcmp(base, "."))		/* "..", "/" */
 				base = !strcmp(real, "/") ? "" : base_of(real);
 		}
-		if (!owners) {
+		/* LINOXS_CP_OWNER=UID:GID, from linoxs-window for files dropped
+		 * on a window: theirs, whose window it is */
+		const char *who = getenv("LINOXS_CP_OWNER");
+		unsigned uid, gid;
+		if (!owners && who && sscanf(who, "%u:%u", &uid, &gid) == 2) {
+			v[n++] = xasprintf("--uid=%u", uid);
+			v[n++] = xasprintf("--gid=%u", gid);
+		} else if (!owners) {
 			v[n++] = "--uid=0";
 			v[n++] = "--gid=0";
 		}

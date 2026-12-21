@@ -49,7 +49,10 @@ enum {
 	 * 0: the file's name without .desktop, Name, Categories, the number of words in
 	 * Exec, these words, then the name of each action */
 	W_APP,
-	/* From the Mac: start action `id` of W_APP, from 1; 0: Exec itself */
+	/* From the Mac: start action `id` of W_APP, from 1; 0: Exec itself.
+	 * With a payload: these words instead (each with its 0), as from Exec
+	 * with files, which W_APP gives after a word "\001": MimeType, then the
+	 * number of words in Exec, then these, %f, %F, %u and %U kept */
 	W_RUN,
 
 	/* Both ways */
@@ -82,6 +85,12 @@ enum {
 	 * words of its command line, each with its 0. From the Mac: id is not
 	 * to be, keep it here. Unasked for after 20 s, it stays here too. */
 	W_SPLIT,
+
+	/* Both ways. From the Mac: names for files that it is about to copy
+	 * into ~/Dropped (as linoxs cp), each 'f' or 'd' then the name, with
+	 * its 0. Back, the same id: "UID:GID" of the program, then the path of
+	 * each, made empty; an empty one: not to be */
+	W_DROP,
 };
 
 #define W_GPU_IDS 0xc0000000u

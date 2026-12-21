@@ -242,7 +242,7 @@ extern int had_window;		/* one has been shown */
 NSDictionary *app_info(void);
 NSString *linoxs_dir(void);
 void app_become(const char *p, size_t len, NSData *icon, char **argv);
-void app_launch(int fd[3]);
+void app_launch(int fd[3], BOOL opening);
 extern char **window_argv;		/* as linoxs gui gave them, for split_start */
 BOOL split_start(const char *p, size_t len);	/* W_SPLIT: another program, its own linoxs gui */
 /* linoxs apps: make all of LIST, (W_APP's payload, icon) each */
@@ -268,6 +268,36 @@ void send_keyboard(Obj *k);
 void client_focus(Obj *o);	/* a new pointer or keyboard of a client in focus */
 BOOL test_command(NSString *line);
 extern NSPasteboard *board;
+
+/* drop.m: files between the Mac and the machine */
+NSString *app_env(void);		/* app.m: the environment's directory */
+NSString *app_linoxs(void);
+extern BOOL program_waits;		/* started to open files: its program waits for them */
+extern NSPasteboardType const linoxs_drag_type;
+NSString *linux_path_for(NSString *mac);	/* in a shared folder; else nil */
+NSString *mac_path_for(NSString *linux);
+BOOL copy_out(NSString *linux, NSString *at);
+void bring_in(NSArray<NSURL *> *files, void (^done)(NSArray<NSString *> *paths));
+void drop_reply(uint32_t ident, const char *p, size_t len);
+void open_files(NSArray<NSURL *> *urls);
+NSArray<NSString *> *uri_files(NSData *list);
+NSArray<NSString *> *drag_types(NSArray<NSString *> *mimes);
+NSArray<id<NSPasteboardWriting>> *drag_writers(NSDictionary<NSString *, NSData *> *got, uint32_t actions);
+/* A drag from elsewhere, from the Mac or another Linux program */
+@interface Incoming : NSObject { @public
+	NSPasteboard *pb;
+	NSDictionary *linoxs;		/* from a Linux program: what it gave */
+	BOOL same, taken, files_pending;	/* same: of this environment */
+	NSArray<NSString *> *mimes;
+	uint32_t actions;
+	NSMutableDictionary<NSString *, NSData *> *data;
+	NSMutableArray *waiting;
+	NSInteger seq;
+}
++ (Incoming *)from:(NSPasteboard *)pb mask:(NSDragOperation)mask;
+- (void)take;
+- (void)send:(NSString *)mime to:(uint32_t)pipe;
+@end
 
 /* keymap.m */
 NSData *keymap(void);

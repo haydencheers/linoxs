@@ -1312,6 +1312,8 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 				uint32_t n = f.len;
 				begun |= f.type != S_HELLO;
 				if (f.type == S_DATA && (f.arg == 1 || f.arg == 2)) {
+					if (tty)
+						osc52_scan(p, f.len);	/* copying, in the Mac's Terminal */
 					write_out((int)f.arg, p, f.len);
 					put_frame(&out, 0, S_WINDOW, f.arg, &n, sizeof(n));
 				} else if (f.type == S_LINK && (flags & SES_LINKS)) {

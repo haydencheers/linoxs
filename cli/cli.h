@@ -120,6 +120,8 @@ void prepare_disk(const char *mode, const char *disk);
 /* The environments whose saved options name this volume: "a, b", or "" */
 const char *volume_users(const char *volume);
 
+void osc52_scan(const char *p, size_t n);	/* osc52.c: a terminal program copies */
+
 /* restart.c: --restart, and starting at login */
 enum { RESTART_NO, RESTART_ON_FAILURE, RESTART_ALWAYS, RESTART_UNLESS_STOPPED };
 int restart_policy(const char *v, int *max);	/* or fail */

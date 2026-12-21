@@ -9,7 +9,7 @@ L=build/test-all; mkdir -p $L; rm -f $L/*
 S=${LINOXS_HOME:-$PWD/build/m6/store2}
 # Each set takes its ports from a range of its own:
 # flags 20000, images 24000, systemd 28000, env 32000, ssh 34000, m4 37000,
-# net 40000, compose 46000, image-words 21000.
+# net 40000, compose 46000, image-words 21000, auto-ports 18080.
 t() { local n=$1; shift; { "$@" >$L/$n 2>&1; echo $? >$L/$n.status; } & }
 t m2 tools/m2/boot-test.sh
 t m3 env NCPUS=4 tools/m3/exit-test.sh
@@ -40,6 +40,10 @@ t gpu env LINOXS_HOME="$S" tools/gpu/gpu-test.sh
 t watch env LINOXS_HOME="$S" python3 tools/watch/exit-test.py
 t watch-tools env LINOXS_HOME="$S" python3 tools/watch/tools-test.py
 t sound env LINOXS_HOME="$S" python3 tools/env/sound-test.py
+t drop env LINOXS_HOME="$S" python3 tools/window/drop-test.py
+t auto-ports env LINOXS_HOME="$S" python3 tools/net/auto-ports-test.py
+t restart env LINOXS_HOME="$S" python3 tools/restart-test.py
+t osc52 env LINOXS_HOME="$S" python3 tools/osc52-test.py
 # heavy, and watch counts what is reported within 0.3 s: one after the other
 t systemd sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec tools/env/systemd-test.sh' - $L/watch.status "$S"
 t systemd-window sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec python3 tools/window/window-test.py --systemd' - $L/window.status "$S"

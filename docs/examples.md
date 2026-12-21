@@ -260,6 +260,10 @@ linoxs run dev mpv ~/song.mp3
 
 - The clipboard is one: text and pictures, both ways; the selection with the
   middle button too.
+- In the Mac's Terminal, what tmux, Neovim and the like copy (OSC 52) in
+  `linoxs shell`, `exec -it` or a container goes on the Mac's clipboard
+  (`LINOXS_OSC52=0`: not; `=1`: in other terminals too). Not in a throwaway
+  `linoxs run -it IMAGE`, whose terminal the kernel has directly.
 - A link that a Linux program opens goes to the Mac's browser, mail to its mail
   program.
 - Notifications from Linux programs are the Mac's, with their buttons.

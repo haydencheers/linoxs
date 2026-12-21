@@ -37,6 +37,12 @@ in to repair it.
 Later, in S.4: `shell` and `gui` become logins of the ordinary user (decision
 0008), so that all share one D-Bus and one `systemd --user`.
 
+Owner, 21 Dec 2026: `run` and `shell` are the user that the image names (its
+`USER`), unless the command line names one (`-u`); an image that names none
+gives root. That was already so, and `tools/env/exit-test.sh` now checks it
+with an image that names one (memcached). `gui` alone takes the ordinary user
+when the image's is root or none, as desktop programs do not want root.
+
 ## What the trial showed
 
 Debian 13 (systemd 257) and Fedora 43 (systemd 258), by hand in the way of B, with

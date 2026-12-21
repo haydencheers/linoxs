@@ -19,7 +19,7 @@ port=$((32000 + $$ % 1900))
 fails=0
 L() { tools/lib/timeout.pl 90 "$B" "$@"; }
 cleanup() {
-	for e in $E $F; do
+	for e in $E $F $E-usr; do
 		[ -d "$LINOXS_HOME/envs/$e" ] || continue
 		L stop $e 2>/dev/null; L rm $e 2>/dev/null
 	done
@@ -83,6 +83,12 @@ check "it knows its own name" "$(L run $E sh -c 'getent hosts $(hostname)' </dev
 check "the user database is in order" "$(L run $E sh -c "pwck -r | grep -c $me; grpck -r; echo \$?" </dev/null 2>&1 | tr '\n' ' ')" "0 0 "
 check "run and shell are root's as before; -u chooses" \
 	"$(L run $E id -un </dev/null) $(L run -u $me $E id -un </dev/null) $(G -u nobody $E sh -c 'id -un >&2')" "root $me nobody"
+# owner, 21 Dec 2026: the image's user, unless the command line names one
+L create $E-usr --image memcached:latest >/dev/null 2>&1
+check "run and shell are the image's user (memcached: memcache); -u chooses" \
+	"$(L run $E-usr id -un </dev/null) $(echo 'id -un' | L shell $E-usr 2>/dev/null | tail -1) $(L run -u root $E-usr id -un </dev/null) $(echo 'id -un' | L shell -u root $E-usr 2>/dev/null | tail -1)" \
+	"memcache memcache root root"
+L stop $E-usr >/dev/null 2>&1; L rm $E-usr >/dev/null 2>&1
 head -c 30000000 /dev/urandom >"$tmp/big"
 check "30 MB through, unchanged" "$(L run $E cat <"$tmp/big" | shasum | cut -c1-40)" "$(shasum <"$tmp/big" | cut -c1-40)"
 

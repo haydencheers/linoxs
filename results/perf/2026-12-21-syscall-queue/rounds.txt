@@ -1,0 +1,178 @@
+round 1 queue 0 cpus 1
+getppid 779.6
+read_1B_zero 752.0
+no queue (-38)
+real 1.16
+user 0.89
+sys 0.10
+round 1 queue 0 cpus 4
+getppid 773.0
+read_1B_zero 768.5
+no queue (-38)
+real 1.01
+user 0.75
+sys 0.11
+round 1 queue 1 cpus 1
+getppid 1059.8
+read_1B_zero 1004.7
+q_getppid 137.8
+q_read_1B_zero 153.4
+q_pipe_write+read_2calls 343.7
+fallbacks 5
+real 1.51
+user 2.49
+sys 0.11
+round 1 queue 1 cpus 4
+getppid 1108.0
+read_1B_zero 1048.2
+q_getppid 140.0
+q_read_1B_zero 155.3
+q_pipe_write+read_2calls 347.1
+fallbacks 16
+real 1.56
+user 2.59
+sys 0.12
+round 2 queue 0 cpus 1
+getppid 790.2
+read_1B_zero 764.2
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.10
+round 2 queue 0 cpus 4
+getppid 779.2
+read_1B_zero 775.8
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.11
+round 2 queue 1 cpus 1
+getppid 1065.2
+read_1B_zero 996.6
+q_getppid 140.2
+q_read_1B_zero 152.3
+q_pipe_write+read_2calls 345.9
+fallbacks 38
+real 1.50
+user 2.49
+sys 0.11
+round 2 queue 1 cpus 4
+getppid 1105.6
+read_1B_zero 1040.5
+q_getppid 139.7
+q_read_1B_zero 156.1
+q_pipe_write+read_2calls 346.6
+fallbacks 21
+real 1.55
+user 2.58
+sys 0.12
+round 3 queue 0 cpus 1
+getppid 793.0
+read_1B_zero 764.3
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.10
+round 3 queue 0 cpus 4
+getppid 778.2
+read_1B_zero 774.7
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.11
+round 3 queue 1 cpus 1
+getppid 1064.4
+read_1B_zero 1005.7
+q_getppid 141.9
+q_read_1B_zero 152.5
+q_pipe_write+read_2calls 347.6
+fallbacks 28
+real 1.51
+user 2.50
+sys 0.11
+round 3 queue 1 cpus 4
+getppid 1059.3
+read_1B_zero 1002.7
+q_getppid 140.6
+q_read_1B_zero 154.5
+q_pipe_write+read_2calls 345.7
+fallbacks 24
+real 1.51
+user 2.50
+sys 0.12
+round 4 queue 0 cpus 1
+getppid 794.0
+read_1B_zero 764.9
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.10
+round 4 queue 0 cpus 4
+getppid 780.0
+read_1B_zero 787.8
+no queue (-38)
+real 1.03
+user 0.76
+sys 0.11
+round 4 queue 1 cpus 1
+getppid 1062.8
+read_1B_zero 1008.6
+q_getppid 141.7
+q_read_1B_zero 153.8
+q_pipe_write+read_2calls 345.2
+fallbacks 26
+real 1.51
+user 2.50
+sys 0.12
+round 4 queue 1 cpus 4
+getppid 1111.7
+read_1B_zero 1051.4
+q_getppid 141.4
+q_read_1B_zero 155.7
+q_pipe_write+read_2calls 347.0
+fallbacks 20
+real 1.56
+user 2.60
+sys 0.12
+round 5 queue 0 cpus 1
+getppid 786.3
+read_1B_zero 765.3
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.10
+round 5 queue 0 cpus 4
+getppid 779.0
+read_1B_zero 780.3
+no queue (-38)
+real 1.02
+user 0.75
+sys 0.11
+round 5 queue 1 cpus 1
+getppid 1060.0
+read_1B_zero 996.3
+q_getppid 142.2
+q_read_1B_zero 152.6
+q_pipe_write+read_2calls 345.8
+fallbacks 22
+real 1.50
+user 2.49
+sys 0.11
+round 5 queue 1 cpus 4
+getppid 1119.9
+read_1B_zero 1043.0
+q_getppid 141.8
+q_read_1B_zero 156.4
+q_pipe_write+read_2calls 348.2
+fallbacks 24
+real 1.56
+user 2.60
+sys 0.12
+idle queue 0
+real 10.25
+user 0.08
+sys 0.01
+idle queue 1
+real 10.42
+user 0.24
+sys 0.01

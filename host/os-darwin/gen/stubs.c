@@ -710,6 +710,11 @@ __attribute__((weak)) int os_vm_run(int id, struct uml_pt_regs *regs)
 	missing("os_vm_run");
 }
 
+__attribute__((weak)) void os_vm_settle(struct uml_pt_regs *regs, int done)
+{
+	missing("os_vm_settle");
+}
+
 __attribute__((weak)) int stat_file(const char *path, struct hostfs_stat *p, int fd)
 {
 	missing("stat_file");

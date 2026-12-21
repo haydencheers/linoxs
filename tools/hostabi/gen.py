@@ -20,7 +20,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 11  # 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd; 11: os_watch_*
+VERSION = 12  # 12: os_vm_settle (P.8 spike); 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd; 11: os_watch_*
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -83,6 +83,8 @@ EXTRA = [
      "after a batch of os_vm_map/os_vm_unmap: others = another CPU runs this address space now, so drop the old translations on every CPU before returning; else this CPU drops them on its next entry and the others when they next run it; 0 or -errno"),
     ("os_vm_run", "int os_vm_run(int id, struct uml_pt_regs *regs);",
      "run regs (gp, fp, TLS) at EL0 in address space id until it traps; regs and faultinfo updated; returns the Linux signal UML would have seen: 31 (SIGSYS) syscall, 11 SIGSEGV, 7 SIGBUS, 4 SIGILL, 5 SIGTRAP, 8 SIGFPE, 0 interrupted; or -errno"),
+    ("os_vm_settle", "void os_vm_settle(struct uml_pt_regs *regs, int done);",
+     "plan P.8 spike (LINOXS_QUEUE=1; else nothing): the guest of the thread with these regs may still run while Linux does a call it left in its queue; stop it there. done: the call has finished (its result in regs) and a signal or other work is next, so regs become the guest's real ones; 0: the thread is switched away from"),
     # hostfs (fs/hostfs/hostfs_user.c moved to the host, M4): the kernel
     # half, hostfs_kern.c, is unchanged and calls these by their own names.
     # Paths are host paths; fds and DIR streams are host ones.

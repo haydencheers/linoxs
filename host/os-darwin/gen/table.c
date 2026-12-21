@@ -143,6 +143,7 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_vm_unmap = os_vm_unmap,
 	.os_vm_flush = os_vm_flush,
 	.os_vm_run = os_vm_run,
+	.os_vm_settle = os_vm_settle,
 	.stat_file = stat_file,
 	.access_file = access_file,
 	.open_file = open_file,

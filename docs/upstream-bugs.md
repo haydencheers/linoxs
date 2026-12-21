@@ -584,3 +584,32 @@ These bugs were in linoxs's own code:
   some reports were lost (`IN_Q_OVERFLOW`).
 
 The first three are described in `docs/m5-16k-compat.md` and `docs/m5-ltp.md`.
+
+---
+
+## 21. Stopping a virtual CPU is not safe in a signal handler either
+
+**Project:** macOS, Hypervisor.framework (26.7.3, build 25G342), `hv_vcpus_exit`.
+**Found:** 21 Dec 2026, with the system call queue spike (plan P.8).
+**Confirmed upstream:** seen under the debugger in linoxs, not in a small
+program by itself.
+
+**What goes wrong.** `hv_vcpus_exit` makes a virtual CPU stop and return to
+its thread. Apple says it may be called from any thread. Inside, it takes a
+lock. If a signal arrives while one thread holds that lock, and the signal's
+handler calls `hv_vcpus_exit` too, macOS ends the whole process
+("Trying to recursively lock an os_unfair_lock"). It is the same kind of
+problem as number 13.
+
+**Why it matters.** linoxs's interrupt handlers call it to bring a running
+Linux program back to the kernel. Until now nothing else called it outside a
+handler, except, rarely, the kernel waking a CPU (`os_alarm_process`). The
+spike calls it often from ordinary code, and Linux and all programs were gone
+without a message in most runs of a test on 4 CPUs (exit status 137).
+
+**What we do.** Every call blocks all signals around it (`vcpu_exit` in
+`host/os-darwin/vm.c`). After that: 9 of 9 runs of the same test passed, and a
+normal system call is no slower (760 ns, as before).
+
+**To see it:** `tools/syscalls/qsc.c stress` with `LINOXS_QUEUE=1` and 4 CPUs,
+on linoxs before the commit that adds this entry.

@@ -1707,6 +1707,32 @@ index 96314c31e..e9e2f2469 100644
 +/* No libc in the image under the linoxs host. */
  EXPORT_SYMBOL(syscall);
 +#endif
+diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
+index 63b38a3f7..3240f4cc2 100644
+--- a/arch/um/kernel/process.c
++++ b/arch/um/kernel/process.c
+@@ -36,6 +36,9 @@
+ #include <skas.h>
+ #include <registers.h>
+ #include <linux/time-internal.h>
++#ifdef CONFIG_UML_HOST_LINOXS
++#include <linoxs/os_linoxs.h>
++#endif
+ #include <linux/elfcore.h>
+ 
+ /*
+@@ -72,6 +75,11 @@ static inline void set_current(struct task_struct *task)
+ 
+ struct task_struct *__switch_to(struct task_struct *from, struct task_struct *to)
+ {
++#ifdef CONFIG_UML_HOST_LINOXS
++	/* Plan P.8 spike: from's program may still run on this CPU while
++	 * Linux did a call it queued; stop it first (nothing otherwise). */
++	os_vm_settle(&from->thread.regs.regs, 0);
++#endif
+ 	to->thread.prev_sched = from;
+ 	set_current(to);
+ 
 diff --git a/arch/um/kernel/reboot.c b/arch/um/kernel/reboot.c
 index 680bce4bd..54e2f43da 100644
 --- a/arch/um/kernel/reboot.c

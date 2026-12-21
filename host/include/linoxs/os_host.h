@@ -159,6 +159,7 @@ int os_vm_map(int id, unsigned long virt, unsigned long len, int prot, unsigned 
 int os_vm_unmap(int id, unsigned long virt, unsigned long len);
 int os_vm_flush(int id, int others);
 int os_vm_run(int id, struct uml_pt_regs *regs);
+void os_vm_settle(struct uml_pt_regs *regs, int done);
 int stat_file(const char *path, struct hostfs_stat *p, int fd);
 int access_file(char *path, int r, int w, int x);
 int open_file(char *path, int r, int w, int append);

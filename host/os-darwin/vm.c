@@ -81,6 +81,7 @@ struct as {
 	 */
 	_Atomic uint64_t cpus;
 	int next_free;
+	_Atomic uint64_t gen;	/* P.8 spike: counts map and unmap */
 };
 
 /* One per Linux CPU; used by that CPU's thread only, except where noted. */
@@ -110,6 +111,15 @@ struct vcpu {
 } __attribute__((aligned(128)));
 
 static struct vcpu vcpus[LINOXS_MAX_CPUS];
+
+/* Plan P.8 spike (end of file) */
+static int queue_mode;
+static int runners_busy(int cpu);
+struct runner;
+static void runner_start(int cpu);
+static int queue_run(struct vcpu *c, int id, struct uml_pt_regs *regs);
+static void queue_flush(struct vcpu *c);
+static void queue_mappings_changed(void);
 
 static struct {
 	int inited;
@@ -366,6 +376,18 @@ static struct vcpu *cpu_vcpu(void)
 	if (linoxs_this_cpu < 0)
 		vm_die("not a CPU thread", 0);
 	c = &vcpus[linoxs_this_cpu];
+	if (!c->created && queue_mode) {
+		int irqs = um_get_signals();
+		sigset_t old;
+
+		block_signals();
+		irqs_masked(&old);
+		shim_map_cpu(c, linoxs_this_cpu);
+		runner_start(linoxs_this_cpu);
+		pthread_sigmask(SIG_SETMASK, &old, NULL);
+		if (irqs)
+			unblock_signals();
+	}
 	if (!c->created) {
 		int irqs = um_get_signals();
 		sigset_t old;
@@ -397,6 +419,9 @@ int os_vm_init(int phys_fd, unsigned long long phys_size)
 
 	if (vm.inited)
 		return 0;
+	queue_mode = getenv("LINOXS_QUEUE") && !strcmp(getenv("LINOXS_QUEUE"), "1");
+	if (queue_mode)
+		os_info_str("linoxs: system calls through a queue (plan P.8 spike)\n");
 	if (phys_size & (16384 - 1))
 		return -LINUX_EINVAL;
 
@@ -461,6 +486,8 @@ static void tlb_queue(struct vcpu *c, uint64_t op, uint64_t arg)
 {
 	if (c->tlb_all)
 		return;
+	if (queue_mode)
+		queue_mappings_changed();
 	if (c->ntlb == TLBQ_MAX) {
 		c->tlb_all = 1;
 		return;
@@ -562,6 +589,7 @@ int os_vm_map(int id, unsigned long virt, unsigned long len, int prot,
 	 * touch faults): leave no entry. */
 	if (!(prot & (UM_PROT_READ | UM_PROT_WRITE | UM_PROT_EXEC)))
 		return os_vm_unmap(id, virt, len);
+	atomic_fetch_add(&as->gen, 1);
 	if (s1pt_remap(&as->pt, virt, PHYS_IPA + phys, len, attrs_for(prot),
 		       tlb_queue_page, as))
 		return -LINUX_ENOMEM;
@@ -574,6 +602,7 @@ int os_vm_unmap(int id, unsigned long virt, unsigned long len)
 
 	if (!as)
 		return -LINUX_EINVAL;
+	atomic_fetch_add(&as->gen, 1);
 	s1pt_unmap(&as->pt, virt, len, tlb_queue_page, as);
 	return 0;
 }
@@ -590,6 +619,22 @@ int linoxs_vm_in_guest(void)
 /* From a signal handler on a CPU's thread (signal.c), or from
  * os_alarm_process: bring this CPU back to the kernel. If it is on its way
  * into the guest, os_vm_run sees `kicked`. */
+/*
+ * hv_vcpus_exit with no signal able to land inside it: it takes a lock, and
+ * the interrupt handlers call it too (linoxs_vm_kick), so a signal there
+ * ends the whole process ("recursively lock an os_unfair_lock";
+ * docs/upstream-bugs.md, 21). pthread_sigmask is safe in a handler.
+ */
+static void vcpu_exit(struct vcpu *c)
+{
+	sigset_t all, old;
+
+	sigfillset(&all);
+	pthread_sigmask(SIG_BLOCK, &all, &old);
+	hv_vcpus_exit(&c->vcpu, 1);
+	pthread_sigmask(SIG_SETMASK, &old, NULL);
+}
+
 void linoxs_vm_kick(void)
 {
 	struct vcpu *c;
@@ -599,7 +644,7 @@ void linoxs_vm_kick(void)
 	c = &vcpus[linoxs_this_cpu];
 	c->kicked = 1;
 	if (c->running)
-		hv_vcpus_exit(&c->vcpu, 1);
+		vcpu_exit(c);
 }
 
 #define FR(off) (*(uint64_t *)(c->frame + (off)))
@@ -805,7 +850,9 @@ int os_vm_flush(int id, int others)
 
 	if (!as)
 		return -LINUX_EINVAL;
-	if (others)
+	if (others && queue_mode)
+		queue_flush(c);
+	else if (others)
 		flush_now(c);
 	else
 		atomic_fetch_and(&as->cpus, 1ULL << linoxs_this_cpu);
@@ -932,6 +979,16 @@ int os_vm_run(int id, struct uml_pt_regs *regs)
 	 * go back and look again. */
 	c->running = 1;
 	atomic_signal_fence(memory_order_seq_cst);
+	if (queue_mode) {
+		ret = queue_run(c, id, regs);
+		if (!runners_busy(linoxs_this_cpu)) {
+			atomic_store_explicit(&c->in_guest, 0, memory_order_release);
+			c->running = 0;
+		}
+		c->kicked = 0;
+		atomic_signal_fence(memory_order_seq_cst);
+		return ret;
+	}
 	if (!c->kicked)
 		ret = vm_run(c, id, regs);
 	else
@@ -1023,4 +1080,411 @@ unsigned long os_cpu_hwcap(void)
 	SET(field(mmfr2, 32) >= 1, LHW_USCAT);
 #undef SET
 	return h;
+}
+
+/*
+ * ---- Plan P.8, a spike: system calls through a queue (LINOXS_QUEUE=1) ----
+ *
+ * Off by default; throwaway. Each CPU gets a runner thread that owns its vCPU
+ * and runs the guest, so that the CPU's own thread (the kernel) is free while
+ * a program runs. A program that registered a line (svc with x8 = Q_MAGIC, x0
+ * its address, 128 bytes, aligned) leaves a call in it and waits there; the
+ * kernel's thread, spinning in os_vm_run meanwhile, takes it and hands it to
+ * Linux as if the program had trapped (VM_SIGSYS, the arguments in place).
+ * When Linux asks to go back, the answer goes into the line instead: the
+ * guest never left the VM. Whenever the program's real registers matter (a
+ * signal after the call, the call sleeping, mappings changed, an interrupt)
+ * the runner is stopped first and the program resumes the ordinary way
+ * ("parked"). Limits: only calls in q_allowed; a program whose other threads
+ * unmap memory on other CPUs meanwhile is not safe.
+ */
+#include <os/os_sync_wait_on_address.h>
+
+#define Q_MAGIC		0x4c51
+#define Q_COOKIE	0x3151534f584e494cULL	/* "LINOXSQ1" */
+#define QFP		528	/* the FP registers that frame_from_regs moves */
+#define QTASKS		256
+#define SPINS		20000	/* about 50 us, then sleep */
+
+enum { Q_FREE, Q_POSTED, Q_TAKEN, Q_DONE };
+
+struct qline {
+	_Atomic uint32_t state;
+	uint32_t pad;
+	uint64_t cookie, nr, a[6];
+	int64_t ret;
+};
+
+struct qtask {
+	const struct uml_pt_regs *owner;	/* the thread, by its registers */
+	int as;
+	uint64_t va, gen;
+	struct qline *line;
+	int inflight, parked;
+	struct uml_pt_regs *real;	/* where it stood when parked */
+};
+
+struct runner {
+	pthread_t th;
+	_Atomic uint32_t work, done, r_sleeps, k_sleeps;
+	int id, ret, flush;
+	struct uml_pt_regs *regs, *entry;	/* the runner's; at entry */
+	struct qtask *cur;	/* its call is with the kernel, the guest runs on */
+	int must_park;		/* mappings changed meanwhile */
+};
+
+static struct runner runners[LINOXS_MAX_CPUS];
+static struct qtask qtasks[QTASKS];
+
+static struct uml_pt_regs *regs_new(void)
+{
+	struct uml_pt_regs *r = calloc(1, sizeof(*r) + QFP);
+
+	if (!r)
+		vm_die("no memory for the queue", 0);
+	return r;
+}
+
+static void regs_copy(struct uml_pt_regs *to, const struct uml_pt_regs *from)
+{
+	memcpy(to, from, sizeof(*to));
+	memcpy(to->fp, from->fp, QFP);
+}
+
+static inline void relax(void)
+{
+	__asm__ volatile("yield");
+}
+
+static void *runner_main(void *p)
+{
+	int cpu = (int)(intptr_t)p;
+	struct vcpu *c = &vcpus[cpu];
+	struct runner *r = &runners[cpu];
+	sigset_t all;
+
+	sigfillset(&all);
+	pthread_sigmask(SIG_BLOCK, &all, NULL);
+	linoxs_this_cpu = cpu;
+	if (hv_vcpu_create(&c->vcpu, &c->exit, NULL) != HV_SUCCESS)
+		vm_die("hv_vcpu_create (runner)", 0);
+	c->ttbr_id = -1;
+	c->ttbr_dead = 1;
+	vcpu_setup_el1(c);	/* shim_map_cpu ran on the kernel's thread */
+	atomic_store(&r->done, 1);
+	if (atomic_load(&r->k_sleeps))
+		os_sync_wake_by_address_any((void *)&r->done, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+	for (;;) {
+		for (int i = 0; !atomic_load(&r->work); i++) {
+			if (i < SPINS) {
+				relax();
+				continue;
+			}
+			atomic_store(&r->r_sleeps, 1);
+			if (!atomic_load(&r->work))
+				os_sync_wait_on_address((void *)&r->work, 0, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+			atomic_store(&r->r_sleeps, 0);
+		}
+		atomic_store(&r->work, 0);
+		if (r->flush)
+			flush_now(c);
+		else
+			r->ret = vm_run(c, r->id, r->regs);
+		atomic_store(&r->done, 1);
+		if (atomic_load(&r->k_sleeps))
+			os_sync_wake_by_address_any((void *)&r->done, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+	}
+	return NULL;
+}
+
+static void runner_post(struct runner *r)
+{
+	atomic_store(&r->done, 0);
+	atomic_store(&r->work, 1);
+	if (atomic_load(&r->r_sleeps))
+		os_sync_wake_by_address_any((void *)&r->work, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+}
+
+/* The kernel's thread waits; interrupts on it still run (and kick). */
+static void runner_wait(struct runner *r)
+{
+	for (int i = 0; !atomic_load(&r->done); i++) {
+		if (i < SPINS) {
+			relax();
+			continue;
+		}
+		atomic_store(&r->k_sleeps, 1);
+		if (!atomic_load(&r->done))
+			os_sync_wait_on_address((void *)&r->done, 0, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+		atomic_store(&r->k_sleeps, 0);
+	}
+}
+
+static void runner_start(int cpu)
+{
+	struct runner *r = &runners[cpu];
+
+	r->regs = regs_new();
+	r->entry = regs_new();
+	if (pthread_create(&r->th, NULL, runner_main, (void *)(intptr_t)cpu))
+		vm_die("runner thread", 0);
+	runner_wait(r);
+	vcpus[cpu].created = 1;
+}
+
+/* Bring the guest back from the runner; its registers are then r->regs. */
+static void runner_stop(struct vcpu *c, struct runner *r)
+{
+	for (int i = 0; !atomic_load(&r->done); i++) {
+		if (!(i & 1023))
+			vcpu_exit(c);
+		relax();
+	}
+}
+
+/* The call that the kernel has goes on without the guest: stop it there. */
+static void park(struct vcpu *c, struct runner *r)
+{
+	struct qtask *t = r->cur;
+
+	if (!t)
+		return;
+	runner_stop(c, r);
+	if (r->ret != VM_INTR)
+		vm_die("queue: the guest left its line while it waited", r->ret);
+	if (!t->real)
+		t->real = regs_new();
+	regs_copy(t->real, r->regs);
+	t->parked = 1;
+	r->cur = NULL;
+	atomic_store_explicit(&c->in_guest, 0, memory_order_release);
+}
+
+static int q_allowed(uint64_t nr)
+{
+	switch (nr) {
+	case 63: case 64: case 65: case 66: case 67: case 68:	/* read, write, readv, writev, pread64, pwrite64 */
+	case 172: case 173: case 178:				/* getpid, getppid, gettid */
+	case 206: case 207: case 211: case 212:			/* sendto, recvfrom, sendmsg, recvmsg */
+		return 1;
+	}
+	return 0;
+}
+
+static struct qline *q_line(int id, uint64_t va)
+{
+	struct as *as = as_get(id);
+	uint64_t desc = as ? s1pt_lookup(&as->pt, va) : 0;
+	uint64_t ipa = desc & 0x0000fffffffff000ULL;
+
+	if (!desc || (va & 127) || ipa < PHYS_IPA || ipa - PHYS_IPA >= vm.phys_size)
+		return NULL;
+	return (struct qline *)(vm.phys + (ipa - PHYS_IPA) + (va & 0xfff));
+}
+
+static struct qtask *q_slot(const struct uml_pt_regs *owner)
+{
+	size_t h = ((uintptr_t)owner >> 6) % QTASKS;
+
+	for (size_t i = 0; i < QTASKS; i++) {
+		struct qtask *t = &qtasks[(h + i) % QTASKS];
+		if (t->owner == owner || !t->owner)
+			return t;
+	}
+	return NULL;
+}
+
+static int64_t q_register(int id, const struct uml_pt_regs *owner, uint64_t va)
+{
+	struct qline *l = q_line(id, va);
+	struct qtask *t = q_slot(owner);
+
+	if (!l || !t)
+		return -LINUX_EINVAL;
+	if (t->inflight)
+		return -LINUX_EINVAL;
+	t->owner = owner;
+	t->as = id;
+	t->va = va;
+	t->gen = atomic_load(&as_get(id)->gen);
+	t->line = l;
+	return 0;
+}
+
+/* This thread's line, if it has one that is still where it said */
+static struct qtask *q_find(const struct uml_pt_regs *owner, int id)
+{
+	struct qtask *t = q_slot(owner);
+	struct as *as = as_get(id);
+
+	if (!t || t->owner != owner || !as)
+		return NULL;
+	if (t->as != id) {
+		t->owner = NULL;
+		return NULL;
+	}
+	uint64_t g = atomic_load(&as->gen);
+	if (t->gen != g) {
+		t->line = q_line(id, t->va);
+		t->gen = g;
+	}
+	if (!t->line || t->line->cookie != Q_COOKIE)
+		return NULL;
+	return t;
+}
+
+static int queue_run(struct vcpu *c, int id, struct uml_pt_regs *regs)
+{
+	struct runner *r = &runners[linoxs_this_cpu];
+	struct qtask *t = r->cur, *mine;
+
+	if (!t) {
+		t = q_find(regs, id);
+		if (t && !t->inflight)
+			t = NULL;
+	}
+	if (!t && c->kicked) {
+		regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+		return VM_INTR;
+	}
+	if (t) {		/* Linux has done the call: its result is in x0 */
+		if (!t->parked && (r->must_park || c->kicked))
+			park(c, r);
+		t->line->ret = (int64_t)regs->gp[0];
+		atomic_store(&t->line->state, Q_DONE);
+		t->inflight = 0;
+		r->must_park = 0;
+		r->cur = NULL;
+		if (!t->parked)
+			goto wait;	/* it never stopped */
+		t->parked = 0;
+		regs_copy(regs, t->real);
+		regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+		if (c->kicked)
+			return VM_INTR;
+	}
+	regs_copy(r->regs, regs);
+	regs_copy(r->entry, regs);
+	r->id = id;
+	r->flush = 0;
+	runner_post(r);
+wait:
+	mine = q_find(regs, id);
+	for (int i = 0;; i++) {
+		if (atomic_load(&r->done)) {
+			regs_copy(regs, r->regs);
+			if (r->ret == VM_SIGSYS && regs->gp[8] == Q_MAGIC) {
+				regs->gp[0] = (uint64_t)q_register(id, regs, regs->gp[0]);
+				mine = q_find(regs, id);
+				regs_copy(r->regs, regs);
+				regs_copy(r->entry, regs);
+				runner_post(r);
+				i = 0;
+				continue;
+			}
+			return r->ret;
+		}
+		if (c->kicked && !(i & 1023))
+			vcpu_exit(c);
+		if (mine && atomic_load_explicit(&mine->line->state, memory_order_relaxed) == Q_POSTED) {
+			uint32_t want = Q_POSTED;
+			if (atomic_compare_exchange_strong(&mine->line->state, &want, Q_TAKEN)) {
+				struct qline *l = mine->line;
+				if (!q_allowed(l->nr)) {
+					l->ret = -LINUX_ENOSYS;
+					atomic_store(&l->state, Q_DONE);
+					continue;
+				}
+				r->cur = mine;
+				mine->inflight = 1;
+				mine->parked = 0;
+				regs_copy(regs, r->entry);
+				for (int k = 0; k < 6; k++)
+					regs->gp[k] = l->a[k];
+				regs->gp[8] = l->nr;
+				regs->gp[HOST_SYSCALL_NR] = l->nr;
+				regs->gp[HOST_ORIG_X0] = l->a[0];
+				return VM_SIGSYS;
+			}
+		}
+		if (i < SPINS) {
+			relax();
+			continue;
+		}
+		/* Long without a call: sleep until the runner is back. A call
+		 * left meanwhile is taken back by the program (it traps). */
+		atomic_store(&r->k_sleeps, 1);
+		if (!atomic_load(&r->done))
+			os_sync_wait_on_address((void *)&r->done, 0, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+		atomic_store(&r->k_sleeps, 0);
+	}
+}
+
+/* The kernel: a signal is to be delivered after a call (done), or the thread
+ * whose registers these are is switched away from, perhaps inside a call.
+ * Either way the guest must stop where it is. */
+void os_vm_settle(struct uml_pt_regs *regs, int done)
+{
+	struct vcpu *c;
+	struct runner *r;
+	struct qtask *t;
+
+	if (!queue_mode || linoxs_this_cpu < 0)
+		return;
+	c = &vcpus[linoxs_this_cpu];
+	r = &runners[linoxs_this_cpu];
+	t = r->cur;
+	if (!t || t->owner != regs) {
+		t = q_slot(regs);
+		if (!t || t->owner != regs || !t->inflight)
+			return;
+	}
+	if (r->cur == t)
+		park(c, r);
+	c->running = 0;
+	if (done) {
+		int64_t ret = (int64_t)regs->gp[0];
+
+		/* Linux's restart codes never reach a program. The handler
+		 * runs first; a call that would restart is left posted again
+		 * (ERESTARTNOINTR) or fails with EINTR (the others: the spike
+		 * does not look at SA_RESTART). */
+		if (ret == -513) {
+			atomic_store(&t->line->state, Q_POSTED);
+			goto real;
+		}
+		if (ret == -512 || ret == -514 || ret == -516)
+			ret = -4;	/* EINTR */
+		t->line->ret = ret;
+		atomic_store(&t->line->state, Q_DONE);
+real:
+		t->inflight = 0;
+		t->parked = 0;
+		regs_copy(regs, t->real);
+		regs->gp[HOST_SYSCALL_NR] = (unsigned long)-1;
+	}
+}
+
+/* The kernel's thread changed mappings while a call of its is out: the guest
+ * must stop before it goes on, so that its next entry applies them. */
+static void queue_mappings_changed(void)
+{
+	if (linoxs_this_cpu >= 0 && runners[linoxs_this_cpu].cur)
+		runners[linoxs_this_cpu].must_park = 1;
+}
+
+static void queue_flush(struct vcpu *c)
+{
+	struct runner *r = &runners[linoxs_this_cpu];
+
+	park(c, r);
+	r->flush = 1;
+	runner_post(r);
+	runner_wait(r);
+	r->flush = 0;
+}
+
+static int runners_busy(int cpu)
+{
+	return runners[cpu].cur != NULL;
 }

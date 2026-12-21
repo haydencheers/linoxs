@@ -63,7 +63,7 @@ command lines with real docker and with linoxs and compares their output.
 
 | | |
 |---|---|
-| Building images: `build`, `buildx`, `commit`, `bake` | Out of scope. Build with docker or Apple's `container`, then `load` or `pull`. Docker can also build inside a linoxs environment |
+| Building images: `build`, `buildx`, `commit`, `bake` | Out of scope. Build with BuildKit or Buildah inside a linoxs environment, or with docker or Apple's `container`; then `load` or `pull` |
 | x86-64 (`linux/amd64`) images | Only `linux/arm64`. No emulation |
 | User-defined networks: `network create`, `--network NAME`, `--ip`, `--link`, aliases | Not yet. Containers reach each other through ports published on the Mac; Compose works inside an environment with Docker |
 | `--restart` other than `no` | Nothing runs in the background to restart it |

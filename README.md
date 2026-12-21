@@ -151,7 +151,8 @@ time). [Performance](docs/performance.md) compares linoxs with Apple's
   [compared with docker](docs/vs-docker.md)
 - [Design](docs/DESIGN.md): architecture, risks, how it was checked
 - [Decisions](docs/decisions/): each design choice and why
-- [Plan](docs/plan.md): what was done, what is left, and status
+- [Plan](docs/plan.md): what was done, what is left, and status; the
+  [roadmap](docs/plan.md#roadmap-after-the-first-release-owner-21-dec-2026)
 - [Docker's commands and options](docs/docker-cli.md), and which linoxs has
 - [Problems found in other projects](docs/upstream-bugs.md), and how linoxs
   works around them

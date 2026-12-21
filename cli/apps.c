@@ -288,7 +288,7 @@ int env_apps(int argc, char **argv)
  * its Mac app and the Dock open it with that, not with linoxs desktop */
 void desktop_refresh(const char *name)
 {
-	if (access(file_of(name, "desktop"), F_OK) || !access(file_of(name, "desktop-v4"), F_OK))
+	if (access(file_of(name, "desktop"), F_OK) || !access(file_of(name, "desktop-v5"), F_OK))
 		return;
 	char *argv2[] = { "/bin/sh", xasprintf("%s/linoxs-desktop", exe_dir()), "refresh", (char *)name, NULL };
 	pid_t pid;
@@ -306,7 +306,10 @@ void apps_follow(const char *name)
 	pid_t pid;
 	int st;
 
-	if (!programs_stamp || !get(file_of(name, "mac-apps"), &a) || a.stamp == (programs_stamp ^ APPS_MADE) || access(a.dir, F_OK))
+	/* Not for the sessions of linoxs desktop's updates, which linoxs apps
+	 * itself starts (desktop_refresh): they would start it again */
+	const char *follow = getenv("LINOXS_APPS_FOLLOW");
+	if ((follow && !strcmp(follow, "0")) || !programs_stamp || !get(file_of(name, "mac-apps"), &a) || a.stamp == (programs_stamp ^ APPS_MADE) || access(a.dir, F_OK))
 		return;
 	char *argv[] = { xasprintf("%s/linoxs", exe_dir()), "apps", (char *)name, NULL };
 	posix_spawn_file_actions_init(&f);

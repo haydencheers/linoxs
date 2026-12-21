@@ -16,6 +16,9 @@
 set -eu
 X="$(dirname "$0")/linoxs"
 HOME_STORE="${LINOXS_HOME:-$HOME/.linoxs}"
+# Its sessions do not bring the Mac apps up to date when they end: linoxs
+# apps runs this, and that would run linoxs apps again, without end
+export LINOXS_APPS_FOLLOW=0
 
 usage() {
 	echo "usage: linoxs desktop new NAME xfce|plasma|gnome [--size SIZE]" >&2
@@ -335,6 +338,31 @@ exec plasmashell
 EOF
 }
 
+# No screen lock (run as root, in the environment). Its person has no
+# password, as nobody gave one, so a locked desktop could only be closed. As
+# the system's defaults, for every user: Plasma's locker (neither by itself
+# nor when asked: Kiosk), GNOME's (its schemas' defaults), Xfce's (xfconf's).
+no_lock() {
+	cat <<'EOF'
+mkdir -p /etc/xdg /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
+printf '[Daemon]\nAutolock=false\nLockOnResume=false\n' >/etc/xdg/kscreenlockerrc
+grep -q 'action/lock_screen' /etc/xdg/kdeglobals 2>/dev/null ||
+	printf '\n[KDE Action Restrictions][$i]\naction/lock_screen=false\n' >>/etc/xdg/kdeglobals
+cat >/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml <<'X'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-screensaver" version="1.0">
+  <property name="lock" type="empty"><property name="enabled" type="bool" value="false"/></property>
+  <property name="saver" type="empty"><property name="enabled" type="bool" value="false"/></property>
+</channel>
+X
+if [ -f /usr/share/glib-2.0/schemas/org.gnome.desktop.screensaver.gschema.xml ] && command -v glib-compile-schemas >/dev/null; then
+	printf '[org.gnome.desktop.screensaver]\nlock-enabled=false\n\n[org.gnome.desktop.lockdown]\ndisable-lock-screen=true\n' \
+		>/usr/share/glib-2.0/schemas/90_linoxs-no-lock.gschema.override
+	glib-compile-schemas /usr/share/glib-2.0/schemas
+fi
+EOF
+}
+
 # Its entry among the programs: the name and icon of its Mac app (linoxs gui
 # finds it by Exec; linoxs apps makes an app of it). Not shown inside the
 # desktops themselves.
@@ -359,18 +387,19 @@ install_into() {	# NAME KIND
 	plasma_inner | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner'
 	clipboard | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard'
 	gnome_session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session'
+	no_lock | "$X" run -u root -i "$1" sh
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
-	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v4"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v5"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
 # Desktops made before there was an entry (for the name and icon), a title in
-# the session script, and GNOME's Log Out and size: once (desktop-v4)
+# the session script, GNOME's Log Out and size, no screen lock: once (desktop-v5)
 up_to_date() {	# NAME
 	name=$1
-	[ ! -f "$HOME_STORE/envs/$name/desktop-v4" ] || return 0
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v5" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
 	echo "linoxs: bringing $name's desktop up to date" >&2
 	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
@@ -380,7 +409,8 @@ up_to_date() {	# NAME
 	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' &&
 	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
 	plasma_inner | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
-	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v4"
+	no_lock | "$X" run -u root -i "$name" sh &&
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v5"
 }
 
 [ $# -ge 1 ] || usage

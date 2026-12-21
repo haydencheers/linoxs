@@ -103,10 +103,24 @@ GNOME's Terminal will not start without one (exit status 8).
   watchers are clients of the Mac's window and would keep it open after the
   desktop has ended: it now ends with the desktop (its process id).
 - Desktops made before these are brought up to date when next opened, or by
-  `linoxs apps`, once (`envs/NAME/desktop-v4`); only marked so when every
+  `linoxs apps`, once (`envs/NAME/desktop-v5`); only marked so when every
   script went in. Opened from its Mac app or the Dock a desktop is `linoxs gui
   NAME /usr/local/bin/linoxs-desktop`, not `linoxs desktop`: that brings it up
   to date too (it did not, and an owner's GNOME kept its old size and Log Out).
+- **No screen lock** (22 Dec 2026). An environment's user has no password,
+  as nobody gave one, and `dev`'s Plasma ran as root: when Plasma locked
+  itself after a while, only closing the window got out. Each desktop's
+  locker is now off by the system's defaults, for every user: Plasma's
+  `/etc/xdg/kscreenlockerrc` (`Autolock`, `LockOnResume`) and its Kiosk
+  restriction `action/lock_screen` in `/etc/xdg/kdeglobals`, so that Lock
+  Screen is not offered either; GNOME's schema defaults
+  (`screensaver lock-enabled`, `lockdown disable-lock-screen`); Xfce's
+  `xfce4-screensaver` in xfconf's defaults. A user's own setting still wins.
+  Older desktops get it with the update above (`desktop-v5`).
+- The update runs `linoxs run`, whose end may run `linoxs apps`, which runs
+  the update: with both out of date they started each other without end
+  (seen once, while making this). linoxs desktop's sessions now leave the
+  apps alone (`LINOXS_APPS_FOLLOW=0`).
 
 ## Tested
 

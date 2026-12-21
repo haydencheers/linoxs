@@ -16,3 +16,23 @@ Day to day, the kernel is edited in a git checkout on a case-sensitive volume
 (the tree has file names that differ only by case), built by
 `tools/uml-build/linoxs-kernel.sh`, and exported back here with
 `kernel/export.sh`.
+
+## Publishing the kernel fork
+
+The checkout's `linoxs` branch holds the same changes as one commit per topic,
+on top of one commit with the pinned tree as it came from GitHub's tarball. It
+shares no history with zalexdev/linux-um-arm64 on GitHub, so it can go to a
+repository of its own as it is:
+
+```sh
+cd /Volumes/linoxs-cs/linux
+git remote add origin git@github.com:OWNER/linux-linoxs.git
+git push -u origin linoxs
+```
+
+To have it as a GitHub fork instead, with upstream's history: fork
+zalexdev/linux-um-arm64, check out `32e5e10b` in a clone of the fork, then
+take the commits over with
+`git -C /Volumes/linoxs-cs/linux format-patch --stdout 7a662a416..linoxs | git am`
+(7a662a416 is the commit with the pinned tree).
+Either way, `kernel/patches/` here stays what linoxs builds from.

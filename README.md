@@ -69,6 +69,11 @@ depend on undocumented behaviour of macOS. Expect rough edges.
   linoxs desktop plasma-box 1440x900
   ```
 
+- **A Mac app**, `build/host/Linoxs.app`: your environments in a window, to
+  start and stop, open a shell or a desktop, share a folder, make new
+  environments and desktops. It runs the `linoxs` command next to it, and
+  shows the command for what it makes.
+
 ## Requirements
 
 - An Apple Silicon Mac with macOS 26 or later.
@@ -98,7 +103,7 @@ The programs run from `build/host/`. Images and environments are kept in
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (29 of them, about 10
+`tools/test-all.sh` runs every regression set (30 of them, about 10
 minutes). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

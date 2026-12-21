@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-2.0
+//
+// Linoxs.app: the environments of linoxs in a window. A front for the
+// `linoxs` command next to it (or on the PATH): what it does, the command
+// does too, and it shows the command for each.
+//
+//   start, stop, a shell in Terminal, a desktop (decision 0019), the Linux
+//   programs as Mac apps, folders of the Mac shared, delete; new environments
+//   and new desktops, with what the command prints while it works.
+//
+// LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
+// (tests): draw the window once the list has come, as a PNG, and end.
+import AppKit
+import SwiftUI
+
+// MARK: - the command
+
+enum Linoxs {
+    /// linoxs next to the app (build/host/Linoxs.app), or on the PATH
+    static let path: String = {
+        let next = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "linoxs").path
+        if FileManager.default.isExecutableFile(atPath: next) { return next }
+        for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") + ["/usr/local/bin", "/opt/homebrew/bin"] {
+            let p = "\(dir)/linoxs"
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return next
+    }()
+
+    /// Runs it to the end; its standard output, and error, and status
+    static func run(_ args: [String]) async -> (out: String, err: String, status: Int32) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let p = Process(), o = Pipe(), e = Pipe()
+                p.executableURL = URL(filePath: path)
+                p.arguments = args
+                p.standardInput = FileHandle.nullDevice
+                p.standardOutput = o
+                p.standardError = e
+                do { try p.run() } catch {
+                    done.resume(returning: ("", "\(path): \(error.localizedDescription)", 127))
+                    return
+                }
+                let out = o.fileHandleForReading.readDataToEndOfFile(), err = e.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                done.resume(returning: (String(decoding: out, as: UTF8.self), String(decoding: err, as: UTF8.self), p.terminationStatus))
+            }
+        }
+    }
+
+    /// Runs it, giving each line it prints as it comes; then its status
+    static func stream(_ args: [String], line: @escaping @MainActor (String) -> Void) async -> Int32 {
+        await withCheckedContinuation { done in
+            let p = Process(), o = Pipe()
+            p.executableURL = URL(filePath: path)
+            p.arguments = args
+            p.standardInput = FileHandle.nullDevice
+            p.standardOutput = o
+            p.standardError = o
+            o.fileHandleForReading.readabilityHandler = { h in
+                let d = h.availableData
+                guard !d.isEmpty else { h.readabilityHandler = nil; return }
+                for l in String(decoding: d, as: UTF8.self).split(whereSeparator: \.isNewline) {
+                    let s = String(l)
+                    Task { @MainActor in line(s) }
+                }
+            }
+            p.terminationHandler = { done.resume(returning: $0.terminationStatus) }
+            do { try p.run() } catch { done.resume(returning: 127) }
+        }
+    }
+
+    /// Starts it and leaves it: a window of its own (gui, desktop)
+    static func detach(_ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(filePath: path)
+        p.arguments = args
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+
+    /// A shell in it, in the Mac's Terminal
+    static func shell(_ name: String) {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "linoxs-app")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appending(path: "\(name).command")
+        var text = "#!/bin/sh\n"
+        if let h = ProcessInfo.processInfo.environment["LINOXS_HOME"] { text += "export LINOXS_HOME=\(quoted(h))\n" }
+        text += "clear\nexec \(quoted(path)) shell \(quoted(name))\n"
+        try? text.write(to: f, atomically: true, encoding: .utf8)
+        chmod(f.path, 0o700)
+        NSWorkspace.shared.open([f], withApplicationAt: URL(filePath: "/System/Applications/Utilities/Terminal.app"),
+                                configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    static func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+}
+
+// MARK: - what there is
+
+struct Env: Decodable, Identifiable, Hashable {
+    let Name: String
+    let Image: String?
+    let State: String
+    let Programs: Int
+    let Memory: Int64
+    let Disk: Int64
+    let Desktop: String?
+    let Systemd: Bool
+    var id: String { Name }
+    var running: Bool { State == "running" }
+}
+
+@MainActor
+final class Model: ObservableObject {
+    @Published var envs: [Env] = []
+    @Published var problem: String?
+    @Published var busy: Set<String> = []	// names with a command at work
+    @Published var loaded = false
+
+    func refresh() async {
+        let r = await Linoxs.run(["ls", "--format", "json"])
+        if r.status == 0, let l = try? JSONDecoder().decode([Env].self, from: Data(r.out.utf8)) {
+            envs = l
+            problem = nil
+        } else {
+            problem = r.err.isEmpty ? "linoxs ls failed (\(r.status))" : r.err.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        loaded = true
+    }
+
+    /// A command about NAME; its error, if any, is shown
+    func act(_ name: String, _ args: [String]) {
+        busy.insert(name)
+        Task {
+            let r = await Linoxs.run(args)
+            busy.remove(name)
+            if r.status != 0 { problem = r.err.trimmingCharacters(in: .whitespacesAndNewlines) }
+            await refresh()
+        }
+    }
+}
+
+func bytes(_ n: Int64) -> String { n == 0 ? "–" : ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+// MARK: - the window
+
+struct Main: View {
+    @ObservedObject var model: Model
+    @State private var chosen: String?
+    @State private var making: Making?
+
+    enum Making: Identifiable { case env, desktop; var id: Int { hashValue } }
+
+    var body: some View {
+        NavigationSplitView {
+            List(model.envs, selection: $chosen) { e in
+                HStack {
+                    Image(systemName: e.Desktop != nil ? "menubar.dock.rectangle" : "shippingbox")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading) {
+                        Text(e.Name)
+                        Text(e.Desktop.map { "\(title($0)) desktop" } ?? (e.Image ?? "")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Circle().fill(e.running ? Color.green : e.State == "paused" ? .orange : .secondary.opacity(0.3))
+                        .frame(width: 8, height: 8)
+                        .help(e.State)
+                }.tag(e.Name)
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+            .overlay { if model.loaded && model.envs.isEmpty { Text("No environments yet").foregroundStyle(.secondary) } }
+            .toolbar {
+                ToolbarItem {
+                    Menu {
+                        Button("Environment…") { making = .env }
+                        Button("Desktop…") { making = .desktop }
+                    } label: { Label("New", systemImage: "plus") }
+                }
+            }
+        } detail: {
+            if let e = model.envs.first(where: { $0.Name == chosen }) {
+                Detail(model: model, env: e)
+            } else {
+                Text("Choose an environment").foregroundStyle(.secondary)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let p = model.problem {
+                HStack {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(p).lineLimit(3).textSelection(.enabled)
+                    Spacer()
+                    Button("OK") { model.problem = nil }
+                }.padding(10).background(.bar)
+            }
+        }
+        .sheet(item: $making) { m in
+            NewSheet(model: model, desktop: m == .desktop) { name in chosen = name; making = nil }
+        }
+        .task {
+            while !Task.isCancelled {
+                await model.refresh()
+                if chosen == nil { chosen = model.envs.first?.Name }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+func title(_ kind: String) -> String { ["xfce": "Xfce", "plasma": "KDE Plasma", "gnome": "GNOME"][kind] ?? kind }
+
+struct Detail: View {
+    @ObservedObject var model: Model
+    let env: Env
+    @State private var confirmDelete = false
+    @State private var size = "1440x900"
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("State", value: env.running ? "running, \(env.Programs) program\(env.Programs == 1 ? "" : "s")" : env.State)
+                LabeledContent("Image", value: env.Image ?? "–")
+                LabeledContent("Memory", value: env.running ? bytes(env.Memory) : "–")
+                LabeledContent("Disk", value: bytes(env.Disk))
+                LabeledContent("systemd", value: env.Systemd ? "yes" : "no")
+                if let d = env.Desktop { LabeledContent("Desktop", value: title(d)) }
+            }
+            Section {
+                HStack {
+                    if env.running {
+                        Button("Stop") { model.act(env.Name, ["stop", env.Name]) }
+                    } else {
+                        Button("Start") { model.act(env.Name, ["start", env.Name]) }
+                    }
+                    Button("Open Shell") { Linoxs.shell(env.Name) }
+                    Button("Mac Apps") { model.act(env.Name, ["apps", env.Name]) }
+                        .help("Its programs with windows in ~/Applications/Linux, for Spotlight")
+                    if model.busy.contains(env.Name) { ProgressView().controlSize(.small) }
+                }
+                if env.Desktop != nil {
+                    HStack {
+                        Button("Open Desktop") { Linoxs.detach(["desktop", env.Name, size]) }
+                            .keyboardShortcut(.defaultAction)
+                        Picker("Size", selection: $size) {
+                            ForEach(["1280x800", "1440x900", "1680x1050", "1920x1200"], id: \.self) { Text($0) }
+                        }.fixedSize()
+                    }
+                }
+            }
+            Section("Shared from the Mac") {
+                HStack {
+                    Button("Share a Folder or File…") { share() }
+                    Text("from its next start").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Button("Delete…", role: .destructive) { confirmDelete = true }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(env.Name)
+        .confirmationDialog("Delete \(env.Name) and everything in it?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { model.act(env.Name, ["rm", "-f", env.Name]) }
+        } message: {
+            Text("Its disk and all that is installed or saved in it go. Folders shared from the Mac stay.")
+        }
+    }
+
+    /// A folder or file of the Mac at the same name under /mnt
+    func share() {
+        let o = NSOpenPanel()
+        o.canChooseDirectories = true
+        o.canChooseFiles = true
+        o.prompt = "Share"
+        o.message = "It appears in \(env.Name) under /mnt, from its next start"
+        guard o.runModal() == .OK, let u = o.url else { return }
+        model.act(env.Name, ["update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
+    }
+}
+
+struct NewSheet: View {
+    @ObservedObject var model: Model
+    let desktop: Bool
+    let done: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var image = "debian:13"
+    @State private var kind = "xfce"
+    @State private var systemd = false
+    @State private var log: [String] = []
+    @State private var working = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(desktop ? "New Desktop" : "New Environment").font(.headline)
+            Form {
+                TextField("Name", text: $name)
+                if desktop {
+                    Picker("Desktop", selection: $kind) {
+                        Text("Xfce").tag("xfce"); Text("KDE Plasma").tag("plasma"); Text("GNOME").tag("gnome")
+                    }
+                    Text(kind == "gnome" ? "Debian 13 with systemd. A few minutes, about 3 GB."
+                         : "Debian 13. A few minutes, about \(kind == "xfce" ? "1.5" : "2") GB.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    TextField("Image", text: $image)
+                    Toggle("Run systemd", isOn: $systemd)
+                }
+            }.disabled(working)
+            Text(command.joined(separator: " ")).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            if !log.isEmpty {
+                ScrollViewReader { s in
+                    ScrollView {
+                        Text(log.joined(separator: "\n")).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled).id("end")
+                    }.frame(height: 140).background(.quaternary.opacity(0.4)).onChange(of: log) { s.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            HStack {
+                if working { ProgressView().controlSize(.small); Text("Working…").foregroundStyle(.secondary) }
+                Spacer()
+                Button(failed ? "Close" : "Cancel") { dismiss() }.disabled(working)
+                Button("Create") { create() }.keyboardShortcut(.defaultAction).disabled(working || !valid)
+            }
+        }.padding(20).frame(width: 480)
+    }
+
+    var valid: Bool { name.range(of: "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", options: .regularExpression) != nil && (desktop || !image.isEmpty) }
+    var command: [String] {
+        let n = name.isEmpty ? "NAME" : name
+        return ["linoxs"] + (desktop ? ["desktop", "new", n, kind] : ["create", n, "--image", image] + (systemd ? ["--init", "systemd"] : []))
+    }
+
+    func create() {
+        working = true
+        failed = false
+        log = []
+        Task {
+            let status = await Linoxs.stream(Array(command.dropFirst())) { log.append($0) }
+            working = false
+            await model.refresh()
+            if status == 0 { done(name) } else { failed = true; log.append("(ended with status \(status))") }
+        }
+    }
+}
+
+// MARK: - the app
+
+@main
+struct LinoxsApp: App {
+    @StateObject private var model = Model()
+
+    init() {
+        let a = CommandLine.arguments
+        if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count { Snapshot.take(to: a[i + 1]) }
+    }
+
+    var body: some Scene {
+        WindowGroup("Linoxs") {
+            Main(model: model).frame(minWidth: 640, minHeight: 420)
+        }
+        .commands { CommandGroup(replacing: .newItem) {} }
+    }
+}
+
+/// Tests: the window as it is drawn once the list has come
+@MainActor
+enum Snapshot {
+    static func take(to path: String) {
+        Task { @MainActor in
+            let model = Model()
+            await model.refresh()
+            let v = NSHostingView(rootView: Main(model: model).frame(width: 900, height: 560))
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+                             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "Linoxs"
+            w.contentView = v
+            w.orderFrontRegardless()
+            try? await Task.sleep(for: .seconds(2))
+            // The system's own picture of the window: the sidebar's list is
+            // not in what a view draws to a bitmap
+            let p = Process()
+            p.executableURL = URL(filePath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-o", "-l", String(w.windowNumber), path]
+            try? p.run()
+            p.waitUntilExit()
+            let ok = p.terminationStatus == 0 && FileManager.default.fileExists(atPath: path)
+            print(model.envs.map(\.Name).joined(separator: " "))
+            exit(ok ? 0 : 1)
+        }
+    }
+}

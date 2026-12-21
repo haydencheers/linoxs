@@ -8,8 +8,9 @@ windows hidden: its window comes at the size asked for, and draws a desktop
 (a picture of more than a few colours). In each, a terminal is found and
 started from the desktop's own search, with the keyboard, and a command typed
 in it runs. The window and its app have the desktop's name; text copied on
-the Mac is in the desktop's own clipboard, and the other way. Closing the
-window ends it. Run from the repository; LINOXS_HOME
+the Mac is in the desktop's own clipboard, and the other way. GNOME's screen
+follows its window's size. Logging out of the desktop ends it, and closes the
+window. Run from the repository; LINOXS_HOME
 is the store. Needs Docker Hub and Debian's mirrors the first time."""
 import os, re, subprocess, sys, tempfile, time, zlib, struct
 
@@ -160,7 +161,24 @@ for kind in kinds:
     time.sleep(3 if kind != 'gnome' else 5)
     got = d.do('text')
     check(f'{kind}: the desktop\'s clipboard on the Mac', got == 'from-' + kind, got)
-    d.do('close 0')
-    check(f'{kind}: closing the window ends it', d.end() == 0, d.p.returncode)
+    # As the desktop's user, on its own bus, which answers nobody else
+    proc = {'xfce': 'xfce4-session', 'plasma': 'plasmashell', 'gnome': 'gnome-shell'}[kind]
+    owner = run('exec', name, 'sh', '-c', f'stat -c %U /proc/$(pgrep -x {proc} | head -1)').stdout.strip()
+    on_bus = (f'P=$(pgrep -x {proc} | head -1); export DBUS_SESSION_BUS_ADDRESS='
+              '$(tr "\\0" "\\n" </proc/$P/environ | sed -n "s/^DBUS_SESSION_BUS_ADDRESS=//p"); ')
+    if kind == 'gnome':		# its screen follows the window's size (points: SCALE 1 in its X)
+        d.do('size 0 800 520')
+        time.sleep(4)
+        mode = run('exec', '-u', owner, name, 'sh', '-c', on_bus + 'gdbus call --session --dest org.gnome.Mutter.DisplayConfig '
+                   '--object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState').stdout
+        cur = re.findall(r"\('(\d+x\d+)@[^)]*'is-current': <true>", mode)
+        check('gnome: its screen follows the window to 800x520', cur == ['800x520'], cur or mode[-300:])
+    # Log out as its own menu does
+    how = {'xfce': 'xfce4-session-logout --logout',
+           'plasma': 'dbus-send --session --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout',
+           'gnome': 'gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager '
+                    '--method org.gnome.SessionManager.Logout 0'}[kind]
+    run('exec', '-u', owner, name, 'sh', '-c', on_bus + how)
+    check(f'{kind}: logging out ends it, and its window', d.end() == 0, d.p.returncode)
 print('PASS' if not bad else 'FAIL')
 sys.exit(1 if bad else 0)

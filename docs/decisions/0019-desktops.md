@@ -37,6 +37,25 @@ GNOME 48's nested mode draws into an X11 window. Tried, in order:
 - In `cage`, a compositor that shows one program filling its window, with its
   own Xwayland: started every time, in about ten runs. That is what is used.
 
+**Its size.** GNOME's nested mode takes its screen's size from a list of
+modes given when it starts (`MUTTER_DEBUG_DUMMY_MODE_SPECS`), and keeps it
+when its window changes: black bars when the Mac window grew. It is now given a
+grid of modes, every 40 pixels up to 5120x2880 (only gnome-shell has them: 70
+KB of variables in cage's would hide `LINOXS_WINDOW_SIZE`), and
+`/usr/local/bin/linoxs-gnome-session` (gjs, which GNOME Shell brings) watches
+the size of cage's X screen, which is the window's, and switches GNOME to the
+largest mode that fits (`org.gnome.Mutter.DisplayConfig`). So up to 39 pixels
+at the right and bottom can stay black. GNOME's display settings list all the
+modes.
+
+**Logging out.** GNOME runs without its session manager (gnome-session would
+start it as a full display server), so its Log Out and Power Off went nowhere.
+`linoxs-gnome-session` also answers as `org.gnome.SessionManager`: Log Out,
+Power Off and Restart end gnome-shell (3 s, then at once), and with it cage
+and the window. At once, without GNOME's own question: its dialog
+(EndSessionDialog) is drawn but never finishes opening in nested GNOME, so it
+could not be confirmed. Programs are not asked about unsaved work.
+
 Without systemd GNOME stops at once (it asks logind for the session). It needs
 a session bus of its own (`dbus-run-session`): with the environment's,
 programs it starts (Terminal) did not appear in it. And a UTF-8 locale:
@@ -75,16 +94,25 @@ GNOME's Terminal will not start without one (exit status 8).
 - **"The Mac's browser"**, our entry for links (decision 0013), is listed by
   Plasma although hidden; started without a link it now opens the Mac's own
   browser.
-- Desktops made before these are brought up to date when next opened, once
-  (`envs/NAME/desktop-v2`).
+- **Logging out** closes the window: Xfce's labwc ends with its session; KWin
+  ends with Plasma (`--exit-with-session`), but Plasma's logout goes to
+  `plasma-shutdown`, which waits for Plasma's session manager, and this
+  session has none (it needs logind): with a program open, nothing happened.
+  The session watches its bus (`dbus-monitor`) for that request and ends
+  Plasma itself. GNOME as above. The clipboard bridge's
+  watchers are clients of the Mac's window and would keep it open after the
+  desktop has ended: it now ends with the desktop (its process id).
+- Desktops made before these are brought up to date when next opened, or by
+  `linoxs apps`, once (`envs/NAME/desktop-v3`).
 
 ## Tested
 
 `tools/window/desktop-test.py`: for each, the window at the size asked for, a
 desktop drawn, a terminal started from the desktop (Xfce: its dock; Plasma:
 KRunner; GNOME: the overview's search), a command typed in it that runs, and
-the window's close ending it; its title and app name; text copied on the Mac
-read by the desktop's programs, and text copied there on the Mac. 24 of 24
+its title and app name; text copied on the Mac read by the desktop's programs,
+and text copied there on the Mac; GNOME's screen following its window; logging
+out (as its menu does, over D-Bus) ending it and closing the window. All 28
 checks pass (21 Dec 2026).
 
 ## Not done

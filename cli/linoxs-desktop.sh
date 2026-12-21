@@ -51,8 +51,8 @@ case $kind in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=$
 export LINOXS_WINDOW_TITLE="${LINOXS_WINDOW_TITLE:-$t: $(hostname)}"	# the Mac window's title
 export LANG="${LANG:-C.UTF-8}"	# GNOME's Terminal will not start without UTF-8
 # The Mac's clipboard and the desktop's: the compositors nested here keep
-# their own
-/usr/local/bin/linoxs-clipboard "$kind" "$WAYLAND_DISPLAY" </dev/null >/dev/null 2>&1 &
+# their own. It ends with the desktop, which is this process after exec
+/usr/local/bin/linoxs-clipboard "$kind" "$WAYLAND_DISPLAY" $$ </dev/null >/dev/null 2>&1 &
 case $kind in
 xfce)
 	export WLR_RENDERER=pixman WLR_BACKENDS=wayland XDG_CURRENT_DESKTOP=XFCE
@@ -69,13 +69,176 @@ gnome)
 	# half the time, and in a plain X window of its own it crashes X)
 	unset DISPLAY
 	export WLR_RENDERER=pixman WLR_BACKENDS=wayland
-	export MUTTER_DEBUG_DUMMY_MODE_SPECS="${W}x${H}" XDG_CURRENT_DESKTOP=GNOME
+	# Its nested mode keeps the size it starts with; linoxs-gnome-session
+	# chooses another of these modes when the window changes (every 40
+	# pixels, up to 5120x2880). Only gnome-shell has them: linoxs reads the
+	# size it asks for from cage's variables, and 70 KB of them would hide it
+	modes="${W}x${H}$(awk 'BEGIN { for (w = 640; w <= 5120; w += 40) for (h = 400; h <= 2880; h += 40) printf ":%dx%d", w, h }')"
+	echo "$modes" >"${XDG_RUNTIME_DIR:-/tmp}/linoxs-gnome-modes"
+	export XDG_CURRENT_DESKTOP=GNOME
 	# a session bus of its own: what it starts (Terminal) then finds GNOME,
-	# not the Mac's windows
-	exec cage -- dbus-run-session -- gnome-shell --nested --wayland ;;
+	# not the Mac's windows. Beside it, what its session manager would do:
+	# Log Out, and following the window's size
+	exec cage -- dbus-run-session -- sh -c '/usr/local/bin/linoxs-gnome-session &
+		MUTTER_DEBUG_DUMMY_MODE_SPECS=$(cat "${XDG_RUNTIME_DIR:-/tmp}/linoxs-gnome-modes") exec gnome-shell --nested --wayland' ;;
 esac
 echo "linoxs desktop: no desktop here" >&2
 exit 1
+EOF
+}
+
+# GNOME without its session manager (decision 0019): Log Out, Power Off, and
+# its screen following the window's size
+gnome_session() {
+	cat <<'EOF'
+#!/usr/bin/gjs -m
+// Made by linoxs desktop: what GNOME's session manager does for a nested
+// GNOME, which runs without one. Started beside gnome-shell, whose parent
+// it shares: gnome-shell is our parent (sh exec'ed it after starting us).
+//  - Log Out and Power Off: the session ends, and with it the Mac window.
+//  - The window's size: GNOME's nested mode keeps its first size; when cage's
+//    window (the Mac's) changes, the largest of GNOME's modes that fits is
+//    chosen (the session script gives it a grid of them).
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+const shell = new GLib.MainLoop(null, false);
+const bus = Gio.DBus.session;
+const read = path => new TextDecoder().decode(GLib.file_get_contents(path)[1]);
+const stat = read('/proc/self/stat');
+const parent = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+
+// The session ends with gnome-shell: then cage, and the Mac window
+function end() {
+    let pid = parent;
+    try {
+        if (read(`/proc/${pid}/comm`).trim() !== 'gnome-shell')
+            pid = 0;
+    } catch (e) {
+        pid = 0;
+    }
+    // It takes its time to end (20 s and more): 3 s, then at once
+    const which = pid ? `${pid}` : `$(pgrep -x -U "$(id -u)" gnome-shell)`;
+    try {
+        GLib.spawn_command_line_async(`sh -c 'kill -TERM ${which}; sleep 3; kill -KILL ${which} 2>/dev/null'`);
+    } catch (e) {
+    }
+    shell.quit();
+}
+
+// ---- the session manager ----
+const XML = `<node><interface name="org.gnome.SessionManager">
+  <method name="Logout"><arg type="u" direction="in"/></method>
+  <method name="Shutdown"/>
+  <method name="Reboot"/>
+  <method name="CanShutdown"><arg type="b" direction="out"/></method>
+  <method name="CanRebootToFirmwareSetup"><arg type="b" direction="out"/></method>
+  <method name="IsInhibited"><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
+  <method name="Inhibit"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="u" direction="out"/></method>
+  <method name="Uninhibit"><arg type="u" direction="in"/></method>
+  <method name="GetInhibitors"><arg type="ao" direction="out"/></method>
+  <method name="IsSessionRunning"><arg type="b" direction="out"/></method>
+  <method name="Setenv"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
+  <method name="RegisterClient"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+  <property name="SessionIsActive" type="b" access="read"/>
+  <property name="InhibitedActions" type="u" access="read"/>
+  <property name="Renderer" type="s" access="read"/>
+  <signal name="InhibitorAdded"><arg type="o"/></signal>
+  <signal name="InhibitorRemoved"><arg type="o"/></signal>
+</interface></node>`;
+
+let cookie = 0;
+const manager = {
+    // At once: GNOME's own dialog for it (EndSessionDialog) is drawn but
+    // never finishes opening in nested GNOME, so it could not be confirmed
+    Logout() { end(); },
+    Shutdown() { end(); },
+    Reboot() { end(); },
+    CanShutdown() { return true; },
+    CanRebootToFirmwareSetup() { return false; },
+    IsInhibited() { return false; },
+    Inhibit() { return ++cookie; },
+    Uninhibit() {},
+    GetInhibitors() { return []; },
+    IsSessionRunning() { return true; },
+    Setenv() {},
+    RegisterClient() { return '/org/gnome/SessionManager/Client1'; },
+    get SessionIsActive() { return true; },
+    get InhibitedActions() { return 0; },
+    get Renderer() { return ''; },
+};
+const exported = Gio.DBusExportedObject.wrapJSObject(XML, manager);
+exported.export(bus, '/org/gnome/SessionManager');
+Gio.bus_own_name_on_connection(bus, 'org.gnome.SessionManager', Gio.BusNameOwnerFlags.NONE, null, null);
+
+// ---- the window's size ----
+let want = '';
+function follow(w, h) {
+    const config = 'org.gnome.Mutter.DisplayConfig';
+    bus.call(config, '/org/gnome/Mutter/DisplayConfig', config, 'GetCurrentState', null, null, 0, -1, null, (b, r) => {
+        let state;
+        try {
+            state = b.call_finish(r).deepUnpack();
+        } catch (e) {
+            want = '';	// GNOME is not up yet: again next time
+            return;
+        }
+        const [serial, monitors, logical] = state;
+        if (!monitors.length)
+            return;
+        const [spec, modes] = monitors[0];
+        let best = null, current = null;
+        for (const [id, mw, mh, , , scales, props] of modes) {
+            if (props['is-current']?.deepUnpack())
+                current = id;
+            if (mw <= w && mh <= h && (!best || mw * mh > best[1] * best[2]))
+                best = [id, mw, mh, scales];
+        }
+        if (!best || best[0] === current)
+            return;
+        let scale = logical.length ? logical[0][2] : 1.0;
+        if (!best[3].some(s => Math.abs(s - scale) < 0.001))
+            scale = 1.0;
+        b.call(config, '/org/gnome/Mutter/DisplayConfig', config, 'ApplyMonitorsConfig',
+            new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})',
+                [serial, 1, [[0, 0, scale, 0, true, [[spec[0], best[0], {}]]]], {}]),
+            null, 0, -1, null, (b2, r2) => {
+                try {
+                    b2.call_finish(r2);
+                } catch (e) {
+                    want = '';
+                }
+            });
+    });
+}
+
+// cage's X server (DISPLAY, which cage gives us): its screen is cage's
+// window, which is the Mac's
+let display = null;
+GLib.setenv('GDK_BACKEND', 'x11', true);
+try {
+    const Gtk = (await import('gi://Gtk?version=4.0')).default;
+    const Gdk = (await import('gi://Gdk?version=4.0')).default;
+    Gtk.init();
+    display = Gdk.Display.get_default();
+} catch (e) {
+    printerr(`linoxs-gnome-session: the window's size is not followed: ${e.message}`);
+}
+if (display) {
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+        const m = display.get_monitors().get_item(0);
+        if (m) {
+            const g = m.get_geometry(), s = m.get_scale_factor();
+            const size = `${g.width * s}x${g.height * s}`;
+            if (size !== want) {
+                want = size;
+                follow(g.width * s, g.height * s);
+            }
+        }
+        return GLib.SOURCE_CONTINUE;
+    });
+}
+shell.run();
 EOF
 }
 
@@ -87,7 +250,8 @@ clipboard() {
 	cat <<'EOF'
 #!/bin/sh
 # Made by linoxs desktop: the clipboard between the Mac and the desktop.
-#   linoxs-clipboard KIND OUTER          the bridge, from the session script
+#   linoxs-clipboard KIND OUTER [PID]    the bridge, from the session script;
+#                                        it ends when PID (the desktop) does
 #   linoxs-clipboard --to KIND WHERE     (wl-paste --watch) stdin to the other side
 run=${XDG_RUNTIME_DIR:?}
 last=$run/linoxs-clipboard.last
@@ -104,8 +268,12 @@ if [ "$1" = --to ]; then
 	rm -f "$t"
 	exit 0
 fi
-kind=$1 outer=$2
+kind=$1 outer=$2 owner=${3:-}
 : >"$last"
+if [ -n "$owner" ]; then	# its watchers are clients of the Mac's window: they
+	# would keep it open after the desktop has ended (logged out)
+	( while kill -0 "$owner" 2>/dev/null; do sleep 1; done; pkill -P $$; kill $$ ) &
+fi
 before=$(ls "$run" /tmp/.X11-unix 2>/dev/null)
 inner=
 for i in $(seq 1 120); do	# the desktop's own, once it is there
@@ -152,6 +320,17 @@ dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP K
 kbuildsycoca6 >/dev/null 2>&1
 /usr/lib/*/libexec/kactivitymanagerd >/dev/null 2>&1 &
 kded6 >/dev/null 2>&1 &
+# Logging out: Plasma's dialog asks org.kde.Shutdown (plasma-shutdown), which
+# waits for Plasma's session manager, which this session has not (it needs
+# logind). The request on the bus is enough: Plasma (this process after exec)
+# ends, and with it KWin and the Mac window
+me=$$
+dbus-monitor --session "type='method_call',interface='org.kde.Shutdown'" 2>/dev/null |
+	while read -r line; do
+		case $line in *member=logout*) kill -TERM "$me" ;; esac
+	done &
+( while kill -0 "$me" 2>/dev/null; do sleep 2; done
+  pkill -u "$(id -u)" -f "interface='org.kde.Shutdown'" ) &
 exec plasmashell
 EOF
 }
@@ -179,25 +358,27 @@ install_into() {	# NAME KIND
 	session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop'
 	plasma_inner | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner'
 	clipboard | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard'
+	gnome_session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session'
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
-	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v2"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v3"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
-# Desktops made before there was an entry, for the name and icon, and a title
-# in the session script: both, once
+# Desktops made before there was an entry (for the name and icon), a title in
+# the session script, and GNOME's Log Out and size: once (desktop-v3)
 up_to_date() {	# NAME
 	name=$1
-	[ ! -f "$HOME_STORE/envs/$name/desktop-v2" ] || return 0
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v3" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
-	echo "linoxs: bringing $name's desktop up to date (the clipboard, its name)" >&2
+	echo "linoxs: bringing $name's desktop up to date" >&2
 	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
 		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
 	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' || true
 	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' || true
-	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v2"
+	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' || true
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v3"
 }
 
 [ $# -ge 1 ] || usage

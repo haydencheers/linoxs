@@ -238,3 +238,9 @@ and `apps` use it. Whether `shell` and `run` should too is open.
 | 7.4 | All earlier tests and LTP on several CPUs | Claude | 7.2 | done: all pass; LTP 1,296 PASS, 327 CONF, 2 BROK, 1 SIGNAL, no FAIL (one CPU before: 1,282 PASS, 10 FAIL). Nothing got worse; the three that do not pass did not before either |
 | 7.5 | One CPU no slower than before; four CPUs against Apple container's four | Claude | 7.2 | done: `docs/performance.md`. One CPU is level in most figures, not all: PostgreSQL queries 13% slower (precise scheduler clock), 64 KiB reads and map/unmap about 20%, fork and exec 6% |
 | 7.6 | Cheap system calls without leaving the VM (the shim answers them itself). Only the clock is so far (P.4). Measured first which calls real programs make | Claude | 7.5 | closed, not worth building: such calls are 0.0 to 0.9% of all in nginx, Redis, PostgreSQL, Apache and a build, 2.9% in Java (`results/perf/2026-12-19-smp/syscalls.txt`) |
+
+## Later: after linoxs is finished (owner, 20 Dec 2026)
+
+| # | Task | Who | Needs | Status |
+|---|---|---|---|---|
+| L.1 | reactoxs: the same hybrid for Windows. ReactOS's NT kernel as an ordinary macOS process, Windows programs in the VM, as UML does for Linux. Questions first: ReactOS has no user-mode version (it would have to be written, like UML's `arch/um`); its arm64 support is early; most Windows programs are for x86, so they would need an emulator too; how it compares with Wine (no Windows kernel at all). Start with a written study | Claude, then owner | linoxs finished | idea, not started |

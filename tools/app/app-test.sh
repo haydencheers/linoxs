@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # Linoxs.app: its window draws, and lists what linoxs ls does. Its buttons run
 # linoxs commands that the other sets check. Needs screen recording for the
-# program this runs from (screencapture). PASS/FAIL.
+# program this runs from (screencapture), and the display awake. PASS/FAIL.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"

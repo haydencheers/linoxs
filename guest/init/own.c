@@ -255,11 +255,16 @@ static void tree(const char *path, const char *name, const struct stat *st)
 	}
 	if (*name)
 		one(path, name, st, NULL, 0);
-	DIR *d = opendir(path);
-	if (!d)
+	/* In order of name, as docker's walk: the same order whatever order the
+	 * disk keeps them in, and so the same one of two hard links stored as
+	 * the file, the other as a link to it */
+	struct dirent **all;
+	int count = scandir(path, &all, NULL, alphasort);
+	if (count < 0)
 		no("%s: %s", path, strerror(errno));
-	while ((e = readdir(d))) {
+	for (int i = 0; i < count; free(all[i++])) {
 		struct stat s;
+		e = all[i];
 		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
 			continue;
 		char *p = str("%s/%s", strcmp(path, "/") ? path : "", e->d_name);
@@ -281,7 +286,7 @@ static void tree(const char *path, const char *name, const struct stat *st)
 		free(p);
 		free(n);
 	}
-	closedir(d);
+	free(all);
 }
 
 static int cp_out(const char *path, const char *name, char kind, int follow)

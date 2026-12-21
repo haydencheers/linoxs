@@ -14,7 +14,7 @@ export LINOXS_HOME=${LINOXS_HOME:-$root/build/m6/store2} LINOXS_WINDOW_TEST=/dev
 X=$root/build/host/linoxs; fails=0
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-gpu.XXXXXX")
 trap '"$X" stop gpu >/dev/null 2>&1; rm -r "$tmp"' EXIT
-G() { local o=(); while [ "${1:0:1}" = - ]; do o+=("$1" "$2"); shift 2; done; tools/lib/timeout.pl 120 "$X" gui ${o[@]+"${o[@]}"} gpu "$@" </dev/null 2>&1; }
+G() { local o=(); while [ "${1:0:1}" = - ]; do o+=("$1" "$2"); shift 2; done; tools/lib/timeout.pl 120 "$X" gui -u root ${o[@]+"${o[@]}"} gpu "$@" </dev/null 2>&1; }
 check() { # NAME GOT WANT (a pattern)
 	# shellcheck disable=SC2053
 	if [[ $2 == $3 ]]; then echo "PASS  $1"; else
@@ -51,7 +51,7 @@ out=$(G /opt/draw/in-linux.sh own)
 check "memory that only the GPU uses: a quarter of the Mac's" "$(tr '\n' ' ' <<<"$out")" "*no more memory for the GPU: it can have a quarter*after own: 0*"
 
 # End linoxs-gpu in the middle: ours, found from the program that we start
-tools/lib/timeout.pl 60 "$X" gui gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!
+tools/lib/timeout.pl 60 "$X" gui -u root gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!
 under() { for c in $(pgrep -P "$1"); do [ "$(basename "$(ps -o comm= -p "$c")")" = linoxs-gpu ] && echo "$c"; under "$c"; done; }
 for _ in $(seq 300); do grep -q READY "$tmp/crash" && break; sleep 0.1; done
 g=$(under $p)

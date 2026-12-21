@@ -10,8 +10,10 @@ Open: D.2 (VS Code, which needs trying by hand), D.5 (Mac sleep
 and wake, a day of builds, a week of real use), G.5 (a browser with GPU
 compositing), G.6 (by hand on the real screen), G.9 (sound against video,
 recording), G.10 (pictures on the clipboard, the second clipboard), B.5's
-last words (`network`) and L.1 (an idea for later). All 28 test sets
-pass (`tools/test-all.sh`).
+last words (`network`) and L.1 (an idea for later). 31 test sets
+(`tools/test-all.sh`), run on a new store, 22 Dec 2026: 30 pass. `app` was not
+checked: it takes a picture of its window, which needs the Mac's display awake,
+and the display was asleep.
 
 Rule from the brief: no milestone starts until the previous one's exit test
 passes.

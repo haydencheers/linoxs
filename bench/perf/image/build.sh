@@ -3,7 +3,7 @@
 # Build the image every performance test runs in, and load the identical
 # archive into linoxs, Apple container and Carrick.
 #
-#   bench/perf/image/build.sh [build|load]     (default: both)
+#   bench/perf/image/build.sh [build|load]     (default: both; BUILDER=container)
 #
 # One layer made by GNU tar in a debian:13 container, as for M0
 # (bench/m0/image/build.sh). Everything is preinstalled; tests download
@@ -20,7 +20,14 @@ mkdir -p "$work"
 packages="python3 python3-numpy nodejs default-jdk-headless nginx-light apache2
 	wrk iperf3 redis-server redis-tools postgresql sqlite3 gcc libc6-dev make git
 	procps ca-certificates openssl"
-container run --rm -c 8 -m 6G --volume "$work:/out" debian:13 /bin/sh -c "
+# Made in linoxs itself, or Apple container with BUILDER=container: the same
+# layer either way
+if [ "${BUILDER:-linoxs}" = container ]; then
+	builder="container run --rm -c 8 -m 6G --volume $work:/out debian:13"
+else
+	builder="$root/build/host/linoxs run --rm --cpus 8 -m 6G -u root -v $work:/out debian:13"
+fi
+$builder /bin/sh -c "
 	set -e
 	export DEBIAN_FRONTEND=noninteractive
 	apt-get update -qq
@@ -37,7 +44,8 @@ python3 -I "$root/bench/m0/image/make-archive.py" "$work" "$tag"
 [ ! -f "$work/linoxs-m0.tar" ] || mv "$work/linoxs-m0.tar" "$work/image.tar"
 fi
 [ "$what" = build ] && exit
-container image load -i "$work/image.tar" &
-"${CARRICK:-$root/build/carrick/target/release/carrick}" load -i "$work/image.tar" &
+! command -v container >/dev/null || ! container system status >/dev/null 2>&1 || container image load -i "$work/image.tar" &
+c="${CARRICK:-$root/build/carrick/target/release/carrick}"
+[ ! -x "$c" ] || "$c" load -i "$work/image.tar" &
 LINOXS_HOME="${LINOXS_HOME:-$root/build/m6/store2}" "$root/build/host/linoxs" load "$work/image.tar" "$tag" &
 wait

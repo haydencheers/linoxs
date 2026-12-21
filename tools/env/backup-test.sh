@@ -100,9 +100,14 @@ check "killed: no backup under the name" "$(ls "$tmp/k.gz" 2>/dev/null)" ""
 L copy $P-a $P-e 2>/dev/null; check "the next command removes what it left" "$(left $p)" 0
 python3 - "$X" $P-a "$tmp" >"$tmp/int" <<'PY'
 import glob, os, signal, subprocess, sys, time
-p = subprocess.Popen([sys.argv[1], "backup", sys.argv[2], sys.argv[3] + "/i.gz"], start_new_session=True, stderr=subprocess.DEVNULL)
-while not glob.glob(sys.argv[3] + "/i.gz.part*") and p.poll() is None: time.sleep(.01)
-os.killpg(p.pid, signal.SIGINT); r = p.wait()
+for _ in range(5):	# again if it was done before Ctrl-C could reach it
+    p = subprocess.Popen([sys.argv[1], "backup", sys.argv[2], sys.argv[3] + "/i.gz"], start_new_session=True, stderr=subprocess.DEVNULL)
+    while not glob.glob(sys.argv[3] + "/i.gz.part*") and p.poll() is None: time.sleep(.01)
+    if p.poll() is None:
+        os.killpg(p.pid, signal.SIGINT); r = p.wait()
+        break
+    r = p.wait()
+    for f in glob.glob(sys.argv[3] + "/i.gz*"): os.unlink(f)
 print(r, len(glob.glob(sys.argv[3] + "/i.gz*")), os.path.exists(f"{os.environ['LINOXS_HOME']}/envs/.new-{p.pid}"))
 PY
 check "Ctrl-C leaves nothing" "$(cat "$tmp/int")" "125 0 False"

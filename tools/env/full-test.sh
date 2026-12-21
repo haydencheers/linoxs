@@ -28,7 +28,7 @@ has() { # NAME GOT PART
 hdiutil create -quiet -size 900m -fs APFS -volname linoxs-full "$tmp/d.dmg" &&
 	hdiutil attach -quiet -nobrowse -mountpoint "$V" "$tmp/d.dmg" || { echo "FAIL (no disk image)"; exit 1; }
 trap end EXIT
-ref=refs/docker.io%2Flibrary%2Fdebian:13; id=$(cut -c8- "$S/$ref")
+ref=refs/docker.io%2Flibrary%2Fdebian:13; id=$(head -1 "$S/$ref" | cut -c8-)
 export LINOXS_HOME=$V/h; mkdir -p "$V/h/refs" "$V/h/images/$id" "$V/h/blobs/sha256"
 cp "$S/$ref" "$V/h/refs"; cp "$S/blobs/sha256/$id" "$V/h/blobs/sha256"
 for f in "$S/images/$id"/*; do case $f in *.ext4) ;; *) cp "$f" "$V/h/images/$id";; esac; done

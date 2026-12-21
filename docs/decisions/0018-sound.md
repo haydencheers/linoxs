@@ -1,0 +1,70 @@
+# 0018: Sound
+
+Status: proposed, 20 Dec 2026 (plan G.9). Nothing built yet. Claims marked [I]
+are from memory and still to be checked in the first step.
+
+## The question
+
+Linux programs in an environment should play and record sound through the
+Mac's own sound, as its own programs do: the output chosen on the Mac
+(speakers, headphones, AirPods), its volume, and the microphone only after
+macOS has asked the user. Programs with windows and without (`linoxs run ENV
+mpv song.mp3`) alike.
+
+## How Linux programs make sound
+
+Almost all speak to a sound server: PulseAudio's protocol, today usually
+answered by PipeWire (`pipewire-pulse`); some speak to PipeWire directly, a few
+only to ALSA, which then goes to the server through ALSA's `pulse` plug-in. So
+one server in the environment covers all three. There is no sound hardware in
+the machine and none is needed.
+
+## Proposal
+
+1. **In the environment: PipeWire**, with `pipewire-pulse` and WirePlumber,
+   from the distribution's packages, started by the session as now the D-Bus
+   session is (or by systemd's user units with `--init systemd`).
+2. **One sink and one source that are pipes.** PipeWire's `pipe-tunnel` module
+   [I] writes what is played to a named pipe as plain samples (48 kHz, 2
+   channels, 32-bit float) and reads what is recorded from another.
+   `/dev/linoxs/sound-out` and `/dev/linoxs/sound-in`, made by process 1 like
+   `/dev/linoxs/links`.
+3. **Across:** process 1 reads the pipe and sends the samples to the
+   environment's keeper on the Mac as frames of a new kind (`S_SOUND`), on the
+   same connection as links. The keeper is there whenever the environment runs,
+   with windows or without, so sound needs no window.
+4. **On the Mac:** the keeper plays them with Core Audio (`AudioQueue` in
+   AudioToolbox, a C interface, so it fits `cli/env.c`), on the output macOS has
+   chosen; it follows a change of output by itself [I]. Recording starts only
+   when a Linux program opens the source; that is when macOS asks for the
+   microphone, once, for `linoxs`.
+5. **Timing:** a queue of about 40 ms on the Mac. PipeWire is told this
+   latency, so that video players keep sound and picture together.
+
+## Not chosen
+
+- **A PulseAudio server of our own** (the protocol answered in process 1, or on
+  the Mac): a large protocol to write, and PipeWire's own clients would not use
+  it.
+- **A sound device in the kernel** (virtio-snd or a UML driver): ALSA programs
+  would work without a server, but every program that wants PulseAudio would
+  still need one, and the kernel change is larger.
+- **PulseAudio over TCP to a server on the Mac:** needs PulseAudio installed on
+  the Mac.
+
+## Questions for the first step
+
+- Does `pipe-tunnel` exist in the PipeWire of Debian 13, Ubuntu 26.04 and
+  Fedora 43, with these arguments? If not: `module-pipe-sink` of
+  `pipewire-pulse`, or a small PipeWire client of ours.
+- Is PipeWire in the images that people use for desktops, or must linoxs
+  install it, as it asks for `xwayland`?
+- What it costs: frames of 10 ms are 3,840 bytes, 384 KB/s, which is little for
+  the connection.
+
+## Tests
+
+A tone played in the machine and compared with what Core Audio got (in test
+mode the keeper writes the samples to a file instead of playing them); the
+same backwards for recording, from a file; sound and timing under load (all
+cores busy); an environment stopped while playing.

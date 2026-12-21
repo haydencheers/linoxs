@@ -8,7 +8,9 @@ time): `linoxs gui split-gui sh -c
 Thunar, which has its own .desktop entry, is held when it connects and taken on
 by a second `linoxs gui`, as the app "Thunar File Manager". Closing either
 first leaves the other running. With the Mac declining (tests without
-LINOXS_SPLIT_TEST), Thunar's window is in the first process. PASS/FAIL."""
+LINOXS_SPLIT_TEST), Thunar's window is in the first process. GNOME Calculator
+(GTK 4) with Mesa's drivers opens three connections as it tries its renderers:
+all of them go to one second app, not three. PASS/FAIL."""
 import os, subprocess, sys, tempfile, time
 
 X = os.getcwd() + '/build/host/linoxs'
@@ -27,7 +29,7 @@ def inside():
                            'pgrep -x foot >/dev/null && echo foot'], capture_output=True, text=True).stdout.split()
 
 
-def session(split):
+def session(split, second='thunar'):
     d = tempfile.mkdtemp(prefix='linoxs-split-')
     A, B = d + '/a', d + '/b'
     os.mkfifo(A)
@@ -35,7 +37,7 @@ def session(split):
     env = dict(os.environ, LINOXS_WINDOW_TEST=A, LINOXS_WINDOW_SCALE='2')
     if split:
         env['LINOXS_SPLIT_TEST'] = B
-    p = subprocess.Popen([X, 'gui', ENV, 'sh', '-c', 'foot & sleep 5; thunar & wait'], stdin=subprocess.DEVNULL,
+    p = subprocess.Popen([X, 'gui', ENV, 'sh', '-c', f'foot & sleep 5; {second} & wait'], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True)
     fa = open(A, 'w')
 
@@ -83,6 +85,10 @@ if ENV not in subprocess.run([X, 'ls'], capture_output=True, text=True).stdout.s
                                               'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq foot thunar >/dev/null'],
                                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
     check(f'{ENV} made, with foot and thunar', r and r.returncode == 0, r and r.stderr[-500:])
+r = subprocess.run([X, 'run', '-u', 'root', ENV, 'sh', '-c', 'command -v gnome-calculator >/dev/null || '
+                    '{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gnome-calculator '
+                    'libgl1-mesa-dri mesa-vulkan-drivers >/dev/null; }'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+check('gnome-calculator and Mesa there', r.returncode == 0, r.stderr[-500:])
 subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pkill -x thunar; pkill -x foot'], capture_output=True)
 for first in ('foot', 'thunar'):
     p, a, b, w = session(True)
@@ -104,6 +110,18 @@ for first in ('foot', 'thunar'):
         check('closing thunar leaves foot', inside() == ['foot'] and a('windows').endswith('bar foot'), inside())
         a('close 0')
         check('the first ends', p.wait(30) == 0)
+p, a, b, w = session(True, 'gnome-calculator')
+time.sleep(3)
+adopters = subprocess.run(['pgrep', '-f', f'LINOXS_ADOPT=.* {ENV} '], capture_output=True, text=True).stdout.split()
+check('GTK 4: one second app for its connections', len(adopters) == 1, adopters)
+check('GTK 4: its window in it', 'Calculator' in b('windows'), w)
+b('close 0')
+a('close 0')
+try:
+    p.wait(30)
+except subprocess.TimeoutExpired:
+    p.terminate()
+subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pkill -x gnome-calculator; pkill -x foot'], capture_output=True)
 p, a, b, w = session(False)
 check('declined: thunar in the first process', 'Thunar' in w and 'foot' in w, w)
 a('close 0')

@@ -124,14 +124,22 @@ socket under `/tmp`, by `SCM_RIGHTS`), so nothing of it has been read yet, and
 waits for the program's end instead of starting it. It becomes that program's
 Mac app, with its name and icon. Unasked for after 20 s, or declined, it stays.
 
+- All connections of one process go to the one Mac app: those it opens while
+  held go with it, and later ones follow over the same socket, which stays
+  open. GTK 4 with Mesa's drivers opens three as it tries its renderers; each
+  was split on its own at first, which gave three Dock icons that hung.
+- A program matches an entry also under another name of the same file: D-Bus
+  starts Thunar as `/usr/bin/Thunar`, a link to the `thunar` of its entry (as
+  when Firefox shows a folder).
 - Helpers without an entry of their own stay with their program.
 - Only Wayland programs: X11 programs all come through one Xwayland.
 - When the first ends, what was handed on is not ended with it, and neither
   is the session's D-Bus (GTK's programs end without it) nor its directory:
   these stay until the environment stops.
-- Not in a whole desktop (`LINOXS_SPLIT=0`, decision 0019).
+- Not in a whole desktop (`LINOXS_SPLIT=0`, decision 0019, or a session
+  whose program is the desktop's entry, as from its Mac app).
 - Test: `tools/window/split-test.py` (foot, then Thunar from it; either
-  closed first).
+  closed first; GNOME Calculator's three connections in one app).
 
 ## The menu bar
 

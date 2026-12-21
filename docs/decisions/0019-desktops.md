@@ -59,7 +59,7 @@ GNOME's Terminal will not start without one (exit status 8).
 - **Its app**: an entry `linoxs-desktop.desktop` in the environment (Name "KDE
   Plasma (NAME)", the desktop's own logo; hidden in the desktops themselves),
   which `linoxs gui` finds by its Exec, as for any program: the name in the
-  menu bar and the icon in the Dock. `linoxs apps NAME` makes a Mac app of it.
+  menu bar and the icon in the Dock. `linoxs apps NAME` makes a Mac app of it, and first gives the entry to a desktop made before there was one.
 - **The clipboard.** None of the three nested compositors passes it between
   its window (ours) and its own programs. So our compositor now has
   `zwlr_data_control_manager_v1` (what clipboard tools such as `wl-copy` use;

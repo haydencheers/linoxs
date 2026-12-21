@@ -276,6 +276,15 @@ int env_apps(int argc, char **argv)
 		a.dir = new_dir(name);
 	}
 	save(name, &a);
+	/* A desktop made before desktops had an entry: give it one first */
+	if (!access(file_of(name, "desktop"), F_OK) && access(file_of(name, "desktop-v2"), F_OK)) {
+		char *argv2[] = { "/bin/sh", xasprintf("%s/linoxs-desktop", exe_dir()), "refresh", (char *)name, NULL };
+		pid_t pid;
+		int st;
+		if (!posix_spawn(&pid, argv2[0], NULL, NULL, argv2, environ))
+			while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+				;
+	}
 	return renew(name, &a);
 }
 

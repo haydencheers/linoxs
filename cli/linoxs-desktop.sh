@@ -186,6 +186,20 @@ install_into() {	# NAME KIND
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
+# Desktops made before there was an entry, for the name and icon, and a title
+# in the session script: both, once
+up_to_date() {	# NAME
+	name=$1
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v2" ] || return 0
+	kind=$(cat "$HOME_STORE/envs/$name/desktop")
+	echo "linoxs: bringing $name's desktop up to date (the clipboard, its name)" >&2
+	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
+		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
+	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' || true
+	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' || true
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v2"
+}
+
 [ $# -ge 1 ] || usage
 case "$1" in
 new)
@@ -205,6 +219,9 @@ add)
 		fail "GNOME needs systemd: make one with linoxs desktop new NAME gnome"
 	fi
 	install_into "$2" "$3" ;;
+refresh)	# linoxs apps: a desktop's entry, if it has a desktop
+	[ $# = 2 ] || usage
+	[ ! -f "$HOME_STORE/envs/$2/desktop" ] || up_to_date "$2" ;;
 -h|--help|help)
 	usage ;;
 *)
@@ -212,17 +229,7 @@ add)
 	case "$size" in *x*) ;; *) usage ;; esac
 	[ -f "$HOME_STORE/envs/$name/desktop" ] ||
 		fail "$name has no desktop; linoxs desktop add $name xfce|plasma|gnome"
-	# Desktops made before there was an entry, for the name and icon, and a
-	# title in the session script: both, once
-	if [ ! -f "$HOME_STORE/envs/$name/desktop-v2" ]; then
-		kind=$(cat "$HOME_STORE/envs/$name/desktop")
-		echo "linoxs: bringing $name's desktop up to date (the clipboard, its name)" >&2
-		"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
-			{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
-		session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop' || true
-		clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' || true
-		put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v2"
-	fi
+	up_to_date "$name"
 	case $(cat "$HOME_STORE/envs/$name/desktop") in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=Desktop ;; esac
 	# The title also from here: a compositor with file capabilities
 	# (KWin) does not let linoxs read it from its own variables

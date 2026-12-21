@@ -19,8 +19,7 @@ wasteful to have a Linux kernel per container for a stack."
   `brew install libyaml` to build). `${VAR}`, `${VAR:-default}`, `${VAR:?msg}`
   and the rest come from the environment, then from `.env`. Keys this does
   not carry out are named, not ignored silently: `build` and
-  `network_mode` are refused; `healthcheck` and other keys it does not
-  know are reported as not carried out yet. A few that have nothing to do
+  `network_mode` are refused; keys it does not know are reported as not carried out yet. A few that have nothing to do
   here (`labels`, `logging`, `privileged`, `deploy`, `container_name`,
   `platform`...) are taken without a word.
 - **The machine** is an environment, `compose-PROJECT`, made once from
@@ -49,7 +48,15 @@ wasteful to have a Linux kernel per container for a stack."
 - **Published ports** go `-p HOST:HOST` on the machine (the way every
   container's do), then nftables sends HOST on to 10.90.0.N:CONTAINER.
 - **Order**: services start after those in their `depends_on`; a loop is an
-  error.
+  error. A condition is waited for: `service_healthy` (an error if that
+  service has no health check, and `up` fails if it turns unhealthy) and
+  `service_completed_successfully` (it must exit 0).
+- **Health checks**: the file's `healthcheck`, and what it leaves out, the
+  image's HEALTHCHECK, as Docker merges them. The service's supervisor runs
+  the check in the service's namespaces, as the service's user; a check that
+  takes longer than its timeout is killed with all it started. Start period,
+  start interval and retries count as Docker's (defaults 30 s, 30 s, 3).
+  `ps` shows `running (healthy)`.
 - **`up` without `-d`** shows the services' output, each line headed with its
   service, and stops them on Ctrl-C.
 
@@ -65,7 +72,7 @@ M4 Pro, 24 GB, macOS 26.7.3. nginx:alpine, redis:8-alpine and an
 alpine:3.21 `sleep`, 30 s after start, physical footprint of each VM process
 (`linoxs ls`): one machine 192 MiB; three machines (`linoxs run -d` each)
 102 + 122 + 62 = 286 MiB. `up -d` of four services with the machine already
-made: 2 s (`tools/compose/compose-test.py`).
+made: 2 s (`tools/compose/compose-test.py`, 19 checks).
 
 ## Limits
 
@@ -73,8 +80,6 @@ made: 2 s (`tools/compose/compose-test.py`).
   root for each service plus each named volume. More is refused with a
   reason.
 - `build:` is refused: linoxs does not build images (decision: dropped).
-- No `healthcheck` yet, so `depends_on: condition: service_healthy` waits
-  only for the start.
 - IPv4 only; one network for the project (`networks:` gives aliases only).
 - No `docker compose` API: Docker's own Compose in an environment with
   Docker (`examples/compose`, D.4) remains for files this does not take.

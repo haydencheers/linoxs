@@ -99,6 +99,7 @@ int health_turn(struct buf *out, uint32_t *next_id);
 void health_frame(const struct ses_frame *f, const char *p);
 /* inspect.c */
 struct js *image_config(const char *id);	/* its sha256 */
+long long health_duration(const char *s);	/* "1m30s" in ns; -1: not one */
 /* A file of the store's refs: the image's ID, or NULL; *REF: its name */
 const char *image_named(const char *file, const char **ref);
 const char *env_image(const char *name);	/* the ID of what it was made of */

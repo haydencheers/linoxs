@@ -69,7 +69,7 @@ A row covers all options of its command, unless a section below lists them.
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | differs | Bridge networks, IPv4 /24 (decision 0020); `connect` and `disconnect` count from the next start; `create` takes `--subnet` and `--driver bridge` |
-| `compose` | yes, most of it | `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021); no `build:`, no `healthcheck` yet. Docker's own runs in an environment: `examples/compose` (D.4) |
+| `compose` | yes, most of it | `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021), with `healthcheck` and `depends_on` conditions; no `build:`. Docker's own runs in an environment: `examples/compose` (D.4) |
 | `import` | differs | Needs a name: linoxs keeps no unnamed images. Not from a URL. `--change` takes `ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`; `LABEL`, `EXPOSE`, `VOLUME` and `ONBUILD` are accepted and have no effect here |
 | `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
 | `manifest` | out | Images for several kinds of CPU |

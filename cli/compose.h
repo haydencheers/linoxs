@@ -12,6 +12,12 @@ struct service {
 	struct list command, entrypoint;	/* has_*: given, even empty */
 	int has_command, has_entrypoint, tty;
 	struct list env, env_files, ports, volumes, tmpfs, depends, hosts, aliases, profiles;
+	struct list conditions;		/* depends_on's, one for each of depends */
+	/* healthcheck: test as docker's Test (CMD, CMD-SHELL, NONE); times in
+	 * ns, -1 if not given; retries 0 if not */
+	struct list health_test;
+	long long h_interval, h_timeout, h_start, h_start_interval;
+	int has_health, h_retries;
 };
 
 struct project {

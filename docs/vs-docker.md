@@ -35,8 +35,8 @@ command lines with real docker and with linoxs and compares their output.
 - Exit status, output and error behaviour of the commands, as far as the
   comparison tests reach.
 - Compose files: `linoxs compose` runs them without Docker, one machine for
-  the whole project ([decision 0021](decisions/0021-compose.md)); no `build:`
-  or `healthcheck` yet.
+  the whole project ([decision 0021](decisions/0021-compose.md)), health
+  checks and `depends_on` conditions included; no `build:`.
 - Docker itself and Compose run inside linoxs, unchanged
   ([example](../examples/compose/README.md)), for files that need them.
 

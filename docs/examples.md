@@ -310,11 +310,15 @@ services:
       POSTGRES_PASSWORD: example
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U postgres
+      interval: 2s
   adminer:
     image: adminer
     ports:
       - "8080:8080"
-    depends_on: [db]
+    depends_on:
+      db: {condition: service_healthy}
 volumes:
   pgdata:
 ```
@@ -322,14 +326,14 @@ volumes:
 ```sh
 linoxs compose up -d                 # the machine compose-FOLDER, once
 open http://127.0.0.1:8080           # Adminer; the server is "db"
-linoxs compose ps
+linoxs compose ps                    # db: running (healthy)
 linoxs compose logs -f db
 linoxs compose exec db psql -U postgres
 linoxs compose down                  # -v: the volumes too
 ```
 
-`build:` is not taken (linoxs builds no images), nor `healthcheck` yet; for
-such files, Docker's own Compose runs in an environment (next).
+`build:` is not taken (linoxs builds no images); for such files, Docker's own
+Compose runs in an environment (next).
 
 ## Docker and Compose inside
 

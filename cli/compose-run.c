@@ -29,11 +29,14 @@
 #include "cli.h"
 #include "compose.h"
 #include "env.h"
+#include "json.h"
 
 #define BASE_IMAGE "alpine:3.21"
 #define HELPER "/usr/local/bin/linoxs-compose"
 
 /* ---- linoxs itself ---- */
+
+static int quiet;	/* self's output to /dev/null */
 
 /* Run linoxs ARGS; INPUT (if any) is its standard input. Its status. */
 static int self(const char *input, const char *first, ...)
@@ -55,6 +58,11 @@ static int self(const char *input, const char *first, ...)
 	if (pid < 0)
 		fail("fork: %s", strerror(errno));
 	if (pid == 0) {
+		if (quiet) {
+			int null = open("/dev/null", O_WRONLY);
+			dup2(null, 1);
+			dup2(null, 2);
+		}
 		if (input) {
 			dup2(p[0], 0);
 			close(p[0]);
@@ -160,6 +168,41 @@ static const char *volume_name(const struct project *p, const char *v)
 		if (!strcmp(p->external.v[i], v))
 			return v;
 	return xasprintf("%s_%s", p->name, v);
+}
+
+/* The health check: the file's, and what it leaves out, the image's (as
+ * docker). Spec lines health-cmd (docker's Test, one word a line) and the
+ * times in ms. */
+static void health_spec(struct buf *b, const struct service *s, const char *img)
+{
+	const char *id = strrchr(img, '/') ? strrchr(img, '/') + 1 : img;
+	struct js *ih = js_get(js_get(image_config(id), "config"), "Healthcheck");
+	struct list test = s->health_test;
+
+	if (!test.n && ih && js_get(ih, "Test") && js_get(ih, "Test")->t == JS_ARR) {
+		struct js *t = js_get(ih, "Test");
+		for (int i = 0; i < t->n; i++)
+			if (t->v[i]->t == JS_STR)
+				add(&test, t->v[i]->s);
+	}
+	if (!test.n || !strcmp(test.v[0], "NONE"))
+		return;
+	for (int i = 0; i < test.n; i++)
+		field(b, "health-cmd", test.v[i]);
+	static const char *const keys[] = { "Interval", "Timeout", "StartPeriod", "StartInterval" },
+				 *const words[] = { "health-interval", "health-timeout", "health-start-period",
+						    "health-start-interval" };
+	const long long mine[] = { s->h_interval, s->h_timeout, s->h_start, s->h_start_interval };
+	for (int i = 0; i < 4; i++) {
+		struct js *v = js_get(ih, keys[i]);
+		long long ns = s->has_health && mine[i] >= 0 ? mine[i] : v && v->t == JS_NUM ? atoll(v->s) : -1;
+		if (ns > 0)
+			field(b, words[i], xasprintf("%lld", ns / 1000000));
+	}
+	struct js *r = js_get(ih, "Retries");
+	int retries = s->h_retries ? s->h_retries : r && r->t == JS_NUM ? atoi(r->s) : 0;
+	if (retries > 0)
+		field(b, "health-retries", xasprintf("%d", retries));
 }
 
 /* Order: those a service depends on first (or fail on a loop) */
@@ -270,6 +313,10 @@ static void plan(struct project *p, struct plan *pl)
 		if (sig && *sig)
 			field(&pl->spec, "stopsignal", xasprintf("%d", signal_number(sig)));
 		field(&pl->spec, "tty", s->tty ? "1" : "0");
+		health_spec(&pl->spec, s, img);
+		for (int k = 0; k < s->depends.n; k++)
+			if (k < s->conditions.n && strcmp(s->conditions.v[k], "service_started"))
+				field(&pl->spec, "wait", xasprintf("%s %s", s->depends.v[k], s->conditions.v[k]));
 
 		FILE *ef = fopen(xasprintf("%s/env", img), "r");
 		char line[8192];
@@ -433,8 +480,11 @@ static void the_machine(const struct project *p, const struct plan *pl)
 		have = b.s;
 	}
 	if (!have || strcmp(have, want.s)) {
-		if (is_up(m))
+		if (is_up(m)) {
+			quiet = 1;	/* it may be stopping already */
 			self(NULL, "stop", m, NULL);
+			quiet = 0;
+		}
 		char *tmp = xasprintf("%s.new", file_of(m, "options"));
 		FILE *o = fopen(tmp, "w");
 		if (!o || fputs(want.s, o) < 0 || fclose(o) || rename(tmp, file_of(m, "options")))

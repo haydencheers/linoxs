@@ -17,7 +17,7 @@
 #include "json.h"
 
 /* Go's durations, "1m30s", in ns; -1: not one */
-static long long duration(const char *s)
+long long health_duration(const char *s)
 {
 	static const struct { const char *unit; double ns; } u[] = {
 		{ "ns", 1 }, { "us", 1e3 }, { "ms", 1e6 }, { "s", 1e9 }, { "m", 60e9 }, { "h", 3600e9 } };
@@ -46,6 +46,8 @@ static long long duration(const char *s)
 	}
 	return all < 9e18 ? (long long)all : -1;
 }
+
+#define duration health_duration
 
 static const struct { const char *option, *key; } times[] = {
 	{ "interval", "Interval" }, { "timeout", "Timeout" }, { "start-period", "StartPeriod" },

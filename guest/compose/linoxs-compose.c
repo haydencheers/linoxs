@@ -54,6 +54,13 @@ struct svc {
 	int nenv, nargv, nmount, mount_ro[64], ntmpfs;
 	char *ports[64];		/* "tcp HOSTPORT CONTAINERPORT" */
 	int nports;
+	/* healthcheck, as docker's: health-cmd is its Test (CMD, CMD-SHELL) */
+	char *health[MAXW];
+	int nhealth, h_retries;
+	long h_interval, h_timeout, h_start, h_start_interval;	/* ms */
+	/* depends_on: wait for each of these, as its condition says */
+	char *wait_for[MAX], *wait_cond[MAX];
+	int nwait;
 };
 
 static struct svc svcs[MAX];
@@ -156,6 +163,9 @@ static void read_spec(FILE *f)
 			s->name = xstrdup(v);
 			s->stopsignal = SIGTERM;
 			s->restart = "no";
+			s->h_retries = 3;		/* docker's */
+			s->h_interval = s->h_timeout = 30000;
+			s->h_start_interval = 5000;
 			continue;
 		}
 		if (!strcmp(k, "hosts")) {
@@ -180,6 +190,20 @@ static void read_spec(FILE *f)
 		else if (!strcmp(k, "mount-ro") && s->nmount < 64) s->mount_ro[s->nmount++] = atoi(v);
 		else if (!strcmp(k, "tmpfs") && s->ntmpfs < 16) s->tmpfs[s->ntmpfs++] = xstrdup(v);
 		else if (!strcmp(k, "port") && s->nports < 64) s->ports[s->nports++] = xstrdup(v);
+		else if (!strcmp(k, "health-cmd") && s->nhealth < MAXW - 1) s->health[s->nhealth++] = xstrdup(v);
+		else if (!strcmp(k, "health-interval")) s->h_interval = atol(v);
+		else if (!strcmp(k, "health-timeout")) s->h_timeout = atol(v);
+		else if (!strcmp(k, "health-start-period")) s->h_start = atol(v);
+		else if (!strcmp(k, "health-start-interval")) s->h_start_interval = atol(v);
+		else if (!strcmp(k, "health-retries")) s->h_retries = atoi(v);
+		else if (!strcmp(k, "wait") && s->nwait < MAX) {
+			char *sp2 = strchr(v, ' ');
+			if (sp2) {
+				*sp2 = 0;
+				s->wait_cond[s->nwait] = xstrdup(sp2 + 1);
+				s->wait_for[s->nwait++] = xstrdup(v);
+			}
+		}
 	}
 }
 
@@ -469,7 +493,7 @@ static void enter(struct svc *s, char **argv, int is_exec)
 	}
 	if (!has_path)
 		env[ne++] = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-	if (is_exec)
+	if (is_exec == 1)
 		env[ne++] = "TERM=xterm";
 	env[ne] = NULL;
 	environ = env;
@@ -482,6 +506,98 @@ static void enter(struct svc *s, char **argv, int is_exec)
 
 static volatile sig_atomic_t stop_asked;
 static void on_stop(int sig) { (void)sig; stop_asked = 1; }
+
+static int has_health(const struct svc *s)
+{
+	return s->nhealth >= 1 && strcmp(s->health[0], "NONE") &&
+	       (s->nhealth >= 2 || !strcmp(s->health[0], "CMD-SHELL"));
+}
+
+static long ms_now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void put_health(struct svc *s, const char *word)
+{
+	char tmp[512];
+	snprintf(tmp, sizeof(tmp), "%s.new", path(s->name, "health"));
+	put_file(tmp, word);
+	rename(tmp, path(s->name, "health"));
+}
+
+/* One check, in the service's namespaces: its process group's id */
+static pid_t health_check(struct svc *s)
+{
+	pid_t pid = fork();
+	if (pid)
+		return pid;
+	setpgid(0, 0);		/* so that a check that takes too long goes as a whole */
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGINT, SIG_DFL);
+	int null = open("/dev/null", O_RDWR);
+	dup2(null, 0);
+	dup2(null, 1);
+	dup2(null, 2);
+	char *argv[MAXW + 3];
+	int n = 0;
+	if (!strcmp(s->health[0], "CMD-SHELL")) {
+		argv[n++] = "/bin/sh";
+		argv[n++] = "-c";
+		argv[n++] = s->nhealth > 1 ? s->health[1] : "";
+	} else {
+		for (int i = 1; i < s->nhealth; i++)
+			argv[n++] = s->health[i];
+	}
+	argv[n] = NULL;
+	enter(s, argv, 2);
+	_exit(127);
+}
+
+struct health {
+	long started, next, check_began;
+	pid_t check;
+	int failures, healthy;
+};
+
+/* Health while the service runs: as docker's. In the start period a
+ * failure does not count, and checks come each start_interval; after it,
+ * each interval, and retries failures in a row make it unhealthy. */
+static void health_turn(struct svc *s, struct health *h)
+{
+	long now = ms_now();
+	int in_start = now - h->started < s->h_start;
+
+	if (h->check) {
+		int st;
+		pid_t r = waitpid(h->check, &st, WNOHANG);
+		int done = r == h->check, ok = done && WIFEXITED(st) && !WEXITSTATUS(st);
+		if (!done && now - h->check_began >= s->h_timeout) {
+			kill(-h->check, SIGKILL);
+			waitpid(h->check, &st, 0);
+			done = 1;
+		}
+		if (!done)
+			return;
+		h->check = 0;
+		if (ok) {
+			h->failures = 0;
+			h->healthy = 1;
+			put_health(s, "healthy\n");
+		} else if (!in_start && ++h->failures >= s->h_retries) {
+			h->healthy = 0;
+			put_health(s, "unhealthy\n");
+		}
+		h->next = now + (in_start && !h->healthy && s->h_start_interval ? s->h_start_interval : s->h_interval);
+		return;
+	}
+	if (now >= h->next) {
+		h->check_began = now;
+		h->check = health_check(s);
+	}
+}
 
 static void state(struct svc *s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void state(struct svc *s, const char *fmt, ...)
@@ -527,10 +643,16 @@ static void supervise(struct svc *s)
 		state(s, "running %ld\n", (long)time(NULL));
 		int st = 0, killed = 0;
 		struct timespec asked = { 0 };
+		struct health h = { .started = ms_now() };
+		h.next = h.started + (s->h_start && s->h_start_interval ? s->h_start_interval : s->h_interval);
+		if (has_health(s))
+			put_health(s, "starting\n");
 		for (;;) {
 			pid_t r = waitpid(pid, &st, WNOHANG);
 			if (r == pid)
 				break;
+			if (has_health(s) && !stop_asked && read_file(path(s->name, "pid")))
+				health_turn(s, &h);
 			if (stop_asked && !killed) {
 				char *pt = read_file(path(s->name, "pid"));
 				int inner = pt ? atoi(pt) : 0;
@@ -551,6 +673,11 @@ static void supervise(struct svc *s)
 			usleep(50000);
 		}
 		int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+		if (h.check) {
+			kill(-h.check, SIGKILL);
+			waitpid(h.check, NULL, 0);
+		}
+		unlink(path(s->name, "health"));
 		unlink(path(s->name, "pid"));
 		state(s, "exited %d %ld\n", code, (long)time(NULL));
 		struct timespec t1;
@@ -582,10 +709,52 @@ static int supervisor_pid(struct svc *s)
 	return pid > 0 && !kill(pid, 0) ? pid : 0;
 }
 
+static void ps(void);
+
+/* depends_on's conditions: what S waits for before it starts */
+static void wait_for(struct svc *s)
+{
+	for (int i = 0; i < s->nwait; i++) {
+		struct svc *d = find(s->wait_for[i]);
+		const char *c = s->wait_cond[i];
+		int told = 0;
+		if (!strcmp(c, "service_started"))
+			continue;
+		if (!strcmp(c, "service_healthy") && !has_health(d))
+			die("%s depends on %s being healthy, but %s has no healthcheck", s->name, d->name, d->name);
+		for (;;) {
+			char *st = read_file(path(d->name, "state"));
+			char word[32] = "";
+			int code = -1;
+			if (st)
+				sscanf(st, "%31s %d", word, &code);
+			if (!strcmp(c, "service_completed_successfully")) {
+				if (!strcmp(word, "exited") && !supervisor_pid(d)) {
+					if (code)
+						die("dependency failed: %s exited with %d", d->name, code);
+					break;
+				}
+			} else {
+				char *h = read_file(path(d->name, "health"));
+				if (h && !strcmp(h, "healthy"))
+					break;
+				if (h && !strcmp(h, "unhealthy"))
+					die("dependency failed to start: %s is unhealthy", d->name);
+				if (!supervisor_pid(d) || !strcmp(word, "exited"))
+					die("dependency failed to start: %s is not running", d->name);
+			}
+			if (!told++)
+				fprintf(stderr, " Service %s  Waiting (for %s)\n", s->name, d->name);
+			usleep(100000);
+		}
+	}
+}
+
 static void start(struct svc *s)
 {
 	if (supervisor_pid(s))
 		return;
+	wait_for(s);
 	mount_root(s);
 	service_net(s);
 	char hosts[8192] = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n";
@@ -645,7 +814,7 @@ static void each(int argc, char **argv, void (*f)(struct svc *), int backwards)
 
 static void ps(void)
 {
-	printf("%-20s %-12s %-8s %s\n", "SERVICE", "STATE", "PID", "PORTS");
+	printf("%-20s %-20s %-8s %s\n", "SERVICE", "STATE", "PID", "PORTS");
 	for (int i = 0; i < nsvcs; i++) {
 		struct svc *s = &svcs[i];
 		char *st = read_file(path(s->name, "state"));
@@ -656,12 +825,16 @@ static void ps(void)
 		if (!supervisor_pid(s) && strcmp(word, "exited"))
 			snprintf(word, sizeof(word), "stopped");
 		char *pid = read_file(path(s->name, "pid"));
+		pid = pid ? xstrdup(pid) : NULL;	/* read_file's buffer is one */
 		char shown[48];
+		char *h = read_file(path(s->name, "health"));
 		if (!strcmp(word, "exited") || !strcmp(word, "restarting"))
 			snprintf(shown, sizeof(shown), "%s (%d)", word, code);
+		else if (h && *h && !strcmp(word, "running"))
+			snprintf(shown, sizeof(shown), "%s (%s)", word, h);
 		else
 			snprintf(shown, sizeof(shown), "%s", word);
-		printf("%-20s %-12s %-8s", s->name, shown, pid && strcmp(word, "running") == 0 ? pid : "-");
+		printf("%-20s %-20s %-8s", s->name, shown, pid && strcmp(word, "running") == 0 ? pid : "-");
 		for (int k = 0; k < s->nports; k++) {
 			char proto[8];
 			int hp, cp;

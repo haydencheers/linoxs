@@ -37,7 +37,12 @@ static int config(struct project *p)
 		show_list("ports", &s->ports);
 		show_list("volumes", &s->volumes);
 		show_list("tmpfs", &s->tmpfs);
-		show_list("depends_on", &s->depends);
+		if (s->depends.n) {
+			printf("    depends_on:\n");
+			for (int k = 0; k < s->depends.n; k++)
+				printf("      %s: %s\n", s->depends.v[k], k < s->conditions.n ? s->conditions.v[k] : "service_started");
+		}
+		show_list("healthcheck.test", &s->health_test);
 		show_list("extra_hosts", &s->hosts);
 		show_list("aliases", &s->aliases);
 		if (s->workdir)

@@ -19,6 +19,7 @@
 
 #include "cli.h"
 #include "compose.h"
+#include "env.h"
 
 static const char *file_name;
 static struct list dotenv;	/* NAME=VALUE from .env */
@@ -290,6 +291,47 @@ static int known(const char *k, const char *const *list)
 	return 0;
 }
 
+/* healthcheck: test (a string is CMD-SHELL), interval, timeout,
+ * start_period, start_interval, retries, disable */
+static void read_health(struct service *s, const yaml_node_t *m, const char *what)
+{
+	static const char *const keys[] = { "interval", "timeout", "start_period", "start_interval" };
+	long long *at[] = { &s->h_interval, &s->h_timeout, &s->h_start, &s->h_start_interval };
+
+	if (!is_map(m))
+		bad(m, "%s: a map is wanted", what);
+	s->has_health = 1;
+	for (int i = 0; i < 4; i++) {
+		yaml_node_t *t = get(m, keys[i]);
+		*at[i] = t ? health_duration(text(t, what)) : -1;
+		if (t && *at[i] < 0)
+			bad(t, "%s.%s: a time, as 1m30s", what, keys[i]);
+	}
+	yaml_node_t *t = get(m, "retries");
+	if (t) {
+		s->h_retries = atoi(text(t, what));
+		if (s->h_retries <= 0)
+			bad(t, "%s.retries: a number above 0", what);
+	}
+	t = get(m, "disable");
+	if (t && truth(t, what)) {
+		add(&s->health_test, "NONE");
+		return;
+	}
+	t = get(m, "test");
+	if (!t)
+		return;
+	if (is_seq(t)) {
+		words(t, &s->health_test, what);
+		if (!s->health_test.n || (strcmp(s->health_test.v[0], "CMD") && strcmp(s->health_test.v[0], "CMD-SHELL") &&
+					  strcmp(s->health_test.v[0], "NONE")))
+			bad(t, "%s.test: a list starts with CMD, CMD-SHELL or NONE", what);
+	} else {
+		add(&s->health_test, "CMD-SHELL");
+		add(&s->health_test, text(t, what));
+	}
+}
+
 static void read_service(struct service *s, const yaml_node_t *m)
 {
 	if (!is_map(m))
@@ -308,6 +350,8 @@ static void read_service(struct service *s, const yaml_node_t *m)
 			bad(v, "%s: linoxs does not build images (decision 0012); give an image", what);
 		else if (!strcmp(k, "command"))
 			words(v, &s->command, what), s->has_command = 1;
+		else if (!strcmp(k, "healthcheck"))
+			read_health(s, v, what);
 		else if (!strcmp(k, "entrypoint"))
 			words(v, &s->entrypoint, what), s->has_entrypoint = 1;
 		else if (!strcmp(k, "environment"))
@@ -362,8 +406,14 @@ static void read_service(struct service *s, const yaml_node_t *m)
 					add(&s->depends, text(d, what));
 			} else if (is_map(v)) {
 				EACH_PAIR(v, d, how) {
-					(void)how;
+					yaml_node_t *c = is_map(how) ? get(how, "condition") : NULL;
+					const char *cond = c ? text(c, what) : "service_started";
+					if (strcmp(cond, "service_started") && strcmp(cond, "service_healthy") &&
+					    strcmp(cond, "service_completed_successfully"))
+						bad(c, "%s: condition %s: service_started, service_healthy or "
+						       "service_completed_successfully", what, cond);
 					add(&s->depends, text(d, what));
+					add(&s->conditions, cond);
 				}
 			} else {
 				bad(v, "%s: a list or a map", what);

@@ -75,6 +75,32 @@ volumes:
 '''
 
 
+HEALTH = '''
+services:
+  migrate:
+    image: alpine:3.21
+    command: sh -c 'sleep 1; echo migrated > /shared/m'
+    volumes: ["shared:/shared"]
+  db:
+    image: alpine:3.21
+    command: sh -c 'sleep 2; touch /tmp/ready; exec sleep 3600'
+    healthcheck:
+      test: test -f /tmp/ready
+      interval: 1s
+      timeout: 2s
+      retries: 2
+  app:
+    image: alpine:3.21
+    command: sh -c 'cat /shared/m; exec sleep 3600'
+    volumes: ["shared:/shared"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      db: {condition: service_healthy}
+volumes:
+  shared:
+'''
+
+
 def main():
     os.makedirs(D + '/site')
     open(D + '/site/index.html', 'w').write('<p>from the Mac</p>\n')
@@ -140,6 +166,56 @@ def main():
     vols = subprocess.run([LINOXS, 'volume', 'ls'], capture_output=True, text=True).stdout
     check('down -v removes the machine, the roots and the volumes', r.returncode == 0 and 'compose-lxtest' not in machines()
           and 'lxtest_' not in vols, (r.stderr, vols))
+
+    # health checks and depends_on's conditions
+    open(D + '/compose.yaml', 'w').write(HEALTH)
+    t = time.time()
+    r = compose('up', '-d')
+    took = time.time() - t
+    ps = compose('ps').stdout
+    log = compose('logs', 'app').stdout
+    check('app waits for migrate to end and db to be healthy (%.0f s)' % took,
+          r.returncode == 0 and 'app | migrated' in log and 'running (healthy)' in ps and took >= 2,
+          (r.stdout + r.stderr, ps, log))
+    check('migrate exited 0', 'exited (0)' in ps, ps)
+    compose('down', '-v')
+    open(D + '/compose.yaml', 'w').write(HEALTH.replace('test -f /tmp/ready', 'false'))
+    r = compose('up', '-d')
+    check('an unhealthy dependency fails up', r.returncode != 0 and 'db is unhealthy' in r.stderr, r.stderr)
+    compose('down', '-v')
+    open(D + '/compose.yaml', 'w').write(HEALTH.replace('healthcheck:', 'labels:'))
+    r = compose('up', '-d')
+    check('service_healthy without a healthcheck is an error', r.returncode != 0 and 'has no healthcheck' in r.stderr,
+          r.stderr)
+    compose('down', '-v')
+
+    # the image's own HEALTHCHECK (tools/m6/make-test-image.py), from a registry here
+    lay = D + '/layout'
+    subprocess.run(['python3', '-I', ROOT + '/tools/m6/make-test-image.py', ROOT + '/build/m4/bin/busybox', lay], check=True)
+    reg = subprocess.Popen(['python3', '-I', ROOT + '/tools/m6/registry.py', lay, D + '/port'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        if os.path.exists(D + '/port') and open(D + '/port').read().strip():
+            break
+        time.sleep(0.2)
+    img = 'localhost:%s/test/app:1' % open(D + '/port').read().strip()
+    open(D + '/compose.yaml', 'w').write('''
+services:
+  sick:
+    image: %s
+    entrypoint: ["busybox", "sleep", "3600"]
+  after:
+    image: alpine:3.21
+    command: sleep 3600
+    depends_on: {sick: {condition: service_healthy}}
+''' % img)
+    r = compose('up', '-d')
+    ps = compose('ps').stdout
+    check("the image's own health check", r.returncode == 0 and 'running (healthy)' in ps and
+          ps.count('running') == 2, (r.stderr, ps))
+    compose('down', '-v')
+    reg.terminate()
+    subprocess.run([LINOXS, 'rmi', img], capture_output=True)
 
     open(D + '/compose.yaml', 'w').write('services:\n  a: {image: alpine:3.21, build: .}\n')
     r = compose('up', '-d')

@@ -54,8 +54,9 @@ wasteful to have a Linux kernel per container for a stack."
 - **Health checks**: the file's `healthcheck`, and what it leaves out, the
   image's HEALTHCHECK, as Docker merges them. The service's supervisor runs
   the check in the service's namespaces, as the service's user; a check that
-  takes longer than its timeout is killed with all it started. Start period,
-  start interval and retries count as Docker's (defaults 30 s, 30 s, 3).
+  takes longer than its timeout is killed with all it started. Interval,
+  timeout, start period, start interval and retries count as Docker's
+  (defaults 30 s, 30 s, none, 5 s, 3).
   `ps` shows `running (healthy)`.
 - **`up` without `-d`** shows the services' output, each line headed with its
   service, and stops them on Ctrl-C.

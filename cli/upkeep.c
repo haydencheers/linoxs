@@ -4,6 +4,7 @@
  * system df, version. What deletes asks first, as docker does.
  */
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <libproc.h>
 #include <signal.h>
@@ -11,7 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "env.h"
@@ -327,7 +330,9 @@ int system_cmd(int argc, char **argv)
 		return df(argc - 1, argv + 1);
 	if (argc && !strcmp(argv[0], "prune"))
 		return system_prune(argc - 1, argv + 1);
-	fail("usage: linoxs system df | prune [-a] [-f] [--volumes]");
+	if (argc && !strcmp(argv[0], "info"))
+		return info_cmd(argc - 1, argv + 1);
+	fail("usage: linoxs system df | info | prune [-a] [-f] [--volumes]");
 }
 
 const char *room_text(long long n)
@@ -341,5 +346,126 @@ int version(int argc, char **argv)
 	if (argc)
 		fail("usage: linoxs version");
 	puts("linoxs " LINOXS_VERSION);
+	return 0;
+}
+
+/* docker info: what there is, and what it runs on */
+static const char *const info_fields[][2] = {
+	{ "Containers", "" }, { "ContainersRunning", "" }, { "ContainersPaused", "" },
+	{ "ContainersStopped", "" }, { "Images", "" }, { "ServerVersion", "" }, { "Driver", "" },
+	{ "KernelVersion", "" }, { "OperatingSystem", "" }, { "OSType", "" }, { "Architecture", "" },
+	{ "NCPU", "" }, { "MemTotal", "" }, { "DockerRootDir", "" }, { "Name", "" }, { 0 },
+};
+
+/* "7.2.0-rc4" from the kernel image's banner */
+static const char *kernel_version(void)
+{
+	char *k = find_file("LINOXS_KERNEL", "../uml-linoxs/linux.elf");
+	int fd = k ? open(k, O_RDONLY) : -1;
+	struct stat st;
+	static char v[64] = "unknown";
+
+	if (fd >= 0 && !fstat(fd, &st)) {
+		char *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+		const char *w = "Linux version ";
+		char *at = m == MAP_FAILED ? NULL : memmem(m, (size_t)st.st_size, w, strlen(w));
+
+		if (at && at[strlen(w)] != '%') {
+			at += strlen(w);
+			size_t n = strcspn(at, " ");
+			snprintf(v, sizeof(v), "%.*s", (int)(n < sizeof(v) ? n : sizeof(v) - 1), at);
+		}
+		if (m != MAP_FAILED)
+			munmap(m, (size_t)st.st_size);
+	}
+	if (fd >= 0)
+		close(fd);
+	return v;
+}
+
+static const char *info_value(const void *of, size_t f, int full)
+{
+	const long long *n = of;
+	char host[256] = "";
+	int ncpu = 0;
+	long long mem = 0;
+	size_t len;
+
+	(void)full;
+	switch (f) {
+	case 0: case 1: case 2: case 3: case 4:
+		return xasprintf("%lld", n[f]);
+	case 5: return "linoxs " LINOXS_VERSION;
+	case 6: return "ext4";
+	case 7: return kernel_version();
+	case 8: return "linoxs (User-mode Linux under macOS Hypervisor.framework)";
+	case 9: return "linux";
+	case 10: return "aarch64";
+	case 11: len = sizeof(ncpu); sysctlbyname("hw.ncpu", &ncpu, &len, NULL, 0); return xasprintf("%d", ncpu);
+	case 12: len = sizeof(mem); sysctlbyname("hw.memsize", &mem, &len, NULL, 0); return xasprintf("%lld", mem);
+	case 13: return home();
+	case 14: gethostname(host, sizeof(host)); return strdup(host);
+	}
+	return "";
+}
+
+int info_cmd(int argc, char **argv)
+{
+	const char *format = NULL;
+	const struct word_opt t[] = { { "format", 'f', 0, &format, 0 }, { 0 } };
+	struct list envs = { 0 };
+	long long n[5] = { 0 };
+	int ni;
+
+	if (word_options(argc, argv, t, "info [-f FORMAT]").n)
+		fail("usage: linoxs info [-f FORMAT]");
+	env_names(&envs);
+	for (int i = 0; i < envs.n; i++) {
+		if (!is_container(envs.v[i]))
+			continue;
+		n[0]++;
+		if (is_paused(envs.v[i]))
+			n[2]++;
+		else if (is_up(envs.v[i]))
+			n[1]++;
+		else
+			n[3]++;
+	}
+	struct image *x = images(&ni);
+	for (int i = 0; i < ni; i++) {
+		int again = 0;
+		for (int k = 0; k < i; k++)
+			again |= !strcmp(x[k].id, x[i].id);
+		n[4] += !again;
+	}
+	if (format) {
+		if (!strcmp(format, "json") || !strcmp(format, "{{json .}}")) {
+			struct buf b = { 0 };
+			puts_(&b, "{");
+			for (size_t f = 0; info_fields[f][0]; f++) {
+				const char *v = info_value(n, f, 0);
+				int num = f <= 4 || f == 11 || f == 12;
+				puts_(&b, xasprintf("%s\"%s\":%s%s%s", f ? "," : "", info_fields[f][0], num ? "" : "\"", v, num ? "" : "\""));
+			}
+			puts(xasprintf("%s}", b.s));
+			return 0;
+		}
+		puts(fill_in(format, info_fields, info_value, n, 0));
+		return 0;
+	}
+	printf("Client:\n Version:    %s\n Context:    default\n\nServer:\n", LINOXS_VERSION);
+	printf(" Containers: %lld\n  Running: %lld\n  Paused: %lld\n  Stopped: %lld\n Images: %lld\n",
+	       n[0], n[1], n[2], n[3], n[4]);
+	for (size_t f = 5; info_fields[f][0]; f++) {
+		static const char *const label[] = {
+			[5] = "Server Version", [6] = "Storage Driver", [7] = "Kernel Version",
+			[8] = "Operating System", [9] = "OSType", [10] = "Architecture", [11] = "CPUs",
+			[12] = "Total Memory", [13] = "Root Dir", [14] = "Name",
+		};
+		const char *v = info_value(n, f, 0);
+		if (f == 12)
+			v = room(atoll(v));
+		printf(" %s: %s\n", label[f], v);
+	}
 	return 0;
 }

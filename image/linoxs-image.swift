@@ -53,6 +53,7 @@ struct Digest: Hashable {
         hex = String(p[1])
     }
     init(of data: Data) { hex = SHA256.hash(data: data).hex }
+    init(hex: String) { self.hex = hex }
     var text: String { "sha256:" + hex }
 }
 
@@ -410,6 +411,46 @@ final class Registry: NSObject, Source, URLSessionTaskDelegate, @unchecked Senda
         return d
     }
 
+    /// A request that may change the registry (push): answers a challenge
+    /// once, asking for push as well as pull.
+    func send(_ method: String, _ url: String, body: URL? = nil, data: Data? = nil,
+              type: String? = nil) async throws -> (Data, HTTPURLResponse) {
+        func one() async throws -> (Data, URLResponse) {
+            var r = try request(url: url.hasPrefix("http") ? url : Reference.api(ref.registry).replacingOccurrences(of: "/v2/", with: "") + url)
+            r.httpMethod = method
+            if let t = type { r.setValue(t, forHTTPHeaderField: "Content-Type") }
+            if let b = body { return try await session.upload(for: r, fromFile: b) }
+            if let d = data { return try await session.upload(for: r, from: d) }
+            if method == "PUT" || method == "POST" { r.setValue("0", forHTTPHeaderField: "Content-Length") }
+            return try await session.data(for: r)
+        }
+        var (d, r) = try await one()
+        if let c = challenge(r) {
+            try await authenticate(c.contains("scope=") ? c : c + ",scope=\"repository:\(ref.repository):pull,push\"")
+            (d, r) = try await one()
+        }
+        guard let h = r as? HTTPURLResponse else { throw fail("\(ref.registry): no answer") }
+        if h.statusCode == 401 || h.statusCode == 403 {
+            throw fail("\(ref.short): the registry refused the push (HTTP \(h.statusCode)); it may need linoxs login \(ref.registry)")
+        }
+        return (d, h)
+    }
+
+    /// Upload a blob unless the registry has it. True if it was sent.
+    func put(blob file: URL, _ digest: Digest) async throws -> Bool {
+        let (_, have) = try await send("HEAD", "\(ref.base)/blobs/\(digest.text)")
+        if have.statusCode == 200 { return false }
+        let (_, start) = try await send("POST", "\(ref.base)/blobs/uploads/")
+        guard start.statusCode == 202, let loc = start.value(forHTTPHeaderField: "Location") else {
+            throw fail("\(ref.registry): could not start an upload (HTTP \(start.statusCode))")
+        }
+        var u = loc.hasPrefix("http") ? loc : Reference.api(ref.registry).replacingOccurrences(of: "/v2/", with: "") + loc
+        u += (u.contains("?") ? "&" : "?") + "digest=" + digest.text.replacingOccurrences(of: ":", with: "%3A")
+        let (_, done) = try await send("PUT", u, body: file, type: "application/octet-stream")
+        guard done.statusCode == 201 else { throw fail("\(ref.registry): upload of \(digest.text) refused (HTTP \(done.statusCode))") }
+        return true
+    }
+
     func blob(_ desc: Descriptor, to file: URL) async throws {
         let path = "blobs/" + (try Digest(desc.digest)).text
         var last: Error = fail("download failed")
@@ -609,6 +650,143 @@ struct Store {
         return try await add(ref, from: Layout(dir: dir), pinned: nil)
     }
 
+    /// The config and layers a name stands for, as the ref file lists them.
+    func parts(_ r: Reference) throws -> (config: Digest, layers: [Digest]) {
+        guard lookup(r) != nil, let t = try? String(contentsOf: refFile(r), encoding: .utf8) else {
+            throw fail("\(r.short): not in the store")
+        }
+        let d = try t.split(separator: "\n").map { try Digest(String($0)) }
+        return (d[0], Array(d.dropFirst()))
+    }
+
+    static func layerType(_ file: URL) -> String {
+        let h = (try? FileHandle(forReadingFrom: file))?.readData(ofLength: 4) ?? Data()
+        let b = [UInt8](h)
+        if b.starts(with: [0x1f, 0x8b]) { return "application/vnd.oci.image.layer.v1.tar+gzip" }
+        if b.starts(with: [0x28, 0xb5, 0x2f, 0xfd]) { return "application/vnd.oci.image.layer.v1.tar+zstd" }
+        return "application/vnd.oci.image.layer.v1.tar"
+    }
+
+    /// An OCI image manifest for a stored name: its bytes and digest.
+    func manifestData(_ r: Reference) throws -> Data {
+        let (c, layers) = try parts(r)
+        func size(_ d: Digest) -> Int { ((try? fm.attributesOfItem(atPath: blobFile(d).path))?[.size] as? Int) ?? 0 }
+        let m: [String: Any] = [
+            "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": ["mediaType": "application/vnd.oci.image.config.v1+json", "digest": c.text, "size": size(c)],
+            "layers": layers.map { ["mediaType": Self.layerType(blobFile($0)), "digest": $0.text, "size": size($0)] },
+        ]
+        return try JSONSerialization.data(withJSONObject: m, options: [.sortedKeys])
+    }
+
+    /// docker save: an OCI layout with docker's manifest.json too, as a tar.
+    func save(_ names: [Reference], to out: String) throws {
+        let tmp = root.appending(path: "tmp/\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createDirectory(at: tmp.appending(path: "blobs/sha256"), withIntermediateDirectories: true)
+        var index: [[String: Any]] = [], docker: [[String: Any]] = []
+        func blob(_ d: Digest) throws {
+            let to = tmp.appending(path: "blobs/sha256/\(d.hex)")
+            if !fm.fileExists(atPath: to.path) { try fm.copyItem(at: blobFile(d), to: to) }	// a clone on APFS
+        }
+        for r in names {
+            let (c, layers) = try parts(r)
+            let m = try manifestData(r), md = Digest(of: m)
+            try m.write(to: tmp.appending(path: "blobs/sha256/\(md.hex)"))
+            try blob(c)
+            for l in layers { try blob(l) }
+            index.append(["mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": md.text, "size": m.count,
+                          "annotations": ["io.containerd.image.name": r.name, "org.opencontainers.image.ref.name": r.tag]])
+            docker.append(["Config": "blobs/sha256/\(c.hex)", "RepoTags": [r.short], "Layers": layers.map { "blobs/sha256/\($0.hex)" }])
+        }
+        try Data(#"{"imageLayoutVersion":"1.0.0"}"#.utf8).write(to: tmp.appending(path: "oci-layout"))
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                                                    "manifests": index], options: [.sortedKeys])
+            .write(to: tmp.appending(path: "index.json"))
+        try JSONSerialization.data(withJSONObject: docker, options: [.sortedKeys]).write(to: tmp.appending(path: "manifest.json"))
+        let p = Process()
+        p.executableURL = URL(filePath: "/usr/bin/tar")
+        p.arguments = ["--no-mac-metadata", "--no-xattrs", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "-cf", out, "-C", tmp.path,
+                       "oci-layout", "index.json", "manifest.json", "blobs"]
+        p.environment = ["COPYFILE_DISABLE": "1"]
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw fail("save: tar failed") }
+    }
+
+    /// docker import: a tar of files becomes an image of one layer.
+    func importTar(_ input: String, as r: Reference, changes: [String], message: String) throws -> Digest {
+        let tmp = root.appending(path: "tmp/\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let layer = tmp.appending(path: "layer.tar")
+        let p = Process()	// any archive tar reads (gzip, xz, ...) becomes a plain one, entries unchanged
+        p.executableURL = URL(filePath: "/usr/bin/tar")
+        p.arguments = ["--no-mac-metadata", "--no-xattrs", "-cf", layer.path, "@" + input]
+        p.environment = ["COPYFILE_DISABLE": "1"]
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw fail("import: \(input): not an archive tar can read") }
+        let ld = Digest(hex: try sha256(file: layer))
+        _ = rename(layer.path, blobFile(ld).path)
+        var run: [String: Any] = [:]
+        func words(_ v: String) -> [String] {
+            if v.hasPrefix("["), let a = try? JSONSerialization.jsonObject(with: Data(v.utf8)) as? [String] { return a }
+            return ["/bin/sh", "-c", v]
+        }
+        for c in changes {
+            let parts = c.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { throw fail("import: --change \(c): not understood") }
+            let v = parts[1].trimmingCharacters(in: .whitespaces)
+            switch parts[0].uppercased() {
+            case "ENV":
+                let kv = v.contains("=") ? v : v.replacingOccurrences(of: " ", with: "=", options: [], range: v.range(of: " "))
+                run["Env", default: [String]()] = (run["Env"] as? [String] ?? []) + [kv]
+            case "CMD": run["Cmd"] = words(v)
+            case "ENTRYPOINT": run["Entrypoint"] = words(v)
+            case "WORKDIR": run["WorkingDir"] = v
+            case "USER": run["User"] = v
+            case "STOPSIGNAL": run["StopSignal"] = v
+            case "LABEL", "EXPOSE", "VOLUME", "ONBUILD": break	// kept by docker; nothing here uses them
+            default: throw fail("import: --change \(parts[0]): not one docker takes")
+            }
+        }
+        let now = ISO8601DateFormatter().string(from: Date())
+        let config: [String: Any] = [
+            "architecture": "arm64", "os": "linux", "created": now, "config": run,
+            "rootfs": ["type": "layers", "diff_ids": [ld.text]],
+            "history": [["created": now, "created_by": "linoxs import", "comment": message]],
+        ]
+        let cd = try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])
+        let cfg = Digest(of: cd)
+        try cd.write(to: blobFile(cfg))
+        let c = try decode(ImageConfig.self, cd, "import: config")
+        let dir = imageDir(cfg.hex)
+        if !fm.fileExists(atPath: dir.appending(path: "rootfs.ext4").path) {
+            let bytes = ((try? fm.attributesOfItem(atPath: blobFile(ld).path))?[.size] as? Int64) ?? 0
+            try build(dir, layers: [ld], bytes: bytes, run: c.config)
+        }
+        try Data("\(cfg.text)\n\(ld.text)\n".utf8).write(to: refFile(r), options: .atomic)
+        return cfg
+    }
+
+    /// docker push, with docker's lines.
+    func push(_ r: Reference, quiet: Bool) async throws {
+        let (c, layers) = try parts(r)
+        let reg = Registry(r)
+        if !quiet { print("The push refers to repository [\(r.registry)/\(r.repository)]") }
+        for d in layers.reversed() + [c] {
+            let sent = try await reg.put(blob: blobFile(d), d)
+            if !quiet && d != c { print("\(d.hex.prefix(12)): \(sent ? "Pushed" : "Layer already exists")") }
+        }
+        let m = try manifestData(r)
+        let (_, h) = try await reg.send("PUT", "\(r.base)/manifests/\(r.tag)", data: m,
+                                        type: "application/vnd.oci.image.manifest.v1+json")
+        guard h.statusCode == 201 else { throw fail("\(r.short): the registry refused the manifest (HTTP \(h.statusCode))") }
+        let md = Digest(of: m)
+        print(quiet ? r.short : "\(r.tag): digest: \(md.text) size: \(m.count)")
+    }
+
     /// Forget names, then drop what nothing names. A run that has an image
     /// open keeps it until it ends (the file is unlinked, not truncated).
     func remove(_ names: [String]) throws {
@@ -688,6 +866,53 @@ struct Main {
                 let r = try Reference(a[2])
                 _ = try await store.load(a[1], as: r)
                 note("loaded \(r.short)")
+            case ("save", 2...):
+                var out = "-", names: [Reference] = [], i = 1
+                while i < a.count {
+                    if a[i] == "-o" || a[i] == "--output", i + 1 < a.count { out = a[i + 1]; i += 2; continue }
+                    if a[i].hasPrefix("--output=") { out = String(a[i].dropFirst(9)); i += 1; continue }
+                    if a[i].hasPrefix("-o") && a[i].count > 2 { out = String(a[i].dropFirst(2)); i += 1; continue }
+                    if a[i] == "--platform", i + 1 < a.count { i += 2; continue }	// there is only linux/arm64
+                    names.append(try Reference(a[i])); i += 1
+                }
+                guard !names.isEmpty else { throw fail("save: which image? linoxs save [-o FILE] IMAGE...") }
+                if out == "-" && isatty(1) != 0 {
+                    throw fail("cowardly refusing to save to a terminal. Use the -o flag or redirect")
+                }
+                try store.save(names, to: out)
+            case ("import", 2...):
+                var changes: [String] = [], msg = "", rest: [String] = [], i = 1
+                while i < a.count {
+                    let o = a[i]
+                    func value() throws -> String {
+                        if let e = o.firstIndex(of: "="), o.hasPrefix("--") { return String(o[o.index(after: e)...]) }
+                        if o.count > 2 && !o.hasPrefix("--") { return String(o.dropFirst(2)) }
+                        guard i + 1 < a.count else { throw fail("import: \(o) needs a value") }
+                        i += 1
+                        return a[i]
+                    }
+                    if o == "-c" || o.hasPrefix("--change") || (o.hasPrefix("-c") && !o.hasPrefix("--")) { changes.append(try value()) }
+                    else if o == "-m" || o.hasPrefix("--message") || (o.hasPrefix("-m") && !o.hasPrefix("--")) { msg = try value() }
+                    else if o.hasPrefix("--platform") { _ = try value() }
+                    else { rest.append(o) }
+                    i += 1
+                }
+                guard rest.count == 2 else {
+                    throw fail(rest.count == 1 ? "import: give the image a name (linoxs keeps no unnamed images)"
+                                               : "usage: linoxs import [-c CHANGE] [-m MESSAGE] FILE|- REPOSITORY[:TAG]")
+                }
+                if rest[0].hasPrefix("http://") || rest[0].hasPrefix("https://") { throw fail("import: from a URL: fetch it first, then import the file") }
+                print(try store.importTar(rest[0], as: try Reference(rest[1]), changes: changes, message: msg).text)
+            case ("push", 2...):
+                var quiet = false, names: [String] = []
+                for o in a.dropFirst() {
+                    if o == "-q" || o == "--quiet" { quiet = true }
+                    else if o == "-a" || o == "--all-tags" { throw fail("push: --all-tags: push each name instead") }
+                    else if o.hasPrefix("--platform") || o == "--disable-content-trust" { continue }
+                    else { names.append(o) }
+                }
+                guard names.count == 1 else { throw fail("usage: linoxs push [-q] NAME[:TAG]") }
+                try await store.push(try Reference(names[0]), quiet: quiet)
             case ("gc", 1):
                 try store.remove([])
             case ("tag", 3):
@@ -699,7 +924,7 @@ struct Main {
             case ("list", 1):
                 try store.list()
             default:
-                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | tag REF NEW | rm REF... | gc | login | logout")
+                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | tag REF NEW | rm REF... | gc | login | logout | save | import | push")
             }
         } catch let e as Failure {
             note(e.text)

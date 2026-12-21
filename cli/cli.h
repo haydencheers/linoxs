@@ -137,6 +137,8 @@ int image_prune(int argc, char **argv);
 int volume_prune(int argc, char **argv);
 int system_cmd(int argc, char **argv);
 int version(int argc, char **argv);
+int info_cmd(int argc, char **argv);	/* upkeep.c */
+char *find_file(const char *env, const char *rel);	/* linoxs.c */
 
 /* volume.c */
 void volume_names(struct list *names);

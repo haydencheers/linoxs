@@ -96,6 +96,10 @@ static const char *usage_text =
 	"       linoxs login [-u USER] [--password-stdin] [REGISTRY]\n"
 	"                                for private images; saved in the macOS keychain\n"
 	"       linoxs logout [REGISTRY] (default for both: Docker Hub)\n"
+	"       linoxs save [-o FILE] IMAGE...    images as an OCI archive, for docker load\n"
+	"       linoxs import [-c CHANGE] [-m MESSAGE] FILE|- IMAGE    a tar of files as an image\n"
+	"       linoxs push [-q] IMAGE   to its registry\n"
+	"       linoxs info [-f FORMAT]  what there is, and the machine\n"
 	"\n"
 	"Run a Linux arm64 program or a container image under linoxs.\n"
 	"\n"
@@ -295,7 +299,7 @@ const char *exe_dir(void)
 }
 
 /* Files the CLI needs, next to it or where the repository builds them. */
-static char *find_file(const char *env, const char *rel)
+char *find_file(const char *env, const char *rel)
 {
 	const char *e = getenv(env);
 	char *p;
@@ -854,7 +858,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
-		{ "volume", volume_cmd }, { "system", system_cmd }, { "version", version },
+		{ "volume", volume_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
 	};
 	/* docker's long forms */
 	if (argc >= 3 && !strcmp(argv[2], "inspect") && (!strcmp(argv[1], "container") ||
@@ -900,7 +904,8 @@ int main(int argc, char **argv)
 		fputs(usage_text, stdout);
 		return 0;
 	}
-	if (argc >= 2 && (!strcmp(argv[1], "load") || !strcmp(argv[1], "tag") || !strcmp(argv[1], "login") || !strcmp(argv[1], "logout"))) {
+	if (argc >= 2 && (!strcmp(argv[1], "load") || !strcmp(argv[1], "tag") || !strcmp(argv[1], "login") || !strcmp(argv[1], "logout") ||
+			  !strcmp(argv[1], "save") || !strcmp(argv[1], "import") || !strcmp(argv[1], "push"))) {
 		char *helper = xasprintf("%s/linoxs-image", exe_dir());
 		argv[0] = helper;
 		execv(helper, argv);

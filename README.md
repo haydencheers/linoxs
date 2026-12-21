@@ -88,7 +88,7 @@ The programs run from `build/host/`. Images and environments are kept in
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (27 of them, about 10
+`tools/test-all.sh` runs every regression set (28 of them, about 10
 minutes). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

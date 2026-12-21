@@ -54,7 +54,8 @@ A row covers all options of its command, unless a section below lists them.
 | `rmi` | differs | Below; by name or ID. Also removes layers nothing uses. An image with containers can go: they have disks of their own |
 | `login`, `logout` | same | Below; the password goes to the macOS keychain |
 | `tag` | same | By name, not by ID |
-| `push`, `save` | to do | |
+| `push` | differs | One name at a time; `--all-tags` is refused. Sends an OCI manifest of the one image the name stands for (linux/arm64), not the index it was pulled with |
+| `save` | same | An OCI image layout with docker's `manifest.json` too, which `docker load` and `linoxs load` take. `--platform` is accepted: there is only linux/arm64 |
 | `history` | differs | Below; no sizes |
 | `container prune` | same | Never environments made with `create NAME --image` |
 | `image prune` | same | Below. An image without a name goes at once here, so without `--all` there is little to delete |
@@ -63,13 +64,13 @@ A row covers all options of its command, unless a section below lists them.
 | `volume prune` | same | Below. All volumes here have names, so only `--all` deletes any. Those of a container or environment stay, running or not |
 | `volume update` | no | Swarm |
 | `version` | differs | linoxs's own, one line |
-| `info`, `system info` | to do | |
+| `info`, `system info` | differs | The counts and the machine; no plugins, swarm or registry mirrors. `--format` takes the fields shown by `--format json` |
 | `system df`, `system prune` | differs | Below. `df` lists environments in a row of their own; nothing prunes them. Sizes are what is not shared with other disks on the Mac |
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | to do | With D.4 |
 | `compose` | no | Docker's own runs in an environment: `examples/compose` (D.4) |
-| `import` | to do | `linoxs load` takes images, not plain file trees |
+| `import` | differs | Needs a name: linoxs keeps no unnamed images. Not from a URL. `--change` takes `ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`; `LABEL`, `EXPOSE`, `VOLUME` and `ONBUILD` are accepted and have no effect here |
 | `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
 | `manifest` | out | Images for several kinds of CPU |
 | `checkpoint` | no | Needs CRIU; experimental in docker |

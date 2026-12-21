@@ -9,9 +9,15 @@ cd "$root"
 t=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-app.XXXXXX")
 bad=0
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1: got '$2', want '$3'"; bad=1; fi; }
+# Other sets make and remove environments meanwhile: each name the app
+# lists must be in ls just before or just after
+ls_names() { build/host/linoxs ls --format json | python3 -I -c 'import json,sys; print("\n".join(e["Name"] for e in json.load(sys.stdin)))'; }
+ls_names > "$t/before"
 names=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/app.png")
 check "the window is drawn" "$? $(test -s "$t/app.png" && echo yes)" "0 yes"
-check "it lists the environments" "$names" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; print(" ".join(e["Name"] for e in json.load(sys.stdin)))')"
+ls_names >> "$t/before"
+missing=$(for n in $names; do grep -qx "$n" "$t/before" || echo "$n"; done)
+check "it lists the environments" "$(test -n "$names" && echo some) $missing" "some "
 check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","Desktop","Systemd"} <= set(e) for e in l))')" True
 rm -rf "$t"
 [ $bad = 0 ] && echo PASS || { echo FAIL; exit 1; }

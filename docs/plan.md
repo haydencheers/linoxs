@@ -258,13 +258,13 @@ and `apps` use it. Whether `shell` and `run` should too is open.
 ## Roadmap: after the first release (owner, 21 Dec 2026)
 
 Not started. Building images stays out of scope (owner): BuildKit or Buildah,
-run inside an environment, can do it.
+run inside an environment, can do it. No prebuilt releases (owner): linoxs is
+built from source.
 
 | # | Task | Who | Needs | Status |
 |---|---|---|---|---|
-| R.1 | Prebuilt releases: the signed Mac programs, the kernel and the guest files as one download, perhaps a Homebrew formula, so that nobody has to build the kernel. Licence advice first | Claude, then owner | licence advice | to do |
 | R.2 | Ports forwarded by themselves: a program in an environment that starts listening is reachable on the Mac's `localhost` without `-p`, as in VS Code and OrbStack. The published-port path (`os-linoxs/hostport.c`) exists; what is missing is noticing new listeners | Claude | | to do |
-| R.3 | User-defined networks: `network create`, `--network NAME`, containers that reach each other by name, so that Compose files run without Docker inside (D.4's own way) | Claude | | to do |
+| R.3 | User-defined networks: `network create`, `--network NAME`, containers that reach each other by name, what Compose files need. On its own it does not run them: `docker compose` speaks Docker's API, which linoxs has not (that stays in an environment with Docker) | Claude | | to do |
 | R.4 | x86-64 images: Rosetta for Linux needs Apple's Virtualization framework, which linoxs does not use. Try FEX-Emu, an x86-64 emulator that is an ordinary arm64 Linux program, in an environment. A spike first | Claude | | idea |
 | R.5 | Start at login and `--restart`: a small launchd agent that starts chosen environments when the user logs in, and restarts containers that end | Claude | | to do |
 | R.6 | Recording sound: the microphone, after macOS asks (parked in G.9) | Claude | | parked |

@@ -12,11 +12,16 @@ check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1: got '$2
 # Other sets make and remove environments meanwhile: each name the app
 # lists must be in ls just before or just after
 ls_names() { build/host/linoxs ls --format json | python3 -I -c 'import json,sys; print("\n".join(e["Name"] for e in json.load(sys.stdin)))'; }
-ls_names > "$t/before"
-names=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/app.png")
-check "the window is drawn" "$? $(test -s "$t/app.png" && echo yes)" "0 yes"
-ls_names >> "$t/before"
-missing=$(for n in $names; do grep -qx "$n" "$t/before" || echo "$n"; done)
+# (three tries: a short-lived one can come and go in between)
+for try in 1 2 3; do
+	ls_names > "$t/before"
+	names=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/app.png")
+	drawn="$? $(test -s "$t/app.png" && echo yes)"
+	ls_names >> "$t/before"
+	missing=$(for n in $names; do grep -qx "$n" "$t/before" || echo "$n"; done)
+	[ -z "$missing" ] && break
+done
+check "the window is drawn" "$drawn" "0 yes"
 check "it lists the environments" "$(test -n "$names" && echo some) $missing" "some "
 check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","Desktop","Systemd"} <= set(e) for e in l))')" True
 rm -rf "$t"

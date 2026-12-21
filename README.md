@@ -123,6 +123,8 @@ edges.
 - To build the kernel and the guest programs: Apple's
   [`container`](https://github.com/apple/container) (they are built in Debian
   13 containers), and a case-sensitive disk image for the kernel source.
+- `brew install libyaml`, to build (`linoxs compose` reads YAML with it; it is
+  linked into linoxs, so it is not needed to run it).
 - Optional: `brew install libslirp` for networking (without it, programs have
   no network), and `brew install mesa` for drawing on the GPU.
 

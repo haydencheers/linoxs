@@ -12,7 +12,8 @@ otherwise. These parts come from other projects:
 | `tools/guest/xwayland-satellite.patch` | Changes to [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) | MPL-2.0, as xwayland-satellite |
 
 Used, not included: libslirp (BSD-3-Clause, linked by `linoxs-net`, a program
-of its own), Mesa (MIT, loaded by `linoxs-gpu` when it runs), and the Linux
+of its own), libyaml (MIT, linked into `linoxs`, whose binary must then carry
+its licence text), Mesa (MIT, loaded by `linoxs-gpu` when it runs), and the Linux
 programs and libraries that the build scripts install into Debian and Fedora
 containers. Container images that linoxs fetches are under their own licences.
 

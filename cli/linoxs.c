@@ -872,7 +872,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
-		{ "volume", volume_cmd }, { "network", network_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
+		{ "volume", volume_cmd }, { "network", network_cmd }, { "compose", compose_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
 	};
 	/* docker's long forms */
 	if (argc >= 3 && !strcmp(argv[2], "inspect") && (!strcmp(argv[1], "container") ||

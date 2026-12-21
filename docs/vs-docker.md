@@ -34,8 +34,11 @@ command lines with real docker and with linoxs and compares their output.
 - Named volumes and their commands; `system df`, `system prune`, `info`.
 - Exit status, output and error behaviour of the commands, as far as the
   comparison tests reach.
+- Compose files: `linoxs compose` runs them without Docker, one machine for
+  the whole project ([decision 0021](decisions/0021-compose.md)); no `build:`
+  or `healthcheck` yet.
 - Docker itself and Compose run inside linoxs, unchanged
-  ([example](../examples/compose/README.md)).
+  ([example](../examples/compose/README.md)), for files that need them.
 
 ## Different
 
@@ -84,5 +87,5 @@ alias docker=linoxs     # for one shell, to try scripts unchanged
 ```
 
 Images built for docker run unchanged if they are `linux/arm64`, as nearly all
-official images are. Compose files run with Docker inside an environment
-(`examples/compose`), or become a `linoxs.conf` for one service.
+official images are. Compose files run with `linoxs compose`, or with Docker inside an
+environment (`examples/compose`) when they build images.

@@ -124,7 +124,9 @@ ghost() {
 adminer() { docker run -d -p $1:8080 -e ADMINER_DEFAULT_SERVER=mysql -e ADMINER_DESIGN='nette' adminer && is page "$(until_ 'Login - Adminer' web $1/)"; }
 registry() {
 	docker run -d -p $1:5000 --name registry registry:3 && is api "$(until_ '"repositories"' web $1/v2/_catalog)" &&
-	has "--restart always is refused, and says so" 'does not restart programs' "$(docker run -d --restart always registry:3 2>&1)"
+	docker run -d --restart always --name reg-always-$1 registry:3 >/dev/null &&
+	has "--restart always is kept (R.5)" always "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' reg-always-$1)" &&
+	docker rm -f reg-always-$1 >/dev/null
 }
 
 one() { # IMAGE PORT

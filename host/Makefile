@@ -29,6 +29,8 @@ TESTS   := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/test_*.c))
 SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libslirp))
 GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
 NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
+# compose.yaml (plan R.8): libyaml, linked in (brew install libyaml)
+YAML    ?= $(firstword $(wildcard /opt/homebrew/opt/libyaml /usr/local/opt/libyaml))
 
 all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-desktop $(OUT)/Linoxs.app/Contents/MacOS/Linoxs $(OUT)/linoxs-window $(OUT)/linoxs-gpu $(NET) $(TESTS)
 
@@ -42,7 +44,8 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 # The CLI: a separate program that links nothing from the host or kernel.
 $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -Wall -Wextra -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) -lz -framework AudioToolbox -framework CoreServices -o $@
+	@test -n "$(YAML)" || { echo "linoxs needs libyaml to build: brew install libyaml" >&2; exit 1; }
+	$(CC) -O2 -g -Wall -Wextra -I$(YAML)/include -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) $(YAML)/lib/libyaml.a -lz -framework AudioToolbox -framework CoreServices -o $@
 
 # The image store (decision 0007): a separate program, system frameworks only.
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift

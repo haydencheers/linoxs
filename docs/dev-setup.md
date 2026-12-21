@@ -33,6 +33,7 @@ Setup is split by milestone so nothing is installed before it is needed.
 | Real Linux kernel baseline | Apple `container` (signed `.pkg` from https://github.com/apple/container/releases) | workload baselines; also an arm64 Linux box to build the UML port in |
 | Carrick | Rust via rustup (https://rustup.rs), then `just` | build and run the closest competitor |
 | GitHub CLI | `brew install gh` | optional, convenience |
+| YAML parser | `brew install libyaml` (MIT) | building `linoxs` from 22 Dec 2026: `compose.yaml` (plan R.8); linked statically |
 
 Building the UML port needs arm64 Linux. A Debian container under Apple
 `container` is enough: `make ARCH=um SUBARCH=arm64 LLVM=1 defconfig && make

@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * linoxs compose: a Compose project in one machine (plan R.8, decision 0021).
+ */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "cli.h"
+#include "compose.h"
+#include "env.h"
+
+static void show_list(const char *what, const struct list *l)
+{
+	if (!l->n)
+		return;
+	printf("    %s:\n", what);
+	for (int i = 0; i < l->n; i++)
+		printf("      - %s\n", l->v[i]);
+}
+
+/* config: what was read, as linoxs understands it */
+static int config(struct project *p)
+{
+	printf("name: %s\nservices:\n", p->name);
+	for (int i = 0; i < p->n; i++) {
+		struct service *s = &p->s[i];
+		printf("  %s:\n    image: %s\n", s->name, s->image);
+		if (s->has_entrypoint)
+			show_list("entrypoint", &s->entrypoint);
+		if (s->has_command)
+			show_list("command", &s->command);
+		show_list("environment", &s->env);
+		show_list("env_file", &s->env_files);
+		show_list("ports", &s->ports);
+		show_list("volumes", &s->volumes);
+		show_list("tmpfs", &s->tmpfs);
+		show_list("depends_on", &s->depends);
+		show_list("extra_hosts", &s->hosts);
+		show_list("aliases", &s->aliases);
+		if (s->workdir)
+			printf("    working_dir: %s\n", s->workdir);
+		if (s->user)
+			printf("    user: %s\n", s->user);
+		if (s->restart)
+			printf("    restart: %s\n", s->restart);
+	}
+	show_list("volumes", &p->volumes);
+	return 0;
+}
+
+int compose_cmd(int argc, char **argv)
+{
+	const char *file = NULL, *name = NULL, *dir = NULL;
+	int i = 0;
+
+	fail_status = 1;
+	for (; i < argc && argv[i][0] == '-'; i++) {
+		if ((!strcmp(argv[i], "-f") || !strcmp(argv[i], "--file")) && i + 1 < argc)
+			file = argv[++i];
+		else if ((!strcmp(argv[i], "-p") || !strcmp(argv[i], "--project-name")) && i + 1 < argc)
+			name = argv[++i];
+		else if (!strcmp(argv[i], "--project-directory") && i + 1 < argc)
+			dir = argv[++i];
+		else
+			fail("compose: %s: not an option here", argv[i]);
+	}
+	if (i == argc)
+		fail("usage: linoxs compose [-f FILE] [-p NAME] up [-d] | down [-v] | ps | logs [-f] [SERVICE] |\n"
+		     "       exec SERVICE PROGRAM [ARGS...] | stop | start | restart | config");
+	struct project p = { 0 };
+	if (!dir)
+		dir = file && strchr(file, '/') ? strndup(file, (size_t)(strrchr(file, '/') - file)) : ".";
+	dir = absolute(dir);
+	compose_read(&p, dir, file);
+	if (name)
+		p.name = name;
+	if (!p.name) {		/* the folder's name, as compose: lower case, [a-z0-9_-] */
+		const char *b = strrchr(dir, '/') ? strrchr(dir, '/') + 1 : dir;
+		char *n = strdup(b), *o = n;
+		for (const char *c = b; *c; c++)
+			if ((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-')
+				*o++ = *c;
+			else if (*c >= 'A' && *c <= 'Z')
+				*o++ = (char)(*c - 'A' + 'a');
+		*o = 0;
+		p.name = n;
+	}
+	const char *w = argv[i];
+	if (!strcmp(w, "config"))
+		return config(&p);
+	return compose_run(&p, argc - i, argv + i);
+}

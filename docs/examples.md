@@ -295,6 +295,42 @@ linoxs run -d --name code -p 127.0.0.1:3000:3000 gitpod/openvscode-server
 open http://127.0.0.1:3000/?folder=/home/workspace
 ```
 
+## Compose files, without Docker
+
+`linoxs compose` runs a `compose.yaml`: one machine for the project, each
+service in namespaces of its own inside it, reaching the others by name
+([decision 0021](decisions/0021-compose.md)).
+
+```yaml
+# compose.yaml
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: example
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+  adminer:
+    image: adminer
+    ports:
+      - "8080:8080"
+    depends_on: [db]
+volumes:
+  pgdata:
+```
+
+```sh
+linoxs compose up -d                 # the machine compose-FOLDER, once
+open http://127.0.0.1:8080           # Adminer; the server is "db"
+linoxs compose ps
+linoxs compose logs -f db
+linoxs compose exec db psql -U postgres
+linoxs compose down                  # -v: the volumes too
+```
+
+`build:` is not taken (linoxs builds no images), nor `healthcheck` yet; for
+such files, Docker's own Compose runs in an environment (next).
+
 ## Docker and Compose inside
 
 Docker's own daemon runs in an environment, and Compose with it.

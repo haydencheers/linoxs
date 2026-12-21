@@ -1,6 +1,6 @@
 # Plan
 
-Last updated 21 Dec 2026. The design and milestone exit tests are in
+Last updated 22 Dec 2026. The design and milestone exit tests are in
 `DESIGN.md`; this file is the working order of tasks, who does what, and where
 each stands.
 
@@ -9,11 +9,19 @@ Where things stand, 21 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
 Open: D.2 (VS Code, which needs trying by hand), D.5 (Mac sleep
 and wake, a day of builds, a week of real use), G.5 (a browser with GPU
 compositing), G.6 (by hand on the real screen), G.9 (sound against video,
-recording), B.5's
-last words (`network`) and L.1 (an idea for later). 31 test sets
-(`tools/test-all.sh`), run on a new store, 22 Dec 2026: 30 pass. `app` was not
-checked: it takes a picture of its window, which needs the Mac's display awake,
-and the display was asleep.
+recording) and L.1 (an idea for later). 22 Dec 2026: R.2 (ports by
+themselves), R.3 (networks, which were B.5's last words), R.5 (`--restart`,
+start at login), G.10 and R.8 (Compose files in one machine for each
+project, the owner's choice) done. R.4 (FEX) is being tried, its downloads
+allowed by the owner. 37 test sets (`tools/test-all.sh`), 22 Dec 2026: 34
+pass in the run of all of them, with these to note: `net`, `memory` and
+`watch` wanted `linoxs-perf:1`, which the store had lost (made again with
+`bench/perf/image/build.sh`; then they pass, `watch` when not under the load
+of the other sets); `flags` and `images` had checks older than R.3 and R.5
+(brought up to date; they pass); `desktops` and `systemd` were cut off by the
+run's 50 minutes, GNOME's install not answering. `app` was not checked: it
+takes a picture of its window, which needs the Mac's display awake, and the
+display was asleep.
 
 Rule from the brief: no milestone starts until the previous one's exit test
 passes.
@@ -266,8 +274,8 @@ built from source.
 |---|---|---|---|---|
 | R.2 | Ports forwarded by themselves: a program in an environment that starts listening is reachable on the Mac's `localhost` without `-p`, as in VS Code and OrbStack. The published-port path (`os-linoxs/hostport.c`) exists; what is missing is noticing new listeners | Claude | | done 22 Dec 2026: init watches `/proc/net/tcp*`, the keeper has `linoxs-net` forward each to the Mac's 127.0.0.1 at run time; loopback-only listeners relayed; environments only (decision 0008) |
 | R.3 | User-defined networks: `network create`, `--network NAME`, containers that reach each other by name, what Compose files need. On its own it does not run them: `docker compose` speaks Docker's API, which linoxs has not (that stays in an environment with Docker) | Claude | | done 22 Dec 2026: decision 0020; `tools/net/network-test.py`, 25 checks |
-| R.4 | x86-64 images: Rosetta for Linux needs Apple's Virtualization framework, which linoxs does not use. Try FEX-Emu, an x86-64 emulator that is an ordinary arm64 Linux program, in an environment. A spike first | Claude | | idea |
+| R.4 | x86-64 images: Rosetta for Linux needs Apple's Virtualization framework, which linoxs does not use. Try FEX-Emu, an x86-64 emulator that is an ordinary arm64 Linux program, in an environment. A spike first. 22 Dec 2026: FEX's README names no page size, but Asahi Linux runs it in a microVM (muvm) to have 4 KiB pages, and programs here have 16 KiB (M5); installing it downloads from its PPA and an x86-64 RootFS, outside the owner's docker.io permission: asked | Claude | owner: the downloads | waits |
 | R.5 | Start at login and `--restart`: a small launchd agent that starts chosen environments when the user logs in, and restarts containers that end | Claude | | done 22 Dec 2026: `--restart` with docker's four policies and waits (`cli/restart.c`), also `update --restart` and for environments; `linoxs autostart on` (launchd agent); `tools/restart-test.py`, 18 checks (decision 0012) |
 | R.6 | Recording sound: the microphone, after macOS asks (parked in G.9) | Claude | | parked |
 | R.7 | Desktop VS Code over Remote-SSH, tried by hand (D.2; not installed on this Mac) | owner | VS Code | to do |
-| R.8 | Compose files without Docker, one machine for each project: linoxs reads `compose.yaml` and starts one kernel; each service has its image's own disk, its own process and network namespaces, and reaches the others by name over a bridge inside that kernel (`/etc/hosts`). Published ports through the usual path; `ps`, `logs` and `exec` show each service. Separate network namespaces, not a pod's one, because many Compose files have two services on the same port; a pod mode could be an option. Networks between machines (R.3) stay, for services or containers in machines of their own | Claude | | idea |
+| R.8 | Compose files without Docker, one machine for each project: linoxs reads `compose.yaml` and starts one kernel; each service has its image's own disk, its own process and network namespaces, and reaches the others by name over a bridge inside that kernel (`/etc/hosts`). Published ports through the usual path; `ps`, `logs` and `exec` show each service. Separate network namespaces, not a pod's one, because many Compose files have two services on the same port; a pod mode could be an option. Networks between machines (R.3) stay, for services or containers in machines of their own. 22 Dec 2026: with R.3 done, a simpler way is open: one machine for each service, on a network of the project's, through the container code there is; more memory, less new code. Which one is the owner's choice | Claude | | done 22 Dec 2026, one machine for each project (the owner's choice): `linoxs compose`, decision 0021; `tools/compose/compose-test.py`, 15 checks. Three services: one machine 192 MiB against 286 MiB for three |

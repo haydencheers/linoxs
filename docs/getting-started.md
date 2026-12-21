@@ -13,7 +13,13 @@ longest.
 | Apple `container` | [github.com/apple/container](https://github.com/apple/container/releases), the signed `.pkg`. The kernel and the Linux side of linoxs are built in Debian 13 containers with it. Not needed to run linoxs |
 | Disk | About 25 GB while building (the kernel's objects and the build images); about 4 GB afterwards, plus your images and environments |
 
-Optional, with Homebrew:
+Needed, with Homebrew ([brew.sh](https://brew.sh)):
+
+```sh
+brew install libyaml       # reading compose.yaml (linoxs compose); linked in, so only for building
+```
+
+Optional:
 
 ```sh
 brew install libslirp      # networking: without it Linux programs have no network

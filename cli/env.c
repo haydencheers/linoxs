@@ -904,6 +904,12 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		setsockopt(c->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 		flush_some(c->fd, &c->out);
 	}
+	/* --restart: a container whose program ended, an environment
+	 * whose machine went without being asked to */
+	if (ready)
+		restart_after(name, is_container(name), mainp.st.status,
+			      mainp.st.finished && mainp.st.started ? mainp.st.finished - mainp.st.started : 0,
+			      stopping && !(mainp.id && !mainp.running));
 	exit(0);
 }
 
@@ -1946,6 +1952,8 @@ void settle_options(struct opts *o)
 		o->cpu_quota = o->cpu_period = NULL;
 	}
 	cpu_count(o->cpus);		/* or fail */
+	if (o->rm && restart_policy(o->restart, NULL) != RESTART_NO)
+		fail("Conflicting options: --restart and --rm");
 	read_labels(o);
 	volumes_from(o);
 	o->label_files.n = o->vols_from.n = 0;
@@ -2030,6 +2038,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		save(f, "--stop-signal", o->stop_signal);
 	if (o->stop_timeout)
 		save(f, "--stop-timeout", o->stop_timeout);
+	if (o->restart && restart_policy(o->restart, NULL) != RESTART_NO)
+		save(f, "--restart", o->restart);
 	for (int i = 0; i < o->set.n; i++) {
 		char *opt = xasprintf("--%s", o->set.v[i]), *v = strchr(opt, '=');
 
@@ -2121,6 +2131,7 @@ void env_start_keep(const char *name, int nopts, char **optv)
 	parse(&given, nopts, optv);
 	saved_options(name, &o);
 	parse(&o, nopts, optv);
+	stopped_by_hand(name, 0);
 	int s = reach(name, &o, &started);
 	if (!started && (given.vols.n || given.systemd || given.ports.n || given.mem || given.cpus || given.no_net))
 		fail("%s is already running: linoxs stop %s first", name, name);
@@ -2143,8 +2154,10 @@ int env_stop_one(const char *name, uint32_t grace, struct ses_stop how)
 {
 	struct buf b = { 0 };
 	char c[256];
-	int started, s = reach(name, NULL, &started);
+	int started, s;
 
+	stopped_by_hand(name, 1);	/* --restart: not again by itself */
+	s = reach(name, NULL, &started);
 	if (s < 0)
 		return -1;
 	/* Ours from before it goes: with --rm the name is gone after it. */

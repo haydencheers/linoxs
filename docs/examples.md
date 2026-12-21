@@ -56,6 +56,8 @@ linoxs logs -f web
 linoxs exec -it web sh
 linoxs top web; linoxs stats --no-stream; linoxs port web
 linoxs stop web; linoxs start web; linoxs restart web
+linoxs run -d --name db --restart unless-stopped postgres:17   # again when it ends
+linoxs autostart on                              # and when you log in
 linoxs pause web; linoxs unpause web             # the whole machine is held: no CPU used
 linoxs update -m 1G --cpus 2 web                 # from its next start
 linoxs rename web site                           # while it is stopped

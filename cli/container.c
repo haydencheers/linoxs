@@ -277,6 +277,7 @@ static int start_quiet(const char *name)
 
 	saved_options(name, &o);
 	build_request(name, &o, o.tty, 0, NULL, &req);
+	stopped_by_hand(name, 0);
 	while (1) {
 		int s = reach(name, &o, &started), any = 0;
 
@@ -568,6 +569,7 @@ static int kill_(int argc, char **argv)
 			continue;
 		}
 		int l = watch_end(name);
+		stopped_by_hand(name, 1);	/* --restart: not again by itself, as docker's */
 		put_frame(&b, 0, S_SIGNAL, (uint32_t)n, NULL, 0);
 		send_all(s, &b);
 		if (n == 9) {		/* as docker: it has ended when we return */
@@ -810,6 +812,8 @@ static const char *status_text(const struct con *c)
 	}
 	if (*w == 'c')
 		return "Created";
+	if (restart_waiting(c->name))		/* --restart */
+		return xasprintf("Restarting (%d) %s ago", c->st.status, span(wall_ms() - c->st.finished));
 	if (!c->st.finished)		/* linoxs or the Mac went down with it */
 		return "Exited (255)";
 	return xasprintf("Exited (%d) %s ago", c->st.status, span(wall_ms() - c->st.finished));

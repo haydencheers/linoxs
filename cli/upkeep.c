@@ -164,20 +164,22 @@ static void change_volumes(const char *name, const struct list *gone, const stru
 
 int container_update(int argc, char **argv)
 {
-	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL;
+	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL, *restart = NULL;
 	struct list vols = { 0 }, gone = { 0 }, vabs = { 0 };
 	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 },
 		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 },
-		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { 0 } };
-	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] NAME...";
+		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { "restart", 0, 0, &restart, 0 }, { 0 } };
+	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] [--restart POLICY] NAME...";
 	struct list w = word_options(argc, argv, t, use), found = { 0 };
 
 	if (cpus && (quota || period))
 		fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
 	if (quota || period)
 		cpus = cpus_of(quota, period);
-	if (!w.n || (!mem && !cpus && !vols.n && !gone.n))
+	if (!w.n || (!mem && !cpus && !vols.n && !gone.n && !restart))
 		fail("usage: linoxs %s", use);
+	if (restart)
+		restart_policy(restart, NULL);	/* or fail */
 	if (mem && size_option(mem, 0) < 64 << 20)
 		fail("--memory %s: at least 64m", mem);
 	fail_status = 125;		/* as docker's, for a word it cannot read */
@@ -192,10 +194,17 @@ int container_update(int argc, char **argv)
 		/* Of two, the later counts. */
 		FILE *f = fopen(file_of(found.v[i], "options"), "a");
 		if (!f || (mem && fprintf(f, "-m\n%s\n", mem) < 0) ||
-		    (cpus && fprintf(f, "--cpus\n%s\n", cpus) < 0) || fclose(f))
+		    (cpus && fprintf(f, "--cpus\n%s\n", cpus) < 0) ||
+		    (restart && fprintf(f, "--restart\n%s\n", restart) < 0) || fclose(f))
 			fail("%s: %s", found.v[i], strerror(errno));
+		if (restart) {
+			struct opts o = { 0 };
+			saved_options(found.v[i], &o);
+			if (o.rm && restart_policy(restart, NULL) != RESTART_NO)
+				fail("%s was made with --rm: it cannot have --restart", found.v[i]);
+		}
 		puts(w.v[i]);
-		if (is_up(found.v[i]))
+		if (is_up(found.v[i]) && (mem || cpus || vols.n || gone.n))
 			fprintf(stderr, "linoxs: %s is running: from its next start\n", found.v[i]);
 	}
 	return 0;

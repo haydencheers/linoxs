@@ -54,4 +54,16 @@ docker's, and the time it was made; its presence marks a container), `state`,
 - `exec` follows docker exactly: no input without `-i`, no terminal without
   `-t`. `run` goes on giving both when linoxs has them.
 - One client at a time can be attached.
-- No restart policies: there is no daemon, and nothing starts with the Mac.
+- Restart policies (22 Dec 2026, plan R.5) without a daemon: when the main
+  program ends, the keeper leaves a small process behind that waits as
+  docker does (100 ms, doubled each time up to a minute, 100 ms again after
+  10 s of running) and runs `linoxs start`. `stop` and `kill` leave a file
+  `stopped` that stops it; a start by hand removes it and counts afresh
+  (`restarts`). What docker does when its daemon starts, linoxs does at login
+  once `linoxs autostart on` has put a launchd agent in
+  `~/Library/LaunchAgents` (`always`, and `unless-stopped` unless stopped).
+  For an environment, which has no main program, `always` and
+  `unless-stopped` mean: started at login and kept running, and started again
+  if its machine went without being asked. `cli/restart.c`;
+  `tools/restart-test.py`. The agent names the `linoxs` that wrote it: after
+  moving linoxs, `linoxs autostart on` again.

@@ -402,7 +402,7 @@ static struct js *container(const char *w)
 	if (con)
 		js_set(c, "LogPath", js_str(file_of(name, "output")));
 	js_set(c, "Name", js_str(xasprintf("/%s", name)));
-	js_set(c, "RestartCount", js_num(0));
+	js_set(c, "RestartCount", js_num(restart_count(name)));
 	js_set(c, "Platform", js_str("linux"));
 
 	struct list binds = { 0 };
@@ -432,8 +432,9 @@ static struct js *container(const char *w)
 	js_set(h, "NetworkMode", js_str(o.no_net ? "none" : "bridge"));
 	js_set(h, "PortBindings", asked);
 	x = js_obj();
-	js_set(x, "Name", js_str("no"));
-	js_set(x, "MaximumRetryCount", js_num(0));
+	int max = 0, policy = restart_policy(o.restart, &max);
+	js_set(x, "Name", js_str(restart_name(policy)));
+	js_set(x, "MaximumRetryCount", js_num(max));
 	js_set(h, "RestartPolicy", x);
 	js_set(h, "AutoRemove", js_bool(o.rm));
 	js_set(h, "CapAdd", settings(&o, "cap-add"));

@@ -80,7 +80,9 @@ static const char *usage_text =
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
 	"              pause, unpause, stats        (linoxs stats shows all that run)\n"
-	"       linoxs update [-m SIZE] [--cpus N] NAME...   from its next start\n"
+	"       linoxs update [-m SIZE] [--cpus N] [--restart POLICY] NAME...\n"
+	"       linoxs autostart on|off  start those with --restart always or\n"
+	"                                unless-stopped when you log in\n"
 	"       linoxs system df         what takes room on the Mac\n"
 	"       linoxs system prune, image prune, volume prune   delete what nothing uses\n"
 	"       linoxs tag IMAGE NAME    another name for an image\n"
@@ -862,7 +864,7 @@ int main(int argc, char **argv)
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
-		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "ls", env_ls },
+		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
 	};

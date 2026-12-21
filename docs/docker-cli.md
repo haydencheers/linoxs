@@ -133,7 +133,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--pull` | differs | `missing`; others are refused |
 | `--quiet` | differs | Ignored: the progress lines stay |
 | `--read-only` | same | |
-| `--restart` | differs | `no`; others are refused |
+| `--restart` | same | `no`, `on-failure[:N]`, `always`, `unless-stopped`, with docker's waits; at login with `linoxs autostart on` (a launchd agent) in place of the daemon's start |
 | `--rm` | same | Also if the container is killed or cannot start. Refused for an environment |
 | `--runtime` | no | |
 | `--security-opt` | differs | `no-new-privileges`; turning seccomp, AppArmor or SELinux off is accepted, as there is none; a seccomp profile is refused |
@@ -174,7 +174,7 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `inspect` | `--format`, `--type` (`container`, `image`, `volume`) | `--size` | |
 | `cp` | `--archive`, `--follow-link`, `--quiet` | | |
 | `stats` | `--all`, `--format`, `--no-stream`, `--no-trunc` | | |
-| `update` | `--cpu-period`, `--cpu-quota`, `--cpus`, `--memory` | | `--blkio-weight`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--memory-reservation`, `--memory-swap`, `--pids-limit`, `--restart` |
+| `update` | `--cpu-period`, `--cpu-quota`, `--cpus`, `--memory`, `--restart` | | `--blkio-weight`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--memory-reservation`, `--memory-swap`, `--pids-limit` |
 | `image prune` | `--all`, `--force` | `--filter` | |
 | `volume prune` | `--all`, `--force` | `--filter` | |
 | `system df` | | `--format`, `--verbose` | |

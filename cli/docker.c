@@ -127,8 +127,8 @@ static void set(struct opts *o, int k, const char *v)
 			fail("--pull %s: use linoxs pull IMAGE to fetch an image again", v);
 		break;
 	case O_RESTART:
-		if (strcmp(v, "no"))
-			fail("--restart %s: linoxs does not restart programs", v);
+		restart_policy(v, NULL);	/* or fail */
+		o->restart = v;
 		break;
 	case O_SETTING:
 		setting(o, strcmp(table[k].name, "dns-opt") ? table[k].name : "dns-option", v);

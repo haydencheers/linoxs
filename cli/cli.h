@@ -32,6 +32,7 @@ struct opts {
 	int publish_all;	/* -P */
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
+	const char *restart;	/* --restart (restart.c) */
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */
@@ -118,6 +119,16 @@ long long size_option(const char *s, long long min);	/* "100G" */
 void prepare_disk(const char *mode, const char *disk);
 /* The environments whose saved options name this volume: "a, b", or "" */
 const char *volume_users(const char *volume);
+
+/* restart.c: --restart, and starting at login */
+enum { RESTART_NO, RESTART_ON_FAILURE, RESTART_ALWAYS, RESTART_UNLESS_STOPPED };
+int restart_policy(const char *v, int *max);	/* or fail */
+const char *restart_name(int policy);
+int restart_count(const char *name);
+int restart_waiting(const char *name);
+void stopped_by_hand(const char *name, int on);
+void restart_after(const char *name, int container, int status, long long ran, int asked);
+int autostart(int argc, char **argv);
 
 /* container.c: docker's words (decision 0012) */
 int signal_number(const char *s);	/* Linux's; or fail */

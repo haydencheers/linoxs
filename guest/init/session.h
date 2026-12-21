@@ -64,6 +64,8 @@ enum {
 	S_PAUSE,	/* client -> keeper, and back when done. arg: 1, or 0: go on */
 	S_LINK,		/* init -> client, if SES_LINKS. Payload: a link that a
 			 * program wants opened */
+	S_SOUND,	/* init -> keeper, id 0: samples to play, 48 kHz, two
+			 * channels, 32-bit float (decision 0018) */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */

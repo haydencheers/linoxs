@@ -41,7 +41,7 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 # The CLI: a separate program that links nothing from the host or kernel.
 $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -Wall -Wextra -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) -lz -o $@
+	$(CC) -O2 -g -Wall -Wextra -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) -lz -framework AudioToolbox -o $@
 
 # The image store (decision 0007): a separate program, system frameworks only.
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift

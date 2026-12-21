@@ -1,7 +1,9 @@
 # 0018: Sound
 
-Status: proposed, 20 Dec 2026 (plan G.9). The Linux half is tried (below); the
-Mac half is not built. Claims marked [I] are from memory and not yet checked.
+Status: playing is built, 21 Dec 2026 (plan G.9): `guest/init/sessions.c`
+(`make_sound`, `read_sound`), `cli/sound.c`, test `tools/env/sound-test.py`.
+Not yet: recording, starting PipeWire by itself, hearing it on the real
+speakers. Claims marked [I] are from memory and not yet checked.
 
 ## The question
 
@@ -61,6 +63,25 @@ no D-Bus): with only the configuration above, PulseAudio's `pactl` sees
 of a 2 s tone of 440 Hz at half volume took 2.1 s, and what came out of the
 pipe was that tone: 439 Hz counted, peak 0.500, 32-bit float, two channels.
 So nothing in the kernel or in process 1 is needed for this half.
+
+## Built: playing
+
+- Process 1 makes `/dev/linoxs/sound-out` when it starts, and writes
+  `/etc/pipewire/pipewire.conf.d/50-linoxs.conf` in the environment at each
+  session once `/usr/bin/pipewire` is there (so also after `apt-get install`
+  in a running environment), unless it is there already. It reads the pipe and
+  sends `S_SOUND` frames to the keeper.
+- The keeper (`cli/sound.c`) plays them with an `AudioQueue`: four buffers of
+  10 ms, a ring of at most 200 ms in front (beyond it the oldest is dropped),
+  started by the first sound, paused after 2 s without.
+- **Measured** (test mode, `LINOXS_SOUND`): the tone of 2 s, 440 Hz, half
+  volume arrives exactly: 2.000 s, 439.5 Hz counted, peak 0.500, no step
+  between samples larger than a clean sine's.
+- **Not measured:** sound on the real speakers. The Core Audio path was run
+  with a silent tone only (no error, the environment idle afterwards); no one
+  has listened yet.
+- PipeWire is not started by linoxs yet: the test starts `pipewire`,
+  `wireplumber` and `pipewire-pulse` itself.
 
 ## Questions left
 

@@ -502,6 +502,10 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			char *p;
 			while (get_frame(&in, at, &f, &p) > 0) {
 				at += sizeof(f) + f.len;
+				if (f.type == S_SOUND) {
+					sound_play(p, f.len);
+					continue;
+				}
 				struct client *c = client_of(f.id);
 				if (f.type == S_READY) {
 					ready = 1;

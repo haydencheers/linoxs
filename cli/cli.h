@@ -49,6 +49,7 @@ void read_args(const char *path, struct list *l);
 const char *exe_dir(void);
 char *image_dir(const char *image);
 extern const char *detach_with;	/* --detach-keys (env.c) */
+void sound_play(const char *p, size_t n);	/* sound.c */
 void settle_options(struct opts *o);		/* env.c */
 void check_detach_keys(const char *keys);
 const char *cpus_of(const char *quota, const char *period);	/* docker's older way */

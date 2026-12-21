@@ -170,12 +170,71 @@ static void read_links(void)
 		n = 0;
 }
 
+/*
+ * Sound (decision 0018): PipeWire's pipe sink writes what is played to a pipe
+ * that we read, and the keeper plays it on the Mac. The setting for PipeWire
+ * goes where it looks, once it is installed; a session may install it.
+ */
+#define SOUND_CONF "/etc/pipewire/pipewire.conf.d/50-linoxs.conf"
+static int sound_fd = -1;
+
+static void make_sound(void)
+{
+	static const char conf[] =
+		"# linoxs: what Linux plays goes to the Mac (decision 0018). Made by linoxs;\n"
+		"# remove it, and linoxs makes it again.\n"
+		"context.modules = [\n"
+		"  { name = libpipewire-module-pipe-tunnel\n"
+		"    args = { tunnel.mode = sink pipe.filename = \"" LINKS "/sound-out\"\n"
+		"      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
+		"      node.name = linoxs-mac node.description = \"The Mac\" priority.session = 2000 } } ]\n";
+
+	if (sound_fd < 0) {
+		mkdir(LINKS, 0755);
+		chmod(LINKS, 0755);
+		if (mkfifo(LINKS "/sound-out", 0622) && errno != EEXIST)
+			return;
+		chmod(LINKS "/sound-out", 0622);
+		sound_fd = open(LINKS "/sound-out", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	}
+	/* The environment's files: under /newroot while it is being set up */
+	const char *r = access("/newroot/usr", F_OK) ? "" : "/newroot";
+	char path[128];
+	snprintf(path, sizeof(path), "%s/usr/bin/pipewire", r);
+	if (sound_fd < 0 || access(path, X_OK))
+		return;
+	snprintf(path, sizeof(path), "%s" SOUND_CONF, r);
+	if (!access(path, F_OK))
+		return;
+	snprintf(path, sizeof(path), "%s/etc/pipewire", r);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/etc/pipewire/pipewire.conf.d", r);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s" SOUND_CONF, r);
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (fd >= 0) {
+		if (write(fd, conf, sizeof(conf) - 1) < 0)
+			unlink(path);
+		close(fd);
+	}
+}
+
+static void read_sound(void)
+{
+	static char b[SES_CHUNK];
+	ssize_t r;
+
+	while ((r = read(sound_fd, b, sizeof(b))) > 0)
+		send_frame(0, S_SOUND, 0, b, (uint32_t)r);
+}
+
 static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 {
 	char **argv = NULL, **env = NULL, *user = "", *cwd = "", *person = NULL;
 	int na = 0, ne = 0, slot, rep[2] = { -1, -1 }, hold[2] = { -1, -1 }, theirs[3] = { -1, -1, -1 }, ours[3] = { -1, -1, -1 };
 	const char *why = NULL;
 
+	make_sound();
 	env = push(env, &ne, NULL);
 	ne = 0;
 	if (!len || p[len - 1])
@@ -532,7 +591,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[3 + 4 * MAX_SESSIONS];
+	static struct pollfd pf[4 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound */
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -562,6 +621,7 @@ void serve_sessions(void)
 		}
 		if (!told && sysd.state != SYSD_STARTING) {
 			told = 1;
+			make_sound();
 			send_frame(0, S_READY, 0, NULL, 0);
 		}
 
@@ -584,6 +644,8 @@ void serve_sessions(void)
 			pf[n++] = (struct pollfd){ .fd = sysd.notify, .events = POLLIN };
 		if (links_fd >= 0)
 			pf[n++] = (struct pollfd){ .fd = links_fd, .events = POLLIN };
+		if (sound_fd >= 0)
+			pf[n++] = (struct pollfd){ .fd = sound_fd, .events = POLLIN };
 		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
 		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
 			shut_down(0);
@@ -621,6 +683,8 @@ void serve_sessions(void)
 		reap();
 		if (links_fd >= 0)	/* now: before a client hears of an end */
 			read_links();
+		if (sound_fd >= 0)
+			read_sound();
 		for (int i = 0; i < MAX_SESSIONS; i++) {
 			struct session *s = ses[i];
 			if (!s)

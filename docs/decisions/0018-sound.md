@@ -2,8 +2,8 @@
 
 Status: playing is built, 21 Dec 2026 (plan G.9): `guest/init/sessions.c`
 (`make_sound`, `read_sound`), `cli/sound.c`, test `tools/env/sound-test.py`.
-Not yet: recording, starting PipeWire by itself, hearing it on the real
-speakers. Claims marked [I] are from memory and not yet checked.
+Heard on the real speakers by the owner, 21 Dec 2026. PipeWire starts by itself.
+Not yet: recording. Claims marked [I] are from memory and not yet checked.
 
 ## The question
 
@@ -77,11 +77,27 @@ So nothing in the kernel or in process 1 is needed for this half.
 - **Measured** (test mode, `LINOXS_SOUND`): the tone of 2 s, 440 Hz, half
   volume arrives exactly: 2.000 s, 439.5 Hz counted, peak 0.500, no step
   between samples larger than a clean sine's.
-- **Not measured:** sound on the real speakers. The Core Audio path was run
-  with a silent tone only (no error, the environment idle afterwards); no one
-  has listened yet.
-- PipeWire is not started by linoxs yet: the test starts `pipewire`,
-  `wireplumber` and `pipewire-pulse` itself.
+- **Heard:** the owner played the tone with `linoxs run` and heard it on the
+  Mac (21 Dec 2026). Nothing about its quality was measured on the speakers.
+
+## Built: PipeWire starts by itself
+
+- **Without systemd** nothing would start it, so process 1 does, at the first
+  session after it is installed: `pipewire`, `wireplumber`, `pipewire-pulse`,
+  in `/run/linoxs-sound`, open to all users of the environment. It waits up to
+  2 s for each socket, and starts again any that has ended. Each session gets
+  `PULSE_SERVER` and `PIPEWIRE_RUNTIME_DIR`, unless it sets them itself.
+- **With systemd** each user's own systemd starts PipeWire as the distribution
+  means it to; ours is started inside systemd's namespaces, and only root's
+  sessions are pointed to it, because Debian's units do not run for root
+  (`ConditionUser=!root`).
+- The pipe is open to all for reading and writing (0666): PipeWire opens it
+  both ways, and with 0622 a user's own PipeWire could not start.
+- **Limit:** two PipeWires that play at the same moment (root's and a user's
+  under systemd) both write to the one pipe, and the sound is spoilt.
+- **Tested** (`tools/env/sound-test.py`, three rounds, all pass): in an
+  environment with and one without systemd, as root and as an ordinary user,
+  the tone arrives sample for sample.
 
 ## Questions left
 

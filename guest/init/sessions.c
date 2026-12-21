@@ -192,9 +192,10 @@ static void make_sound(void)
 	if (sound_fd < 0) {
 		mkdir(LINKS, 0755);
 		chmod(LINKS, 0755);
-		if (mkfifo(LINKS "/sound-out", 0622) && errno != EEXIST)
+		/* PipeWire opens it to read and write; all may play */
+		if (mkfifo(LINKS "/sound-out", 0666) && errno != EEXIST)
 			return;
-		chmod(LINKS "/sound-out", 0622);
+		chmod(LINKS "/sound-out", 0666);
 		sound_fd = open(LINKS "/sound-out", O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	}
 	/* The environment's files: under /newroot while it is being set up */
@@ -217,6 +218,102 @@ static void make_sound(void)
 			unlink(path);
 		close(fd);
 	}
+}
+
+/*
+ * Without systemd, nothing starts PipeWire: we do, once it is installed, one for
+ * the whole environment and open to all its users, and each session is told
+ * where it is. With systemd, each user's own systemd starts one, as the
+ * distribution means it to, but not for root (ConditionUser=!root in its
+ * units): there ours is for root's sessions only. The setting above is the
+ * same for all. Two that play at once both write to the pipe, and the sound
+ * is spoilt: one PipeWire for each environment would need the users' own
+ * switched off.
+ */
+#define SOUND_RUN "/run/linoxs-sound"
+static pid_t sound_pids[3];
+
+static void sound_ended(pid_t p)
+{
+	for (int i = 0; i < 3; i++)
+		if (sound_pids[i] == p)
+			sound_pids[i] = 0;
+}
+
+static void wait_for(const char *path)
+{
+	for (int i = 0; i < 200 && access(path, F_OK); i++)
+		usleep(10000);
+}
+
+static void start_sound(void)
+{
+	static const char *const prog[3] = { "/usr/bin/pipewire", "/usr/bin/wireplumber", "/usr/bin/pipewire-pulse" };
+	static const char *const ready[3] = { SOUND_RUN "/pipewire-0", NULL, SOUND_RUN "/pulse/native" };
+
+	/* With systemd we are not process 1 and see the environment at /newroot */
+	const char *r = access("/newroot/usr", F_OK) ? "" : "/newroot";
+	char path[128];
+
+	if (sound_fd < 0)
+		return;
+	for (int i = 0; i < 3; i++) {
+		snprintf(path, sizeof(path), "%s%s", r, prog[i]);
+		if (access(path, X_OK))
+			return;
+	}
+	for (int i = 0; i < 3; i++) {
+		if (sound_pids[i] > 0)
+			continue;
+		pid_t p = systemd_fork();
+		if (!p) {
+			sigset_t none;
+			sigemptyset(&none);
+			sigprocmask(SIG_SETMASK, &none, NULL);
+			signal(SIGPIPE, SIG_DFL);
+			/* systemd's /run is its own: we see it only from inside */
+			if (sysd.state == SYSD_UP ? systemd_enter() : *r && (chroot(r) || chdir("/")))
+				_exit(127);
+			mkdir(SOUND_RUN, 0755);
+			setsid();
+			umask(0);		/* its sockets are for all */
+			int null = open("/dev/null", O_RDWR);
+			dup2(null, 0);
+			dup2(null, 1);
+			dup2(null, 2);
+			for (int k = 3; k < 1024; k++)
+				close(k);
+			char *env[] = { "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+					"HOME=/root", "XDG_RUNTIME_DIR=" SOUND_RUN, "PIPEWIRE_RUNTIME_DIR=" SOUND_RUN, NULL };
+			execve(prog[i], (char *[]){ (char *)prog[i], NULL }, env);
+			_exit(127);
+		}
+		sound_pids[i] = p;
+		if (p > 0 && ready[i]) {
+			snprintf(path, sizeof(path), "/proc/%d/root%s", (int)p, ready[i]);
+			wait_for(path);
+		}
+	}
+	if (sound_pids[0] > 0) {
+		snprintf(path, sizeof(path), "/proc/%d/root" SOUND_RUN "/pulse", (int)sound_pids[0]);
+		chmod(path, 0755);
+	}
+}
+
+static char **sound_env(char **env, int *ne, const char *user)
+{
+	int set = 0, root = !*user || !strcmp(user, "0") || !strcmp(user, "root") ||
+		!strncmp(user, "0:", 2) || !strncmp(user, "root:", 5);
+
+	if (sound_pids[0] <= 0 || sound_pids[2] <= 0 || (sysd.state == SYSD_UP && !root))
+		return env;
+	for (int i = 0; i < *ne; i++)
+		set |= !strncmp(env[i], "PULSE_SERVER=", 13) || !strncmp(env[i], "PIPEWIRE_RUNTIME_DIR=", 21);
+	if (!set) {
+		env = push(env, ne, "PULSE_SERVER=unix:" SOUND_RUN "/pulse/native");
+		env = push(env, ne, "PIPEWIRE_RUNTIME_DIR=" SOUND_RUN);
+	}
+	return env;
 }
 
 static void read_sound(void)
@@ -281,6 +378,10 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		ours[i] = pp[i ? 0 : 1];
 	}
 
+	if (!why) {
+		start_sound();
+		env = sound_env(env, &ne, user);
+	}
 	if (!why && (flags & SES_LINKS)) {
 		int set = 0;
 		make_links();
@@ -426,6 +527,7 @@ static void reap(void)
 	pid_t p;
 
 	while ((p = waitpid(-1, &st, WNOHANG)) > 0) {
+		sound_ended(p);
 		if (p == sysd.pid) {
 			int was = sysd.state;
 

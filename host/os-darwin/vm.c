@@ -115,6 +115,7 @@ static struct vcpu vcpus[LINOXS_MAX_CPUS];
 /* Plan P.8 spike (end of file) */
 static int queue_mode;
 static int runners_busy(int cpu);
+static void q_counts(void);
 struct runner;
 static void runner_start(int cpu);
 static int queue_run(struct vcpu *c, int id, struct uml_pt_regs *regs);
@@ -420,8 +421,11 @@ int os_vm_init(int phys_fd, unsigned long long phys_size)
 	if (vm.inited)
 		return 0;
 	queue_mode = getenv("LINOXS_QUEUE") && !strcmp(getenv("LINOXS_QUEUE"), "1");
-	if (queue_mode)
+	if (queue_mode) {
 		os_info_str("linoxs: system calls through a queue (plan P.8 spike)\n");
+		if (getenv("LINOXS_QUEUE_COUNTS"))
+			atexit(q_counts);
+	}
 	if (phys_size & (16384 - 1))
 		return -LINUX_EINVAL;
 
@@ -1134,6 +1138,13 @@ struct runner {
 };
 
 static struct runner runners[LINOXS_MAX_CPUS];
+static _Atomic uint64_t q_taken, q_parked, q_regs;	/* counts, shown at exit */
+
+static void q_counts(void)
+{
+	dprintf(2, "linoxs queue: %llu calls taken, %llu stopped on the way, %llu lines registered\n",
+		(unsigned long long)q_taken, (unsigned long long)q_parked, (unsigned long long)q_regs);
+}
 static struct qtask qtasks[QTASKS];
 
 static struct uml_pt_regs *regs_new(void)
@@ -1257,6 +1268,7 @@ static void park(struct vcpu *c, struct runner *r)
 	regs_copy(t->real, r->regs);
 	t->parked = 1;
 	r->cur = NULL;
+	atomic_fetch_add_explicit(&q_parked, 1, memory_order_relaxed);
 	atomic_store_explicit(&c->in_guest, 0, memory_order_release);
 }
 
@@ -1266,6 +1278,7 @@ static int q_allowed(uint64_t nr)
 	case 63: case 64: case 65: case 66: case 67: case 68:	/* read, write, readv, writev, pread64, pwrite64 */
 	case 172: case 173: case 178:				/* getpid, getppid, gettid */
 	case 206: case 207: case 211: case 212:			/* sendto, recvfrom, sendmsg, recvmsg */
+	case 22: case 71:					/* epoll_pwait, sendfile */
 		return 1;
 	}
 	return 0;
@@ -1308,6 +1321,7 @@ static int64_t q_register(int id, const struct uml_pt_regs *owner, uint64_t va)
 	t->va = va;
 	t->gen = atomic_load(&as_get(id)->gen);
 	t->line = l;
+	atomic_fetch_add_explicit(&q_regs, 1, memory_order_relaxed);
 	return 0;
 }
 
@@ -1395,6 +1409,7 @@ wait:
 					atomic_store(&l->state, Q_DONE);
 					continue;
 				}
+				atomic_fetch_add_explicit(&q_taken, 1, memory_order_relaxed);
 				r->cur = mine;
 				mine->inflight = 1;
 				mine->parked = 0;

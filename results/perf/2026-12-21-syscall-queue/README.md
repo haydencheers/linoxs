@@ -34,3 +34,33 @@ thread after each call.
 **What it does not show yet.** Stage 3: Redis and nginx through a changed C
 library or `LD_PRELOAD`, requests per second and CPU, against giving nginx
 another worker. Until then these are figures for one program in a loop.
+
+# Stage 3: Redis and nginx
+
+**Method.** `python3 -I tools/syscalls/qservers.py 3` (3 rounds, the
+configurations alternating within each round), `linoxs-perf:1` (Debian 13),
+4 CPUs, 4 GB. Server and load generator (`redis-benchmark -c 20`, `wrk -t1
+-c32 -d5s`) run in the same VM. The server gets `tools/syscalls/qpreload.c` by
+`LD_PRELOAD`: its `read`, `write`, `readv`, `writev`, `send*`, `recv*` (and
+with "epoll" also `epoll_wait`) go through the queue. The load generator does
+not. CPU is user+sys of the whole VM process from `getrusage`, less a run of
+`true`, divided by the requests made. Mac: M4 Pro, macOS 26.7.3, a Time Machine
+backup running (about 15% of a core). Raw: `servers.txt`.
+
+| median of 3 | queue off | on, no preload | on, reads/writes queued | on, also epoll | off, nginx with 2 workers |
+|---|---|---|---|---|---|
+| Redis GET, req/s | 124,069 | 87,222 | 95,602 | 91,241 | |
+| Redis GET, 16 at a time, req/s | 1,895,735 | 1,316,656 | 1,325,381 | 1,325,381 | |
+| Redis, Mac CPU µs per request | 3.6 | 9.0 | 7.4 | 7.8 | |
+| nginx 1 KB, kept connection, req/s | 98,662 | 67,010 | 79,552 | 78,106 | 152,319 |
+| nginx 1 KB, new connection, req/s | 52,743 | 35,827 | 35,637 | 35,752 | 49,174 |
+| nginx, Mac CPU µs per request | 26.3 | 75.0 | 67.2 | 67.6 | 27.8 |
+
+**Reading.** With the queue mode on, everything is slower and uses about twice
+the CPU. The calls that go through the queue are faster, which wins back some
+of it (Redis 87k to 96k, nginx 67k to 80k), but never reaches "off". Two
+reasons, both measured in stage 1: every call that does not use the queue pays
+the hand-over between two threads (about 270 ns more), and that includes the
+load generator, the accept and close of each connection, and `sendfile`; and
+two threads spin for every program that runs. Giving nginx a second worker
+instead, with the queue off, gives 152k requests/s at the same CPU per request.

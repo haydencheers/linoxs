@@ -1,0 +1,79 @@
+round 1: redis queue off none: {'redis_set': 131319.77, 'redis_get': 127145.59, 'redis_get_pipelined': 1964636.5, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 8.50 s wall 4.6 s
+round 1: redis queue on none: {'redis_set': 100200.4, 'redis_get': 101368.47, 'redis_get_pipelined': 1488095.25, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 18.54 s wall 5.7 s
+round 1: redis queue on rw: {'redis_set': 106044.54, 'redis_get': 104547.83, 'redis_get_pipelined': 1507159.0, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 16.31 s wall 5.5 s
+round 1: redis queue on epoll: {'redis_set': 96061.48, 'redis_get': 100959.12, 'redis_get_pipelined': 1561280.25, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 17.16 s wall 5.7 s
+round 1: nginx queue off none: {'nginx_1k_keep': 98662.43, 'nginx_1k_close': 52743.15, 'nginx_page_ok': 1.0, 'requests': 766905.0} cpu 20.26 s wall 10.5 s
+round 1: nginx queue on none: {'nginx_1k_keep': 73070.29, 'nginx_1k_close': 38740.94, 'nginx_page_ok': 1.0, 'requests': 566391.0} cpu 39.46 s wall 10.5 s
+round 1: nginx queue on rw: {'nginx_1k_keep': 86215.67, 'nginx_1k_close': 39190.51, 'nginx_page_ok': 1.0, 'requests': 627080.0} cpu 39.04 s wall 10.3 s
+round 1: nginx queue on epoll: {'nginx_1k_keep': 78105.59, 'nginx_1k_close': 35771.78, 'nginx_page_ok': 1.0, 'requests': 569435.0} cpu 38.79 s wall 10.3 s
+round 1: nginx2 queue off none: {'nginx_1k_keep': 168316.7, 'nginx_1k_close': 48530.54, 'nginx_page_ok': 1.0, 'requests': 1084336.0} cpu 28.09 s wall 10.3 s
+round 2: redis queue off none: {'redis_set': 121802.68, 'redis_get': 124069.48, 'redis_get_pipelined': 1890359.25, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 8.84 s wall 4.7 s
+round 2: redis queue on none: {'redis_set': 87527.35, 'redis_get': 84033.61, 'redis_get_pipelined': 1240694.75, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 22.17 s wall 6.6 s
+round 2: redis queue on rw: {'redis_set': 91240.88, 'redis_get': 93370.68, 'redis_get_pipelined': 1289490.62, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 18.77 s wall 6.3 s
+round 2: redis queue on epoll: {'redis_set': 80775.45, 'redis_get': 83822.3, 'redis_get_pipelined': 1287001.25, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 20.60 s wall 6.8 s
+round 2: nginx queue off none: {'nginx_1k_keep': 95944.69, 'nginx_1k_close': 48580.03, 'nginx_page_ok': 1.0, 'requests': 732191.0} cpu 20.30 s wall 10.5 s
+round 2: nginx queue on none: {'nginx_1k_keep': 65298.0, 'nginx_1k_close': 32996.49, 'nginx_page_ok': 1.0, 'requests': 497999.0} cpu 39.61 s wall 10.4 s
+round 2: nginx queue on rw: {'nginx_1k_keep': 70653.6, 'nginx_1k_close': 33514.14, 'nginx_page_ok': 1.0, 'requests': 531241.0} cpu 39.51 s wall 10.5 s
+round 2: nginx queue on epoll: {'nginx_1k_keep': 71542.26, 'nginx_1k_close': 35192.46, 'nginx_page_ok': 1.0, 'requests': 540837.0} cpu 39.29 s wall 10.4 s
+round 2: nginx2 queue off none: {'nginx_1k_keep': 152319.42, 'nginx_1k_close': 49173.92, 'nginx_page_ok': 1.0, 'requests': 1022706.0} cpu 28.53 s wall 10.4 s
+round 3: redis queue off none: {'redis_set': 123685.84, 'redis_get': 124069.48, 'redis_get_pipelined': 1895734.75, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 8.78 s wall 4.7 s
+round 3: redis queue on none: {'redis_set': 86132.64, 'redis_get': 87221.98, 'redis_get_pipelined': 1316655.62, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 21.78 s wall 6.4 s
+round 3: redis queue on rw: {'redis_set': 93414.29, 'redis_get': 95602.3, 'redis_get_pipelined': 1325381.12, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 17.98 s wall 6.1 s
+round 3: redis queue on epoll: {'redis_set': 90785.29, 'redis_get': 91240.88, 'redis_get_pipelined': 1325381.12, 'redis_value_ok': 1.0, 'requests': 2400000.0} cpu 18.83 s wall 6.2 s
+round 3: nginx queue off none: {'nginx_1k_keep': 99641.99, 'nginx_1k_close': 53416.39, 'nginx_page_ok': 1.0, 'requests': 775256.0} cpu 20.35 s wall 10.4 s
+round 3: nginx queue on none: {'nginx_1k_keep': 67010.21, 'nginx_1k_close': 35827.04, 'nginx_page_ok': 1.0, 'requests': 520890.0} cpu 39.23 s wall 10.5 s
+round 3: nginx queue on rw: {'nginx_1k_keep': 79552.47, 'nginx_1k_close': 35636.5, 'nginx_page_ok': 1.0, 'requests': 587471.0} cpu 39.66 s wall 10.5 s
+round 3: nginx queue on epoll: {'nginx_1k_keep': 80900.12, 'nginx_1k_close': 35751.59, 'nginx_page_ok': 1.0, 'requests': 583322.0} cpu 38.99 s wall 10.4 s
+round 3: nginx2 queue off none: {'nginx_1k_keep': 151936.66, 'nginx_1k_close': 49742.34, 'nginx_page_ok': 1.0, 'requests': 1008456.0} cpu 28.20 s wall 10.3 s
+
+idle off               cpu_s                              0.12  (0.10 to 0.13, n=3)
+idle on                cpu_s                              0.18  (0.18 to 0.28, n=3)
+redis off none         redis_set                     123685.84  (121802.68 to 131319.77, n=3)
+redis off none         redis_get                     124069.48  (124069.48 to 127145.59, n=3)
+redis off none         redis_get_pipelined          1895734.75  (1890359.25 to 1964636.50, n=3)
+redis off none         cpu_us_per_request                 3.61  (3.50 to 3.64, n=3)
+redis off none         cpu_s                              8.78  (8.50 to 8.84, n=3)
+redis off none         wall_s                             4.69  (4.57 to 4.73, n=3)
+redis on none          redis_set                      87527.35  (86132.64 to 100200.40, n=3)
+redis on none          redis_get                      87221.98  (84033.61 to 101368.47, n=3)
+redis on none          redis_get_pipelined          1316655.62  (1240694.75 to 1488095.25, n=3)
+redis on none          cpu_us_per_request                 9.00  (7.61 to 9.14, n=3)
+redis on none          cpu_s                             21.78  (18.54 to 22.17, n=3)
+redis on none          wall_s                             6.45  (5.65 to 6.62, n=3)
+redis on rw            redis_set                      93414.29  (91240.88 to 106044.54, n=3)
+redis on rw            redis_get                      95602.30  (93370.68 to 104547.83, n=3)
+redis on rw            redis_get_pipelined          1325381.12  (1289490.62 to 1507159.00, n=3)
+redis on rw            cpu_us_per_request                 7.42  (6.68 to 7.72, n=3)
+redis on rw            cpu_s                             17.98  (16.31 to 18.77, n=3)
+redis on rw            wall_s                             6.06  (5.47 to 6.26, n=3)
+redis on epoll         redis_set                      90785.29  (80775.45 to 96061.48, n=3)
+redis on epoll         redis_get                      91240.88  (83822.30 to 100959.12, n=3)
+redis on epoll         redis_get_pipelined          1325381.12  (1287001.25 to 1561280.25, n=3)
+redis on epoll         cpu_us_per_request                 7.77  (7.03 to 8.49, n=3)
+redis on epoll         cpu_s                             18.83  (17.16 to 20.60, n=3)
+redis on epoll         wall_s                             6.17  (5.75 to 6.84, n=3)
+nginx off none         nginx_1k_keep                  98662.43  (95944.69 to 99641.99, n=3)
+nginx off none         nginx_1k_close                 52743.15  (48580.03 to 53416.39, n=3)
+nginx off none         cpu_us_per_request                26.29  (26.10 to 27.58, n=3)
+nginx off none         cpu_s                             20.30  (20.26 to 20.35, n=3)
+nginx off none         wall_s                            10.48  (10.45 to 10.51, n=3)
+nginx on none          nginx_1k_keep                  67010.21  (65298.00 to 73070.29, n=3)
+nginx on none          nginx_1k_close                 35827.04  (32996.49 to 38740.94, n=3)
+nginx on none          cpu_us_per_request                74.96  (69.18 to 79.09, n=3)
+nginx on none          cpu_s                             39.46  (39.23 to 39.61, n=3)
+nginx on none          wall_s                            10.45  (10.40 to 10.49, n=3)
+nginx on rw            nginx_1k_keep                  79552.47  (70653.60 to 86215.67, n=3)
+nginx on rw            nginx_1k_close                 35636.50  (33514.14 to 39190.51, n=3)
+nginx on rw            cpu_us_per_request                67.20  (61.81 to 73.94, n=3)
+nginx on rw            cpu_s                             39.51  (39.04 to 39.66, n=3)
+nginx on rw            wall_s                            10.50  (10.33 to 10.54, n=3)
+nginx on epoll         nginx_1k_keep                  78105.59  (71542.26 to 80900.12, n=3)
+nginx on epoll         nginx_1k_close                 35751.59  (35192.46 to 35771.78, n=3)
+nginx on epoll         cpu_us_per_request                67.63  (66.53 to 72.22, n=3)
+nginx on epoll         cpu_s                             38.99  (38.79 to 39.29, n=3)
+nginx on epoll         wall_s                            10.35  (10.34 to 10.40, n=3)
+nginx2 off none        nginx_1k_keep                 152319.42  (151936.66 to 168316.70, n=3)
+nginx2 off none        nginx_1k_close                 49173.92  (48530.54 to 49742.34, n=3)
+nginx2 off none        cpu_us_per_request                27.79  (25.81 to 27.84, n=3)
+nginx2 off none        cpu_s                             28.20  (28.09 to 28.53, n=3)
+nginx2 off none        wall_s                            10.30  (10.30 to 10.40, n=3)

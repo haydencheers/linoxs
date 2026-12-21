@@ -3,7 +3,7 @@
 Status: playing is built, 21 Dec 2026 (plan G.9): `guest/init/sessions.c`
 (`make_sound`, `read_sound`), `cli/sound.c`, test `tools/env/sound-test.py`.
 Heard on the real speakers by the owner, 21 Dec 2026. PipeWire starts by itself.
-Not yet: recording. Claims marked [I] are from memory and not yet checked.
+Recording: built and parked (owner, 21 Dec 2026: playing first), see below. Claims marked [I] are from memory and not yet checked.
 
 ## The question
 
@@ -98,6 +98,36 @@ So nothing in the kernel or in process 1 is needed for this half.
 - **Tested** (`tools/env/sound-test.py`, three rounds, all pass): in an
   environment with and one without systemd, as root and as an ordinary user,
   the tone arrives sample for sample.
+
+## Fixed on the way
+
+- Without systemd `/run` is on the disk, so PipeWire's sockets of an earlier
+  start remained, and process 1 took PipeWire for ready before it listened:
+  the first program got "Connection refused". Old sockets are now removed
+  before PipeWire starts.
+- `priority.session` among the module's arguments did not reach the node; it
+  goes in `stream.props`.
+
+## Recording: built, parked
+
+Owner, 21 Dec 2026: "Let's worry about recording later." What exists, and is
+left in place but switched off:
+- Process 1 makes `/dev/linoxs/sound-in` (128 KiB) and keeps it full of
+  silence. PipeWire's pipe source reads it only while a program records, so
+  room in it means one has begun: process 1 sends `S_MIC` 1, the keeper starts
+  the Mac's microphone (`AudioQueueNewInput` in `cli/sound.c`) and sends
+  `S_MIC_DATA` back, which process 1 writes to the pipe. When nothing has been
+  taken out for a second, `S_MIC` 0 and the microphone goes off. Nothing wakes
+  while nobody records.
+- **Measured** with a file in place of the microphone (`LINOXS_MIC`): read
+  from the pipe directly, a 2 s tone of 330 Hz arrives exactly. Through
+  PipeWire (`parec`, default source) it is whole, without gaps, but 2.5% too
+  high (338 Hz), in both kinds of environment and for root and a user. Most
+  likely PipeWire's rate adjustment of the pipe source; not found yet.
+- So the source is left out of PipeWire's setting (commented out in
+  `make_sound`), and no environment has a microphone; the keeper never starts
+  the Mac's. `tools/env/sound-test.py --record` runs the recording checks.
+- Never tried: the Mac's real microphone and macOS asking for it.
 
 ## Questions left
 

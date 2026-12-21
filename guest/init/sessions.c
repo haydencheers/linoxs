@@ -178,6 +178,81 @@ static void read_links(void)
 #define SOUND_CONF "/etc/pipewire/pipewire.conf.d/50-linoxs.conf"
 static int sound_fd = -1;
 
+/*
+ * The microphone: PipeWire's pipe source reads /dev/linoxs/sound-in, but only
+ * while a program records. So we keep that pipe full of silence while none
+ * does: when there is room in it, one has begun, and the keeper starts the
+ * Mac's microphone; when nothing has been taken out of it for a second, none
+ * records any more. (Not "when it is full": PipeWire keeps some in it.)
+ */
+#define MIC_CUSHION (48000 / 10 * 8)
+static int mic_fd = -1, mic_on, mic_size, mic_q;
+static long long mic_read_at, mic_written;
+
+static void mic_fill(void)
+{
+	static const char z[4096];
+
+	while (write(mic_fd, z, sizeof(z)) > 0)
+		;
+	ioctl(mic_fd, FIONREAD, &mic_size);
+}
+
+static void make_mic(void)
+{
+	if (mkfifo(LINKS "/sound-in", 0666) && errno != EEXIST)
+		return;
+	chmod(LINKS "/sound-in", 0666);
+	mic_fd = open(LINKS "/sound-in", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (mic_fd < 0)
+		return;
+	fcntl(mic_fd, F_SETPIPE_SZ, 131072);	/* 340 ms */
+	mic_fill();
+}
+
+/* After each wait: has recording begun or ended? */
+static void mic_check(void)
+{
+	int q = 0;
+
+	if (mic_fd < 0 || ioctl(mic_fd, FIONREAD, &q))
+		return;
+	if (!mic_on && q < mic_size) {
+		/* All but 100 ms of the silence goes: that much is left to make up
+		 * for the samples coming in bursts across the machine */
+		static char old[4096];
+		int left = q;
+		while (left > MIC_CUSHION && read(mic_fd, old, left - MIC_CUSHION < (int)sizeof(old) ?
+				(size_t)(left - MIC_CUSHION) : sizeof(old)) > 0)
+			ioctl(mic_fd, FIONREAD, &left);
+		mic_on = 1;
+		mic_q = left;
+		mic_written = 0;
+		mic_read_at = now_ms();
+		send_frame(0, S_MIC, 1, NULL, 0);
+		return;
+	}
+	if (!mic_on)
+		return;
+	if (mic_q + mic_written > q)	/* some has been taken */
+		mic_read_at = now_ms();
+	mic_q = q;
+	mic_written = 0;
+	if (now_ms() - mic_read_at > 1000) {
+		mic_on = 0;
+		send_frame(0, S_MIC, 0, NULL, 0);
+		mic_fill();
+	}
+}
+
+static void mic_data(const char *p, uint32_t n)
+{
+	ssize_t w = mic_on ? write(mic_fd, p, n) : 0;	/* if full, PipeWire is behind: lost */
+
+	if (w > 0)
+		mic_written += w;
+}
+
 static void make_sound(void)
 {
 	static const char conf[] =
@@ -187,7 +262,16 @@ static void make_sound(void)
 		"  { name = libpipewire-module-pipe-tunnel\n"
 		"    args = { tunnel.mode = sink pipe.filename = \"" LINKS "/sound-out\"\n"
 		"      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
-		"      node.name = linoxs-mac node.description = \"The Mac\" priority.session = 2000 } } ]\n";
+		"      node.name = linoxs-mac node.description = \"The Mac\" stream.props = { priority.session = 2000 } } }\n"
+		/* The microphone, parked (decision 0018): with this the recording is
+		 * whole but 2.5% too high, PipeWire's rate adjustment, not yet
+		 * understood. Until then no environment has one:
+		 * "  { name = libpipewire-module-pipe-tunnel\n"
+		 * "    args = { tunnel.mode = source pipe.filename = \"" LINKS "/sound-in\"\n"
+		 * "      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
+		 * "      node.latency = 4096/48000 node.name = linoxs-mac-mic ... stream.props = { priority.session = 2100 } } }\n"
+		 */
+		" ]\n";
 
 	if (sound_fd < 0) {
 		mkdir(LINKS, 0755);
@@ -197,6 +281,7 @@ static void make_sound(void)
 			return;
 		chmod(LINKS "/sound-out", 0666);
 		sound_fd = open(LINKS "/sound-out", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+		make_mic();
 	}
 	/* The environment's files: under /newroot while it is being set up */
 	const char *r = access("/newroot/usr", F_OK) ? "" : "/newroot";
@@ -205,14 +290,19 @@ static void make_sound(void)
 	if (sound_fd < 0 || access(path, X_OK))
 		return;
 	snprintf(path, sizeof(path), "%s" SOUND_CONF, r);
-	if (!access(path, F_OK))
-		return;
+	char was[sizeof(conf) + 1];
+	int old = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t got = old < 0 ? -1 : read(old, was, sizeof(was));
+	if (old >= 0)
+		close(old);
+	if (got == (ssize_t)sizeof(conf) - 1 && !memcmp(was, conf, sizeof(conf) - 1))
+		return;			/* as it should be; else ours of before */
 	snprintf(path, sizeof(path), "%s/etc/pipewire", r);
 	mkdir(path, 0755);
 	snprintf(path, sizeof(path), "%s/etc/pipewire/pipewire.conf.d", r);
 	mkdir(path, 0755);
 	snprintf(path, sizeof(path), "%s" SOUND_CONF, r);
-	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd >= 0) {
 		if (write(fd, conf, sizeof(conf) - 1) < 0)
 			unlink(path);
@@ -261,6 +351,15 @@ static void start_sound(void)
 		snprintf(path, sizeof(path), "%s%s", r, prog[i]);
 		if (access(path, X_OK))
 			return;
+	}
+	/* Without systemd /run is on the disk: sockets of an earlier start would
+	 * look ready before anyone listens. (systemd's /run is new each time.) */
+	if (sysd.state != SYSD_UP && sound_pids[0] <= 0) {
+		static const char *const old[] = { "/pipewire-0", "/pipewire-0-manager", "/pulse/native" };
+		for (int i = 0; i < 3; i++) {
+			snprintf(path, sizeof(path), "%s" SOUND_RUN "%s", r, old[i]);
+			unlink(path);
+		}
 	}
 	for (int i = 0; i < 3; i++) {
 		if (sound_pids[i] > 0)
@@ -632,6 +731,10 @@ static void handle(struct ses_frame *f, char *p)
 {
 	struct session *s = find(f->id);
 
+	if (f->type == S_MIC_DATA) {
+		mic_data(p, f->len);
+		return;
+	}
 	say("%lld frame %u: type %u arg %u len %u", now_ms(), f->id, f->type, f->arg, f->len);
 	if (f->type == S_SHUTDOWN)
 		shut_down(f->arg);
@@ -693,7 +796,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[4 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound */
+	static struct pollfd pf[5 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound, microphone */
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -748,6 +851,10 @@ void serve_sessions(void)
 			pf[n++] = (struct pollfd){ .fd = links_fd, .events = POLLIN };
 		if (sound_fd >= 0)
 			pf[n++] = (struct pollfd){ .fd = sound_fd, .events = POLLIN };
+		if (mic_fd >= 0 && !mic_on)	/* room in it: recording begins */
+			pf[n++] = (struct pollfd){ .fd = mic_fd, .events = POLLOUT };
+		if (mic_on && (wait_ms < 0 || wait_ms > 250))	/* has it ended? */
+			wait_ms = 250;
 		struct timespec t = { wait_ms / 1000, (wait_ms % 1000) * 1000000L };
 		if (ppoll(pf, (nfds_t)n, wait_ms < 0 ? NULL : &t, &open_mask) < 0 && errno != EINTR)
 			shut_down(0);
@@ -787,6 +894,7 @@ void serve_sessions(void)
 			read_links();
 		if (sound_fd >= 0)
 			read_sound();
+		mic_check();
 		for (int i = 0; i < MAX_SESSIONS; i++) {
 			struct session *s = ses[i];
 			if (!s)

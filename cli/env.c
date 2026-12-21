@@ -478,7 +478,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		}
 
 		int np = 3;
-		pf = realloc(pf, (size_t)(np + nclients) * sizeof(*pf));
+		pf = realloc(pf, (size_t)(np + nclients + 1) * sizeof(*pf));
 		pf[0] = (struct pollfd){ .fd = from[0], .events = POLLIN };
 		pf[1] = (struct pollfd){ .fd = out.len ? to[0] : -1, .events = POLLOUT };
 		pf[2] = (struct pollfd){ .fd = listener, .events = POLLIN };
@@ -487,11 +487,20 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			short ev = (out.len < 8 * SES_MAX ? POLLIN : 0) | (c->out.len ? POLLOUT : 0);
 			pf[np++] = (struct pollfd){ .fd = ev ? c->fd : -1, .events = ev };
 		}
-		int polled = nclients;
+		int polled = nclients, micp = np;
+		pf[np++] = (struct pollfd){ .fd = out.len < 8 * SES_MAX ? sound_mic_fd() : -1, .events = POLLIN };
 		if (poll(pf, (nfds_t)np, (paused ? as_it_is : health_wait)(mainp.kill_at ? (int)(mainp.kill_at > now_ms() ?
 				mainp.kill_at - now_ms() < 500 ? mainp.kill_at - now_ms() : 500 : 0) :
 			 kill_at || !used ? 500 : -1)) < 0)
 			continue;
+
+		/* the microphone, to the guest */
+		if (pf[micp].revents) {
+			static char mic[16384];
+			ssize_t n = read(pf[micp].fd, mic, sizeof(mic));
+			if (n > 0)
+				put_frame(&out, 0, S_MIC_DATA, 0, mic, (uint32_t)n);
+		}
 
 		/* the guest */
 		if (pf[0].revents) {
@@ -504,6 +513,10 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 				at += sizeof(f) + f.len;
 				if (f.type == S_SOUND) {
 					sound_play(p, f.len);
+					continue;
+				}
+				if (f.type == S_MIC) {
+					sound_mic((int)f.arg);
 					continue;
 				}
 				struct client *c = client_of(f.id);

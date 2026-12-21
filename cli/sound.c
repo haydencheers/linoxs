@@ -122,3 +122,123 @@ void sound_play(const char *p, size_t n)
 	if (start)
 		AudioQueueStart(queue, NULL);
 }
+
+/*
+ * The microphone, while a Linux program records (process 1 asks with S_MIC,
+ * arg 1, and stops with 0). Core Audio's input queue gives 10 ms at a time on
+ * its thread, which writes them to a pipe that the keeper's loop reads and
+ * sends on as S_MIC_DATA. macOS asks the user the first time; without leave,
+ * what comes is silence.
+ *
+ * LINOXS_MIC=FILE (tests): FILE's samples in place of the microphone, at the
+ * same pace, then silence.
+ */
+#include <fcntl.h>
+#include <time.h>
+#include <unistd.h>
+
+static AudioQueueRef inq;
+static int mic_pipe[2] = { -1, -1 };
+static pthread_t test_thread;
+static volatile int test_on;
+
+int sound_mic_fd(void)
+{
+	if (mic_pipe[0] < 0) {
+		if (pipe(mic_pipe))
+			return -1;
+		for (int i = 0; i < 2; i++) {
+			fcntl(mic_pipe[i], F_SETFL, O_NONBLOCK);
+			fcntl(mic_pipe[i], F_SETFD, FD_CLOEXEC);
+		}
+	}
+	return mic_pipe[0];
+}
+
+static void got(void *ud, AudioQueueRef q, AudioQueueBufferRef b, const AudioTimeStamp *t,
+		UInt32 n, const AudioStreamPacketDescription *d)
+{
+	(void)ud, (void)t, (void)n, (void)d;
+	if (b->mAudioDataByteSize && write(mic_pipe[1], b->mAudioData, b->mAudioDataByteSize) < 0)
+		;			/* full: this piece is lost */
+	AudioQueueEnqueueBuffer(q, b, 0, NULL);
+}
+
+static void *from_file(void *path)
+{
+	FILE *f = fopen(path, "rb");
+	static char b[CHUNK];
+	struct timespec next;
+
+	clock_gettime(CLOCK_MONOTONIC, &next);
+	while (test_on) {
+		size_t n = f ? fread(b, 1, CHUNK, f) : 0;
+		memset(b + n, 0, CHUNK - n);
+		if (write(mic_pipe[1], b, CHUNK) < 0)
+			;
+		/* by the clock, as a microphone is: sleeps on their own run late */
+		next.tv_nsec += 10000000;
+		if (next.tv_nsec >= 1000000000) {
+			next.tv_sec++;
+			next.tv_nsec -= 1000000000;
+		}
+		struct timespec now, d;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		long long ns = (next.tv_sec - now.tv_sec) * 1000000000LL + next.tv_nsec - now.tv_nsec;
+		if (ns > 0) {
+			d.tv_sec = ns / 1000000000;
+			d.tv_nsec = ns % 1000000000;
+			nanosleep(&d, NULL);
+		}
+	}
+	if (f)
+		fclose(f);
+	return NULL;
+}
+
+void sound_mic(int on)
+{
+	const char *test = getenv("LINOXS_MIC");
+
+	if (sound_mic_fd() < 0)
+		return;
+	if (test) {
+		if (on && !test_on) {
+			test_on = 1;
+			pthread_create(&test_thread, NULL, from_file, (void *)test);
+		} else if (!on && test_on) {
+			test_on = 0;
+			pthread_join(test_thread, NULL);
+		}
+		return;
+	}
+	if (!on) {
+		if (inq)
+			AudioQueueDispose(inq, true);	/* the Mac's indicator goes out */
+		inq = NULL;
+		return;
+	}
+	if (inq)
+		return;
+	AudioStreamBasicDescription f = {
+		.mSampleRate = RATE, .mFormatID = kAudioFormatLinearPCM,
+		.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+		.mBytesPerPacket = FRAME, .mFramesPerPacket = 1, .mBytesPerFrame = FRAME,
+		.mChannelsPerFrame = 2, .mBitsPerChannel = 32,
+	};
+	if (AudioQueueNewInput(&f, got, NULL, NULL, NULL, 0, &inq)) {
+		fprintf(stderr, "linoxs: the Mac's microphone cannot be used\n");
+		inq = NULL;
+		return;
+	}
+	for (int i = 0; i < NBUF; i++) {
+		AudioQueueBufferRef b;
+		if (!AudioQueueAllocateBuffer(inq, CHUNK, &b))
+			AudioQueueEnqueueBuffer(inq, b, 0, NULL);
+	}
+	if (AudioQueueStart(inq, NULL)) {
+		fprintf(stderr, "linoxs: the Mac's microphone cannot be started\n");
+		AudioQueueDispose(inq, true);
+		inq = NULL;
+	}
+}

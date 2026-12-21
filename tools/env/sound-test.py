@@ -6,7 +6,11 @@ once from debian:13 with PipeWire and a user `ordinary`, and kept, are each
 started with LINOXS_SOUND, so that its keeper writes what it would play to a
 file. A tone of 440 Hz at half volume, 2 s, played with PulseAudio's paplay,
 must arrive whole: as long, as high, as loud, and without a sample lost or out
-of place; played by root and by `ordinary`. Without systemd linoxs starts
+of place; played by root and by `ordinary`. And backwards, with LINOXS_MIC: a
+tone of 330 Hz in a file stands in for the Mac's microphone, and must arrive
+whole in what `parec` records from the default source; afterwards the
+microphone is off again (process 1 has filled its pipe with silence). Only with
+--record: recording is parked, the microphone is left out of PipeWire's setting. Without systemd linoxs starts
 PipeWire for all; with it, for root only, and the user's own systemd starts the
 user's. Also: process 1 writes PipeWire's setting again when it has gone.
 Run from the repository; LINOXS_HOME is the store."""
@@ -34,7 +38,7 @@ echo "sink: $(pactl get-default-sink 2>&1)"
 t=$(date +%s%N); paplay /tmp/tone.wav; echo "paplay $? $(( ($(date +%s%N) - t) / 1000000 ))"
 '''
 
-def tone(who, d):
+def tone(who, d, hz=440, vol=0.5):
     n = len(d) // 8
     L = struct.unpack('<%df' % (2 * n), d[:8 * n])[0::2] if n else []
     nz = [i for i, v in enumerate(L) if abs(v) > 1e-6]
@@ -44,12 +48,14 @@ def tone(who, d):
     secs = (b - a + 1) / 48000
     cycles = sum(1 for i in range(a + 1, b + 1) if L[i - 1] < 0 <= L[i])
     step = max(abs(L[i] - L[i - 1]) for i in range(a + 1, b + 1))
-    clean = 0.5 * 2 * math.sin(math.pi * 440 / 48000)
+    clean = vol * 2 * math.sin(math.pi * hz / 48000)
     peak = max(L)
     check(f'{who}: the tone arrives whole, 2 s', abs(secs - 2) < 0.005, f'{secs:.4f} s')
-    check(f'{who}: at 440 Hz', abs(cycles / secs - 440) < 1, f'{cycles / secs:.1f} Hz')
-    check(f'{who}: at half volume', abs(peak - 0.5) < 0.005, f'{peak:.4f}')
-    check(f'{who}: without a sample lost or out of place', step <= clean * 1.01, f'largest step {step:.4f}, {clean:.4f} for a clean sine')
+    check(f'{who}: at {hz} Hz', abs(cycles / secs - hz) < 1, f'{cycles / secs:.1f} Hz')
+    check(f'{who}: at volume {vol}', abs(peak - vol) < 0.005, f'{peak:.4f}')
+    # PipeWire's pipe source adjusts its rate a little: up to 10% more
+    check(f'{who}: without a sample lost or out of place', step <= clean * (1.01 if hz == 440 else 1.1),
+          f'largest step {step:.4f}, {clean:.4f} for a clean sine')
 
 
 for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd']):
@@ -66,8 +72,11 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
     run('run', E, 'sh', '-c', 'rm -f /etc/pipewire/pipewire.conf.d/50-linoxs.conf')
     out = tempfile.mkdtemp() + '/sound.raw'
     open(out, 'w').close()
+    mic = out + '.mic'
+    with open(mic, 'wb') as f:
+        f.write(b''.join(struct.pack('<ff', v, v) for v in (0.4 * math.sin(2 * math.pi * 330 * i / 48000) for i in range(96000))))
     run('stop', E)
-    r = run('start', E, env={'LINOXS_SOUND': out})
+    r = run('start', E, env={'LINOXS_SOUND': out, 'LINOXS_MIC': mic})
     check(f'{E}: it starts with the keeper in test mode', r.returncode == 0, r.stderr)
 
     r = run('run', E, 'cat', '/etc/pipewire/pipewire.conf.d/50-linoxs.conf')
@@ -81,5 +90,16 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
         check(f'{who}: paplay ends well, in about the time of the tone', p and p[0][1] == '0' and 1900 <= int(p[0][2]) <= 2600, r.stdout + r.stderr)
         time.sleep(0.5)
         tone(who, open(out, 'rb').read()[before:])
+
+        if '--record' not in sys.argv:		# parked: decision 0018
+            continue
+        r = subprocess.run([X, 'run', *user, E, 'sh', '-c', 'parec --format=float32le --rate=48000 --channels=2 2>/dev/null | head -c 1152000'],
+                           capture_output=True, timeout=60)
+        check(f'{who}: 3 s recorded', len(r.stdout) == 1152000, f'{len(r.stdout)} bytes; {r.stderr[-300:]}')
+        tone(who + ', recorded', r.stdout, 330, 0.4)
+        time.sleep(2)
+        r = run('run', E, 'perl', '-e', 'open(F, "<", "/dev/linoxs/sound-in") or die; $b = pack("L", 0); '
+                'ioctl(F, 0x541B, $b); print unpack("L", $b)')
+        check(f'{who}: the microphone is off again', r.stdout.strip().isdigit() and int(r.stdout) >= 100000, r.stdout + r.stderr)
     run('stop', E)
 sys.exit(1 if bad else 0)

@@ -43,7 +43,19 @@ depend on undocumented behaviour of macOS. Expect rough edges.
   A project can describe its own in a file `linoxs.conf`; `linoxs up` makes
   it and opens a shell ([decision 0017](docs/decisions/0017-project-file.md)).
   Editors that work over SSH reach it as `dev.linoxs`, with no port opened
-  ([decision 0015](docs/decisions/0015-ssh.md)).
+  ([decision 0015](docs/decisions/0015-ssh.md)):
+
+  ```sh
+  linoxs ssh --config      # once: one Include line in ~/.ssh/config
+  code --remote ssh-remote+dev.linoxs /src    # not yet tried; see 0015
+  ```
+
+  VS Code's own server runs in it and works from a browser (file tree,
+  terminal, editing):
+
+  ```sh
+  linoxs run -d -p 127.0.0.1:3000:3000 gitpod/openvscode-server
+  ```
 
 - **Linux programs as Mac windows.** A Wayland compositor drawn by Metal
   ([decision 0013](docs/decisions/0013-windows.md)), with X11 programs through

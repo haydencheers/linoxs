@@ -23,7 +23,7 @@ enum {
 	O_TMPFS, O_NETWORK, O_HOSTNAME, O_ADD_HOST, O_PLATFORM, O_PULL,
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
 	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH, O_EXPOSE,
-	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS,
+	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS, O_NET_ALIAS,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL,
@@ -43,6 +43,7 @@ static const struct {
 	{ "cpus", 0, O_CPUS }, { "size", 0, O_SIZE }, { "mount", 0, O_MOUNT },
 	{ "tmpfs", 0, O_TMPFS }, { "network", 0, O_NETWORK },
 	{ "net", 0, O_NETWORK }, { "hostname", 'h', O_HOSTNAME },
+	{ "network-alias", 0, O_NET_ALIAS }, { "net-alias", 0, O_NET_ALIAS },
 	{ "add-host", 0, O_ADD_HOST }, { "platform", 0, O_PLATFORM },
 	{ "pull", 0, O_PULL }, { "restart", 0, O_RESTART },
 	{ "no-net", 0, O_NO_NET }, { "no-cwd", 0, O_NO_CWD },
@@ -115,8 +116,14 @@ static void set(struct opts *o, int k, const char *v)
 	case O_NETWORK:
 		if (!strcmp(v, "none"))
 			o->no_net = 1;
+		else if (!strcmp(v, "host") || !strncmp(v, "container:", 10))
+			fail("--network %s: each container is a machine of its own; none, the default one, "
+			     "or a network of linoxs network create", v);
 		else if (strcmp(v, "bridge") && strcmp(v, "default"))
-			fail("--network %s: there is only none, or the default one", v);
+			add(&o->networks, v);	/* checked where it is used */
+		break;
+	case O_NET_ALIAS:
+		add(&o->net_aliases, v);
 		break;
 	case O_PLATFORM:
 		if (strcmp(v, "linux/arm64") && strcmp(v, "linux/arm64/v8") && strcmp(v, "linux"))

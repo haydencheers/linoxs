@@ -95,7 +95,7 @@ $(OUT)/linoxs-gpu: $(GPUOBJS)
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.
-$(OUT)/linoxs-net: $(ROOT)/net/linoxs-net.c
+$(OUT)/linoxs-net: $(ROOT)/net/linoxs-net.c $(ROOT)/net/networks.c
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -Wall -Wextra -I$(SLIRP)/include/slirp $< \
 		-L$(SLIRP)/lib -lslirp -L$(GLIB)/lib -lglib-2.0 -o $@

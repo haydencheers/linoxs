@@ -60,6 +60,8 @@ static slirp_ssize_t send_packet(const void *buf, size_t len, void *opaque)
 	return (slirp_ssize_t)len;
 }
 
+#include "networks.c"
+
 static void guest_error(const char *msg, void *opaque)
 {
 	(void)opaque;
@@ -257,7 +259,12 @@ int main(int argc, char **argv)
 			fwd[nfwd++] = argv[++i];
 		else if (!strcmp(a, "--ready") && i + 1 < argc)
 			ready = atoi(argv[++i]);
-		else if (!strcmp(a, "--control") && i + 1 < argc)
+		else if (!strcmp(a, "--network") && i + 1 < argc) {
+			if (net_add(argv[++i]) < 0) {
+				fprintf(stderr, "linoxs-net: --network %s: cannot join it\n", argv[i]);
+				return 1;
+			}
+		} else if (!strcmp(a, "--control") && i + 1 < argc)
 			ctl = atoi(argv[++i]);
 		else if (!strcmp(a, "--mtu") && i + 1 < argc)
 			mtu = atoi(argv[++i]);
@@ -369,6 +376,9 @@ bad:
 		int fi = add_poll(frame_fd, SLIRP_POLL_IN, NULL);
 		int ki = add_poll(kq, SLIRP_POLL_IN, NULL);
 		int ci = ctl >= 0 ? add_poll(ctl, SLIRP_POLL_IN, NULL) : -1;
+		int ni = npfds;
+		for (int k = 0; k < nnets; k++)
+			add_poll(nets[k].fd, SLIRP_POLL_IN, NULL);
 		slirp_pollfds_fill_socket(slirp, &timeout, add_poll, NULL);
 
 		int n = poll(pfds, npfds, (int)timeout);
@@ -384,7 +394,8 @@ bad:
 			for (int k = 0; k < 256; k++) {
 				ssize_t len = recv(frame_fd, frame, sizeof(frame), MSG_DONTWAIT);
 				if (len > 0) {
-					slirp_input(slirp, frame, (int)len);
+					if (!net_frame(frame, (size_t)len))
+						slirp_input(slirp, frame, (int)len);
 					continue;
 				}
 				if (len == 0 || (errno != EAGAIN && errno != EINTR))
@@ -392,6 +403,9 @@ bad:
 				break;
 			}
 		}
+		for (int k = 0; n > 0 && k < nnets; k++)
+			if (pfds[ni + k].revents)
+				from_peers(&nets[k]);
 		if (n > 0 && ci >= 0 && pfds[ci].revents && control(slirp, ctl, lo, guest) < 0) {
 			close(ctl);
 			ctl = -1;
@@ -408,6 +422,7 @@ bad:
 		}
 	}
 out:
+	net_cleanup();
 	slirp_cleanup(slirp);
 	return 0;
 }

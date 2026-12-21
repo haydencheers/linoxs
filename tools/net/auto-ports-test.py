@@ -106,10 +106,10 @@ def main():
 
     # A container: only with -p
     linoxs('rm', '-f', 'auto-ports-c')
-    r = linoxs('run', '-d', '--name', 'auto-ports-c', 'alpine:3.21', 'sh', '-c',
-               'mkdir -p /w && echo c >/w/index.html && exec httpd -f -p 18085 -h /w')
+    r = linoxs('run', '-d', '--name', 'auto-ports-c', 'alpine:3.21', 'nc', '-lk', '-p', '18085', '-e', 'echo', 'c')
     time.sleep(4)
-    check("a container's port is not forwarded by itself", r.returncode == 0 and closed(18085, 2), r.stderr)
+    up = 'Up' in linoxs('ps', '--format', '{{.Names}} {{.Status}}').stdout
+    check("a container's port is not forwarded by itself", r.returncode == 0 and up and closed(18085, 2), r.stderr)
     linoxs('rm', '-f', 'auto-ports-c')
 
     # Without it

@@ -596,6 +596,27 @@ static void network_up(void)
 		if (ioctl(s, SIOCSIFFLAGS, &ifr))
 			say("eth0 up: %s", strerror(errno));
 	}
+	/* User-defined networks (cli/network.c): their addresses, eth0:1 on */
+	const char *nets = getenv("LINOXS_NETS");
+	char list[512];
+	snprintf(list, sizeof(list), "%s", nets ? nets : "");
+	int k = 1;
+	for (char *p = list, *a; (a = strsep(&p, ",")); k++) {
+		if (!*a)
+			continue;
+		struct ifreq al = { 0 };
+		snprintf(al.ifr_name, sizeof(al.ifr_name), "eth0:%d", k);
+		set_addr(&al.ifr_addr, a);
+		if (ioctl(s, SIOCSIFADDR, &al))
+			say("%s address %s: %s", al.ifr_name, a, strerror(errno));
+		set_addr(&al.ifr_netmask, "255.255.255.0");
+		if (ioctl(s, SIOCSIFNETMASK, &al))
+			say("%s netmask: %s", al.ifr_name, strerror(errno));
+		if (ioctl(s, SIOCGIFFLAGS, &al) == 0) {
+			al.ifr_flags |= IFF_UP | IFF_RUNNING;
+			ioctl(s, SIOCSIFFLAGS, &al);
+		}
+	}
 	set_addr(&rt.rt_dst, "0.0.0.0");
 	set_addr(&rt.rt_genmask, "0.0.0.0");
 	set_addr(&rt.rt_gateway, "10.0.2.2");

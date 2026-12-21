@@ -33,6 +33,8 @@ struct opts {
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
 	const char *restart;	/* --restart (restart.c) */
+	struct list networks;	/* --network NAME (network.c) */
+	struct list net_aliases;	/* --network-alias */
 };
 
 extern int fail_status;		/* what fail() exits with: 125 */
@@ -164,5 +166,14 @@ int is_named(const char *vol);
 void volume_make(const char *name, const char *size);
 void attach_volumes(struct list *vols, struct buf *cmd, struct locks *locks);
 int volume_cmd(int argc, char **argv);
+/* network.c: user-defined networks */
+int network_cmd(int argc, char **argv);
+int net_exists(const char *net);
+const char *net_address(const char *net, const char *name);
+const char *net_join(const char *net, const char *name, const struct list *aliases);
+void net_forget(const char *name);
+void net_renamed(const char *name, const char *to);
+void net_start_words(const char *name, const struct opts *o, struct buf *cmd);
+void net_check(const struct opts *o);
 
 #endif

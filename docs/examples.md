@@ -63,6 +63,11 @@ linoxs update -m 1G --cpus 2 web                 # from its next start
 linoxs rename web site                           # while it is stopped
 linoxs rm -f site
 
+# Containers that reach each other by name (decision 0020)
+linoxs network create app
+linoxs run -d --name web --network app nginx:alpine
+linoxs run --rm --network app alpine wget -qO- http://web/
+
 linoxs run -d --rm --name tmp alpine:3 sleep 60  # --rm: removed when it ends
 linoxs run -p 5432:5432 -v pgdata:/var/lib/postgresql/data \
     -e POSTGRES_PASSWORD=x -d --name db postgres:17

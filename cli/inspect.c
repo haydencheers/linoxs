@@ -516,6 +516,15 @@ static struct js *container(const char *w)
 	js_set(x, "IPAddress", js_str(on ? "10.0.2.15" : ""));
 	js_set(x, "IPPrefixLen", js_num(on ? 24 : 0));
 	js_set(nets, o.no_net ? "none" : "bridge", x);
+	for (int i = 0; i < o.networks.n; i++) {	/* user-defined (network.c) */
+		const char *a = net_address(o.networks.v[i], name);
+		struct js *y = js_obj();
+		js_set(y, "IPAddress", js_str(a && up ? a : ""));
+		js_set(y, "IPPrefixLen", js_num(a && up ? 24 : 0));
+		struct js *al = js_arr();
+		js_set(y, "Aliases", al);
+		js_set(nets, o.networks.v[i], y);
+	}
 	js_set(net, "Networks", nets);
 	js_set(c, "NetworkSettings", net);
 	return c;

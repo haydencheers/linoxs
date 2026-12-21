@@ -35,11 +35,7 @@
 #include <unistd.h>
 
 #include "cli.h"
-
-char *file_of(const char *name, const char *file);	/* env.c */
-int is_up(const char *name);
-void saved_options(const char *name, struct opts *o);
-void env_start_keep(const char *name, int nopts, char **optv);
+#include "env.h"
 
 static long long ms_now(void)
 {
@@ -177,18 +173,6 @@ void restart_after(const char *name, int container, int status, long long ran, i
 }
 
 /* ---- at login ---- */
-
-static void env_names(struct list *l)
-{
-	DIR *d = opendir(xasprintf("%s/envs", home()));
-	struct dirent *e;
-
-	while (d && (e = readdir(d)))
-		if (e->d_name[0] != '.' && env_exists(e->d_name))
-			add(l, strdup(e->d_name));
-	if (d)
-		closedir(d);
-}
 
 static const char *agents_dir(void)
 {

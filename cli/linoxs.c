@@ -551,6 +551,11 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 					add(&h, "-p");
 					add(&h, udp.v[k]);
 				}
+				for (char *j = getenv("LINOXS_NET_JOIN") ? strdup(getenv("LINOXS_NET_JOIN")) : NULL,
+				     *one = j ? strsep(&j, "\n") : NULL; one; one = j ? strsep(&j, "\n") : NULL) {
+					add(&h, "--network");	/* network.c */
+					add(&h, one);
+				}
 				if (getenv("LINOXS_NET_CTL")) {	/* the keeper's: ports by themselves */
 					add(&h, "--control");
 					add(&h, getenv("LINOXS_NET_CTL"));
@@ -827,6 +832,7 @@ static int run(int argc, char **argv)
 	put_list(&cmd, "LINOXS_VOL", &vabs);
 	put_list(&cmd, "LINOXS_HOSTS", &o.hosts);
 	put_settings(&cmd, &o);
+	net_start_words(NULL, &o, &cmd);	/* joins for this run only */
 	if (o.hostname) {
 		struct list h = { 0 };
 		add(&h, o.hostname);
@@ -866,7 +872,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
-		{ "volume", volume_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
+		{ "volume", volume_cmd }, { "network", network_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
 	};
 	/* docker's long forms */
 	if (argc >= 3 && !strcmp(argv[2], "inspect") && (!strcmp(argv[1], "container") ||

@@ -68,7 +68,7 @@ A row covers all options of its command, unless a section below lists them.
 | `system df`, `system prune` | differs | Below. `df` lists environments in a row of their own; nothing prunes them. Sizes are what is not shared with other disks on the Mac |
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
-| `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | to do | With D.4 |
+| `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | differs | Bridge networks, IPv4 /24 (decision 0020); `connect` and `disconnect` count from the next start; `create` takes `--subnet` and `--driver bridge` |
 | `compose` | no | Docker's own runs in an environment: `examples/compose` (D.4) |
 | `import` | differs | Needs a name: linoxs keeps no unnamed images. Not from a URL. `--change` takes `ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`; `LABEL`, `EXPOSE`, `VOLUME` and `ONBUILD` are accepted and have no effect here |
 | `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
@@ -114,7 +114,8 @@ A row covers all options of its command, unless a section below lists them.
 | `--hostname` | same | |
 | `--init` | differs | Ignored: always so. `--init systemd` is linoxs's own, for environments (decision 0016) |
 | `--interactive` | differs | Input is always passed on; with `--detach` as docker's |
-| `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--network-alias`, `--link` | to do | With D.4; docker itself calls `--link` old |
+| `--network-alias` | same | Per container, for each of its networks (decision 0020) |
+| `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--link` | to do | Docker itself calls `--link` old |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |
 | `--label` | same | Seen by `inspect` and `ps --filter label=` |
 | `--label-file` | same | |
@@ -123,7 +124,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--memory-reservation`, `--memory-swap`, `--memory-swappiness` | no | No swap |
 | `--mount` | differs | `bind`, `volume`, `tmpfs`; not their less common options, which are refused |
 | `--name` | same | |
-| `--network` | differs | `none`, `bridge`, `default`; others are refused |
+| `--network` | differs | `none`, `bridge`, `default`, or a network of `linoxs network create` (decision 0020); `host` and `container:` are refused: each container is a machine of its own |
 | `--oom-kill-disable`, `--oom-score-adj` | no | |
 | `--pids-limit` | same | |
 | `--platform` | same | `linux/arm64` only; others are refused |

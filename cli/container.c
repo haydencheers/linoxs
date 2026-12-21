@@ -720,6 +720,7 @@ static int rename_(int argc, char **argv)
 	if (renamex_np(dir_of(name), dir_of(w.v[1]), RENAME_EXCL))
 		fail("%s: %s", w.v[1], strerror(errno));
 	apps_renamed(name, w.v[1]);
+	net_renamed(name, w.v[1]);
 	close(l);
 	return 0;
 }

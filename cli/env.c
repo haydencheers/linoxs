@@ -926,6 +926,7 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	 * takes its own lock on the file too. */
 	puts_(cmd, xasprintf(" ubd0d=%s LINOXS_ROOTDEV=/dev/ubda LINOXS_ROOTRW=1",
 			     file_of(name, "disk.ext4")));
+	net_start_words(name, o, cmd);		/* user-defined networks */
 	char *id = read_line(file_of(name, "id"));	/* a container's host name, in docker */
 	add(&host, o->hostname ? o->hostname : id ? xasprintf("%.12s", id) : name);
 	put_list(cmd, "LINOXS_NAME", &host);
@@ -1681,6 +1682,7 @@ void remove_env(const char *name)
 
 	if (rename(dir_of(name), old))
 		fail("%s: %s", name, strerror(errno));
+	net_forget(name);
 	apps_removed(old);
 	remove_dir(old);
 }
@@ -1966,6 +1968,7 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 {
 	/* Check everything before the long part. */
 	struct list vabs = { 0 }, envv = { 0 };
+	net_check(o);
 	settle_options(o);
 	volumes(&o->vols, &vabs);
 	for (int i = 0; i < o->env_files.n; i++)
@@ -2042,6 +2045,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		save(f, "--stop-timeout", o->stop_timeout);
 	if (o->restart && restart_policy(o->restart, NULL) != RESTART_NO)
 		save(f, "--restart", o->restart);
+	for (int i = 0; i < o->networks.n; i++)
+		save(f, "--network", o->networks.v[i]);
 	for (int i = 0; i < o->set.n; i++) {
 		char *opt = xasprintf("--%s", o->set.v[i]), *v = strchr(opt, '=');
 
@@ -2085,6 +2090,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 	if (container)
 		hold_signals(1);
 	env_named(tmp, name);
+	for (int i = 0; i < o->networks.n; i++)	/* its address from now on */
+		net_join(o->networks.v[i], name, &o->net_aliases);
 }
 
 /* create NAME --image IMAGE, or docker's create [OPTIONS] IMAGE [PROGRAM] */

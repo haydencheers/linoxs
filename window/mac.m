@@ -555,7 +555,7 @@ void set_selection(Source *s)
 	}
 	Source *old = chosen;
 	if (old && old != s)
-		event(old, 2, "");
+		event(old, old->kind == SOURCE ? 2 : 1, "");	/* cancelled */
 	chosen = s;
 	[board clearContents];
 	chosen_at = board.changeCount;
@@ -573,6 +573,7 @@ void set_selection(Source *s)
 	Surface *f = focus;
 	if (f)
 		send_selection(f->client);
+	dc_announce(nil);
 }
 
 void source_gone(Source *s)
@@ -583,6 +584,7 @@ void source_gone(Source *s)
 		Surface *f = focus;
 		if (f)
 			send_selection(f->client);
+		dc_announce(nil);
 	}
 	if (drag.source == s && drag.on)
 		drag.source = nil;
@@ -614,6 +616,7 @@ void set_primary(Source *s)
 	Surface *f = focus;
 	if (f)
 		send_primary(f->client);
+	dc_announce(nil);
 }
 
 void primary_gone(Source *s)
@@ -624,6 +627,7 @@ void primary_gone(Source *s)
 	Surface *f = focus;
 	if (f)
 		send_primary(f->client);
+	dc_announce(nil);
 }
 
 void send_selection(Client *c)
@@ -649,6 +653,59 @@ void send_selection(Client *c)
 		}
 		event(d, 5, "o", o);
 	}
+}
+
+/* An offer of S, or of what the Mac has (S nil), for a data control device */
+static Obj *dc_offer(Obj *d, Source *s, BOOL mac)
+{
+	Obj *o = nil;
+
+	if (s && s->client) {
+		o = server_object(d->client, DC_OFFER, d->version);
+		o->link = s;
+		event(d, 0, "o", o);
+		for (NSString *m in s->mimes)
+			event(o, 0, "s", m);
+	} else if (mac) {
+		BOOL text = !![board availableTypeFromArray:@[ NSPasteboardTypeString ]];
+		BOOL image = !![board availableTypeFromArray:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ]];
+		if (!text && !image)
+			return nil;
+		o = server_object(d->client, DC_OFFER, d->version);
+		objc_setAssociatedObject(o, "mac", @1, OBJC_ASSOCIATION_RETAIN);
+		event(d, 0, "o", o);
+		if (text)
+			for (NSString *m in @[ @"text/plain;charset=utf-8", @"text/plain", @"UTF8_STRING", @"STRING", @"TEXT" ])
+				event(o, 0, "s", m);
+		if (image)
+			event(o, 0, "s", @"image/png");
+	}
+	return o;
+}
+
+/* The clipboard (and the selection) to clipboard tools: when it changes, or
+ * when they ask first. Changes on the Mac are seen when a window of ours
+ * becomes active, as for the windows themselves. */
+static NSInteger dc_told = -1;		/* the Mac's clipboard as last announced */
+
+void dc_announce(Obj *device)
+{
+	NSArray *all = device ? @[ device ] : nil;
+
+	if (!all) {
+		NSMutableArray *m = [NSMutableArray new];
+		for (Client *c in clients)
+			[m addObjectsFromArray:objects(c, DC_DEVICE)];
+		all = m;
+	}
+	for (Obj *d in all) {
+		Source *s = board.changeCount == chosen_at ? chosen : nil;
+		event(d, 1, "o", dc_offer(d, s, !s));
+		if (d->version >= 2)
+			event(d, 3, "o", dc_offer(d, primary, NO));
+	}
+	if (!device)
+		dc_told = board.changeCount;
 }
 
 void mac_receive(NSString *mime, uint32_t pipe)
@@ -1014,7 +1071,8 @@ static int other(NSEvent *e) { return e.buttonNumber == 2 ? 0x112 : 0x110 + (int
 
 - (void)retitle
 {
-	window.title = xdg->title ?: @"";
+	Client *c = xdg->client;
+	window.title = (c ? c->title : nil) ?: xdg->title ?: @"";
 }
 
 - (NSPoint)origin
@@ -1322,6 +1380,8 @@ static void scale_file(void)
 	Surface *s = focus;
 	if (s && board.changeCount != chosen_at)
 		send_selection(s->client);
+	if (board.changeCount != dc_told)
+		dc_announce(nil);
 	flush();
 }
 @end
@@ -1455,6 +1515,7 @@ BOOL test_command(NSString *line)
 		[board setString:[line substringFromIndex:5] forType:NSPasteboardTypeString];
 		if (focus)
 			send_selection(focus->client);
+		dc_announce(nil);
 		printf("ok\n");
 	} else if ([c isEqual:@"icon"]) {
 		NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithData:NSApp.applicationIconImage.TIFFRepresentation];

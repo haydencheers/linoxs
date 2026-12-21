@@ -219,6 +219,10 @@ static void gone(Obj *o)
 	case PS_SOURCE:
 		primary_gone((Source *)o);
 		break;
+	case DC_SOURCE:		/* either */
+		source_gone((Source *)o);
+		primary_gone((Source *)o);
+		break;
 	}
 	uint32_t oid = o->oid;
 	o->oid = 0;
@@ -505,6 +509,7 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "wp_cursor_shape_manager_v1", SHAPES, 1 }, { "xdg_activation_v1", ACTIVATION, 1 },
 	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 3 },
 	{ "zwp_primary_selection_device_manager_v1", PS_MANAGER, 1 },
+	{ "zwlr_data_control_manager_v1", DC_MANAGER, 2 },	/* clipboard tools: wl-copy, a nested desktop's bridge */
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
 
@@ -612,7 +617,12 @@ void read_source(Source *src, NSString *mime, void (^then)(NSData *))
 		else if (!d.length)
 			then(all);
 	});
-	event(src, 1, "s", mime);
+	event(src, source_send_op(src), "s", mime);
+}
+
+int source_send_op(Source *s)
+{
+	return s->kind == SOURCE ? 1 : 0;
 }
 
 /* An object that we make, as for an event's new_id */
@@ -986,7 +996,33 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 			a->bad = YES;
 		} else if (s && s->client) {
 			channel_send(W_PASS, pipe.unsignedIntValue, s->client->cid, NULL, 0);
-			event(s, 0, "s", m);
+			event(s, source_send_op(s), "s", m);
+		} else {
+			channel_send(W_CLOSE, pipe.unsignedIntValue, 0, NULL, 0);
+		}
+		return;
+	}
+	/* zwlr_data_control_v1: the clipboard without a window */
+	case ON(DC_MANAGER, 0): {
+		Source *s = NEW(Source, DC_SOURCE);
+		s->mimes = [NSMutableArray new];
+		return;
+	}
+	case ON(DC_MANAGER, 1): { Obj *d = NEW(Obj, DC_DEVICE); get(c, a, SEAT); if (!a->bad) dc_announce(d); return; }
+	case ON(DC_SOURCE, 0): { NSString *m = S(a); if (m) [((Source *)o)->mimes addObject:m]; return; }
+	case ON(DC_DEVICE, 0): { Source *s = get(c, a, DC_SOURCE); if (!a->bad) set_selection(s); return; }
+	case ON(DC_DEVICE, 2): { Source *s = get(c, a, DC_SOURCE); if (!a->bad) set_primary(s); return; }
+	case ON(DC_OFFER, 0): {
+		NSString *m = S(a);
+		NSNumber *pipe = take_fd(c);
+		Source *s = o->link;
+		if (![pipe isKindOfClass:NSNumber.class]) {
+			a->bad = YES;
+		} else if (objc_getAssociatedObject(o, "mac")) {
+			mac_receive(m, pipe.unsignedIntValue);
+		} else if (s && s->client) {
+			channel_send(W_PASS, pipe.unsignedIntValue, s->client->cid, NULL, 0);
+			event(s, source_send_op(s), "s", m);
 		} else {
 			channel_send(W_CLOSE, pipe.unsignedIntValue, 0, NULL, 0);
 		}
@@ -1023,7 +1059,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 			mac_receive(m, pipe.unsignedIntValue);
 		} else if (s && s->client) {
 			channel_send(W_PASS, pipe.unsignedIntValue, s->client->cid, NULL, 0);
-			event(s, 1, "s", m);
+			event(s, source_send_op(s), "s", m);
 		} else {
 			channel_send(W_CLOSE, pipe.unsignedIntValue, 0, NULL, 0);
 		}
@@ -1214,6 +1250,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(TOPLEVEL, 0): case ON(POPUP, 0): case ON(DECO_MANAGER, 0): case ON(DECO, 0): case ON(KDE_DECO, 0):
 	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0):
 	case ON(PS_MANAGER, 2): case ON(PS_SOURCE, 1): case ON(PS_OFFER, 1): case ON(PS_DEVICE, 1):
+	case ON(DC_MANAGER, 2): case ON(DC_SOURCE, 1): case ON(DC_OFFER, 1): case ON(DC_DEVICE, 1):
 		break;
 	default:
 		a->bad = YES;
@@ -1324,9 +1361,12 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 		c->cid = f->id;
 		c->pid = f->arg;
 		unsigned ww, wh;
-		if (f->len && sscanf([[NSString alloc] initWithBytes:p length:f->len encoding:NSUTF8StringEncoding].UTF8String ?: "",
-				    "%ux%u", &ww, &wh) == 2)
+		NSString *said = f->len ? [[NSString alloc] initWithBytes:p length:f->len encoding:NSUTF8StringEncoding] : nil;
+		NSArray<NSString *> *lines = [said componentsSeparatedByString:@"\n"];
+		if (lines.count && sscanf(lines[0].UTF8String, "%ux%u", &ww, &wh) == 2)
 			c->want = NSMakeSize(ww, wh);
+		if (lines.count > 1 && lines[1].length)
+			c->title = lines[1];
 		c->objs = [NSMutableDictionary new];
 		c->in = [NSMutableData new];
 		c->out = [NSMutableData new];

@@ -27,13 +27,13 @@ fail() { echo "linoxs: $*" >&2; exit 1; }
 
 packages() {
 	case "$1" in
-	xfce) echo "xfce4 xfce4-terminal mousepad thunar labwc dbus dbus-x11 adwaita-icon-theme fonts-dejavu-core librsvg2-common" ;;
+	xfce) echo "xfce4 xfce4-terminal mousepad thunar labwc wl-clipboard dbus dbus-x11 adwaita-icon-theme fonts-dejavu-core librsvg2-common" ;;
 	plasma) echo "--no-install-recommends plasma-desktop plasma-workspace kwin-wayland konsole dolphin systemsettings breeze
 		breeze-icon-theme kde-style-breeze qt6-wayland qml6-module-org-kde-kirigami plasma-workspace-wallpapers dbus
-		dbus-user-session xwayland fonts-noto-core librsvg2-common libgl1-mesa-dri" ;;
+		dbus-user-session xwayland fonts-noto-core librsvg2-common libgl1-mesa-dri wl-clipboard" ;;
 	gnome) echo "--no-install-recommends gnome-shell gnome-session gnome-terminal nautilus gnome-control-center
 		gnome-text-editor dbus-user-session dbus-x11 xwayland adwaita-icon-theme fonts-cantarell librsvg2-common
-		libgl1-mesa-dri gsettings-desktop-schemas systemd systemd-sysv libpam-systemd cage" ;;
+		libgl1-mesa-dri gsettings-desktop-schemas systemd systemd-sysv libpam-systemd cage wl-clipboard xclip" ;;
 	*) fail "$1: not a desktop linoxs knows; xfce, plasma or gnome" ;;
 	esac
 }
@@ -46,8 +46,14 @@ session() {
 # Made by linoxs desktop: the desktop, nested in one window of the Mac.
 W=${W:-1280} H=${H:-800}
 export LINOXS_WINDOW_SIZE="${W}x${H}"	# the window's first size, for the compositor in it
+kind=${1:-$(cat /etc/linoxs-desktop)}
+case $kind in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=$kind ;; esac
+export LINOXS_WINDOW_TITLE="${LINOXS_WINDOW_TITLE:-$t: $(hostname)}"	# the Mac window's title
 export LANG="${LANG:-C.UTF-8}"	# GNOME's Terminal will not start without UTF-8
-case "${1:-$(cat /etc/linoxs-desktop)}" in
+# The Mac's clipboard and the desktop's: the compositors nested here keep
+# their own
+/usr/local/bin/linoxs-clipboard "$kind" "$WAYLAND_DISPLAY" </dev/null >/dev/null 2>&1 &
+case $kind in
 xfce)
 	export WLR_RENDERER=pixman WLR_BACKENDS=wayland XDG_CURRENT_DESKTOP=XFCE
 	exec startxfce4 --wayland ;;
@@ -73,6 +79,70 @@ exit 1
 EOF
 }
 
+# Text copied on one side is put on the other: our compositor (the Mac's
+# clipboard) and the desktop's own, both through wlr-data-control, which
+# wl-paste and wl-copy use. What was last copied either way is not copied
+# back. GNOME's has none: its X server's selection, which it shares.
+clipboard() {
+	cat <<'EOF'
+#!/bin/sh
+# Made by linoxs desktop: the clipboard between the Mac and the desktop.
+#   linoxs-clipboard KIND OUTER          the bridge, from the session script
+#   linoxs-clipboard --to KIND WHERE     (wl-paste --watch) stdin to the other side
+run=${XDG_RUNTIME_DIR:?}
+last=$run/linoxs-clipboard.last
+if [ "$1" = --to ]; then
+	t=$(mktemp) || exit 1
+	cat >"$t"
+	if [ -s "$t" ] && ! cmp -s "$t" "$last"; then	# not what was last copied, either way
+		cp "$t" "$last"
+		case $3 in
+		:*) DISPLAY=$3 xclip -selection clipboard -i <"$t" ;;
+		*) WAYLAND_DISPLAY=$3 wl-copy <"$t" ;;
+		esac
+	fi
+	rm -f "$t"
+	exit 0
+fi
+kind=$1 outer=$2
+: >"$last"
+before=$(ls "$run" /tmp/.X11-unix 2>/dev/null)
+inner=
+for i in $(seq 1 120); do	# the desktop's own, once it is there
+	sleep 1
+	case $kind in
+	plasma) [ -S "$run/wayland-kde" ] && inner=wayland-kde ;;
+	xfce) for f in "$run"/wayland-[0-9]*; do
+		n=${f##*/}
+		[ -S "$f" ] && [ "$f" != "$outer" ] && [ "$f" != "$run/$outer" ] && ! printf '%s\n' "$before" | grep -qx "$n" && inner=$n
+	      done ;;
+	gnome) # GNOME's own X server comes after cage's: once GNOME is up
+	       pgrep -x gnome-shell >/dev/null || continue
+	       sleep 3
+	       for f in /tmp/.X11-unix/X*; do
+		[ -S "$f" ] && ! printf '%s\n' "$before" | grep -qx "${f##*/}" && inner=:${f##*/X}
+	       done ;;
+	esac
+	[ -n "$inner" ] && break
+done
+[ -n "$inner" ] || exit 0
+if [ "$kind" = gnome ]; then	# GNOME's X server lets in who has its key
+	XAUTHORITY=$(ls -t "/run/user/$(id -u)"/.mutter-Xwaylandauth.* "$run"/.mutter-Xwaylandauth.* 2>/dev/null | head -1)
+	export XAUTHORITY
+fi
+WAYLAND_DISPLAY=$outer wl-paste -n -t text --watch "$0" --to "$kind" "$inner" &
+if [ "$kind" = gnome ]; then
+	# GNOME's own has no wlr-data-control: its X server's, which it shares,
+	# looked at each second
+	while sleep 1; do
+		DISPLAY=$inner xclip -selection clipboard -o 2>/dev/null | "$0" --to "$kind" "$outer"
+	done
+else
+	WAYLAND_DISPLAY=$inner wl-paste -n -t text --watch "$0" --to "$kind" "$outer"
+fi
+EOF
+}
+
 plasma_inner() {
 	cat <<'EOF'
 #!/bin/sh
@@ -86,6 +156,21 @@ exec plasmashell
 EOF
 }
 
+# Its entry among the programs: the name and icon of its Mac app (linoxs gui
+# finds it by Exec; linoxs apps makes an app of it). Not shown inside the
+# desktops themselves.
+entry() {	# KIND NAME
+	case "$1" in
+	xfce) n=Xfce i=org.xfce.about ;; plasma) n="KDE Plasma" i=kde ;; gnome) n=GNOME i=org.gnome.Settings ;;
+	esac
+	printf '[Desktop Entry]\nType=Application\nName=%s (%s)\nComment=The %s desktop of %s, in one window\n' "$n" "$2" "$n" "$2"
+	printf 'Exec=/usr/local/bin/linoxs-desktop\nIcon=%s\nCategories=System;\nNotShowIn=XFCE;KDE;GNOME;\n' "$i"
+}
+
+put_entry() {	# NAME KIND
+	entry "$2" "$1" | "$X" run -u root -i "$1" sh -c 'cat >/usr/share/applications/linoxs-desktop.desktop'
+}
+
 install_into() {	# NAME KIND
 	echo "linoxs: installing $2 in $1; this takes a few minutes" >&2
 	"$X" run -u root "$1" sh -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
@@ -93,8 +178,10 @@ install_into() {	# NAME KIND
 		</dev/null || fail "installing $2 failed"
 	session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop'
 	plasma_inner | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner'
+	clipboard | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard'
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v2"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
@@ -125,5 +212,19 @@ add)
 	case "$size" in *x*) ;; *) usage ;; esac
 	[ -f "$HOME_STORE/envs/$name/desktop" ] ||
 		fail "$name has no desktop; linoxs desktop add $name xfce|plasma|gnome"
-	exec "$X" gui -e "W=${size%x*}" -e "H=${size#*x}" "$name" /usr/local/bin/linoxs-desktop ;;
+	# Desktops made before there was an entry, for the name and icon, and a
+	# title in the session script: both, once
+	if [ ! -f "$HOME_STORE/envs/$name/desktop-v2" ]; then
+		kind=$(cat "$HOME_STORE/envs/$name/desktop")
+		echo "linoxs: bringing $name's desktop up to date (the clipboard, its name)" >&2
+		"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
+			{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
+		session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop' || true
+		clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' || true
+		put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v2"
+	fi
+	case $(cat "$HOME_STORE/envs/$name/desktop") in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=Desktop ;; esac
+	# The title also from here: a compositor with file capabilities
+	# (KWin) does not let linoxs read it from its own variables
+	exec "$X" gui -e "W=${size%x*}" -e "H=${size#*x}" -e "LINOXS_WINDOW_TITLE=$t: $name" "$name" /usr/local/bin/linoxs-desktop ;;
 esac

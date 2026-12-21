@@ -7,7 +7,9 @@ For each of Xfce, Plasma and GNOME an environment `desk-KIND`, made once with
 windows hidden: its window comes at the size asked for, and draws a desktop
 (a picture of more than a few colours). In each, a terminal is found and
 started from the desktop's own search, with the keyboard, and a command typed
-in it runs. Closing the window ends it. Run from the repository; LINOXS_HOME
+in it runs. The window and its app have the desktop's name; text copied on
+the Mac is in the desktop's own clipboard, and the other way. Closing the
+window ends it. Run from the repository; LINOXS_HOME
 is the store. Needs Docker Hub and Debian's mirrors the first time."""
 import os, re, subprocess, sys, tempfile, time, zlib, struct
 
@@ -137,6 +139,27 @@ for kind in kinds:
         d.do(f'shot 0 {tmp}/{kind}-term.png')
     check(f'{kind}: a terminal started from the desktop, and a command typed in it', ok == '/tmp/desk.ok',
           f'nothing ran; see {tmp}/{kind}-term.png')
+    title = {'xfce': 'Xfce', 'plasma': 'KDE Plasma', 'gnome': 'GNOME'}[kind]
+    a = d.do('windows')
+    check(f'{kind}: the window is called "{title}: {name}"', a.endswith(f'{title}: {name}'), a)
+    a = d.do('app')
+    check(f'{kind}: its app is "{title} ({name})"', a.endswith(f'; {title} ({name})'), a)
+    # The clipboard: as the desktop's programs see it, with their variables
+    see = ('p=$(pgrep -x xfce4-panel || pgrep -x plasmashell || pgrep -x gnome-shell | head -1); p=${p%%%%[!0-9]*}; '
+           'eval "$(tr "\\0" "\\n" </proc/$p/environ | grep -E "^(XDG_RUNTIME_DIR|WAYLAND_DISPLAY)=" | sed "s/^/export /")"; '
+           'if [ %s = gnome ]; then export DISPLAY=:2 XAUTHORITY=$(ls -t $XDG_RUNTIME_DIR/.mutter-Xwaylandauth.* | head -1); %s; '
+           'else %s; fi')
+    user = 'root'		# who may reach the desktop's sockets, whoever runs it
+    d.do('copy from-the-mac-' + kind)
+    time.sleep(4)
+    got = run('exec', '-u', user, name, 'sh', '-c', see % (kind, 'timeout 3 xclip -selection clipboard -o',
+                                                          'timeout 3 wl-paste -n')).stdout.strip()
+    check(f'{kind}: the Mac\'s clipboard in the desktop', got == 'from-the-mac-' + kind, got)
+    run('exec', '-u', user, name, 'sh', '-c', see % (kind, 'printf from-%s | xclip -selection clipboard -i' % kind,
+                                                     'printf from-%s | wl-copy' % kind))
+    time.sleep(3 if kind != 'gnome' else 5)
+    got = d.do('text')
+    check(f'{kind}: the desktop\'s clipboard on the Mac', got == 'from-' + kind, got)
     d.do('close 0')
     check(f'{kind}: closing the window ends it', d.end() == 0, d.p.returncode)
 print('PASS' if not bad else 'FAIL')

@@ -1083,6 +1083,11 @@ static void open_link(const char *p, size_t len)
 	url[len] = 0;
 	for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
 		ok |= !strncasecmp(url, kinds[i], strlen(kinds[i]));
+	/* No link: the browser itself (open-on-mac with nothing to open) */
+	int browser = !strcmp(url, "about:browser");
+	char app[PATH_MAX];
+	if (browser)
+		ok = !with && !default_browser(app, sizeof(app));
 	if (!ok || (times[at] && now_ms() - times[at] < 10000))
 		return;
 	times[at] = now_ms();
@@ -1097,6 +1102,8 @@ static void open_link(const char *p, size_t len)
 			_exit(0);
 		if (with)
 			execl(with, with, url, (char *)NULL);
+		else if (browser)
+			execl("/usr/bin/open", "open", app, (char *)NULL);
 		else
 			execl("/usr/bin/open", "open", "-u", url, (char *)NULL);
 		_exit(127);

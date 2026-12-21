@@ -20,6 +20,17 @@ void open_link(NSString *s)
 	static double times[5];		/* no more in 10 s, whatever a program does */
 	static int at;
 	NSURL *u = s ? [NSURL URLWithString:s] : nil;
+	/* No link: the browser itself (open-on-mac with nothing to open) */
+	if ([s isEqual:@"about:browser"] && !test_mode) {
+		NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://"]];
+		if (app && !(times[at] && now() - times[at] < 10)) {
+			times[at] = now();
+			at = (at + 1) % 5;
+			[NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:[NSWorkspaceOpenConfiguration configuration]
+				completionHandler:nil];
+		}
+		return;
+	}
 
 	/* Nothing that starts a program on the Mac, or opens a file of it */
 	if (![@[ @"http", @"https", @"mailto" ] containsObject:u.scheme.lowercaseString ?: @""])

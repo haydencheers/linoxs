@@ -16,7 +16,8 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION, GTK_SHELL,
 	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
 	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE,
-	DMABUF, PARAMS, PS_MANAGER, PS_SOURCE, PS_OFFER, PS_DEVICE };
+	DMABUF, PARAMS, PS_MANAGER, PS_SOURCE, PS_OFFER, PS_DEVICE,
+	DC_MANAGER, DC_SOURCE, DC_OFFER, DC_DEVICE };
 
 @interface Obj : NSObject { @public
 	uint32_t oid;
@@ -35,6 +36,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	id waits;		/* Memory that is to come first */
 	BOOL dead;
 	NSSize want;		/* its first window's size, if it asked (LINOXS_WINDOW_SIZE) */
+	NSString *title;	/* the title of all its windows, if it asked (LINOXS_WINDOW_TITLE) */
 }
 @end
 
@@ -176,6 +178,8 @@ extern uint32_t next_serial(void);
 void frame_in(const struct win_frame *f, const uint8_t *p);
 void event(Obj *o, int opcode, const char *fmt, ...);	/* u i f s o a, as in the protocol */
 NSArray *objects(Client *c, int kind);
+int source_send_op(Source *s);		/* its send event: wl_data_source's or the others' */
+void dc_announce(Obj *device);		/* zwlr_data_control: the clipboard to a device, or to all (nil) */
 void flush(void);
 void fire_frames(Surface *s);
 void output_changed(void);

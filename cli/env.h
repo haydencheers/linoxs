@@ -120,4 +120,6 @@ struct out_head {
 	uint32_t stream, len;
 };
 
+int default_browser(char *path, size_t n);
+
 #endif

@@ -53,16 +53,43 @@ GNOME's Terminal will not start without one (exit status 8).
   output takes no size before its first picture.
 - **`/tmp/.X11-unix` is root's** before a session with windows begins: an X
   server (labwc's Xwayland) refuses one that a user's X server left.
+- **The window's title**, "Xfce: NAME": `LINOXS_WINDOW_TITLE`, read as the size
+  is. KWin has a file capability (`cap_sys_nice`), so its variables cannot be
+  read; then those of the program that `linoxs gui` started stand for it.
+- **Its app**: an entry `linoxs-desktop.desktop` in the environment (Name "KDE
+  Plasma (NAME)", the desktop's own logo; hidden in the desktops themselves),
+  which `linoxs gui` finds by its Exec, as for any program: the name in the
+  menu bar and the icon in the Dock. `linoxs apps NAME` makes a Mac app of it.
+- **The clipboard.** None of the three nested compositors passes it between
+  its window (ours) and its own programs. So our compositor now has
+  `zwlr_data_control_manager_v1` (what clipboard tools such as `wl-copy` use;
+  Mac changes are told when a window of ours becomes active), and the session
+  starts `/usr/local/bin/linoxs-clipboard`, which copies text with `wl-paste
+  --watch` and `wl-copy` between ours and the desktop's (KWin and labwc have
+  data control too). GNOME's has none: its Xwayland's clipboard, with `xclip`,
+  looked at each second. What was last copied is not copied back.
+- **`wayland-0.lock`.** Our socket's lock was not held, so labwc took
+  `wayland-0` as a stale socket and removed ours: nothing could reach the
+  Mac's compositor by name after it started. Process 1 now holds the lock, as
+  libwayland does.
+- **"The Mac's browser"**, our entry for links (decision 0013), is listed by
+  Plasma although hidden; started without a link it now opens the Mac's own
+  browser.
+- Desktops made before these are brought up to date when next opened, once
+  (`envs/NAME/desktop-v2`).
 
 ## Tested
 
 `tools/window/desktop-test.py`: for each, the window at the size asked for, a
 desktop drawn, a terminal started from the desktop (Xfce: its dock; Plasma:
 KRunner; GNOME: the overview's search), a command typed in it that runs, and
-the window's close ending it. 12 of 12 checks pass.
+the window's close ending it; its title and app name; text copied on the Mac
+read by the desktop's programs, and text copied there on the Mac. 24 of 24
+checks pass (21 Dec 2026).
 
 ## Not done
 
 - Drawn at one pixel a point: a little soft on a Retina screen (Plasma is
   sharp: KWin takes the scale).
+- The clipboard between Mac and desktop is text only, not pictures.
 - Only Debian 13 is set up for (`desktop add` takes Ubuntu's names too, untried).

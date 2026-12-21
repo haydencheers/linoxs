@@ -23,6 +23,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -74,6 +75,7 @@ static int gpu_fd = -1;		/* the listening socket for Venus */
 static int x_fd[2] = { -1, -1 }, x_num;
 static enum { X_NONE, X_WAITS, X_ASKED, X_RUNS } x_is;
 static char **run_env;			/* the program's environment */
+static int lock_fd = -1;		/* wayland-0.lock, held */
 static pid_t x_pid;
 static char *x_tar;
 static size_t x_len;
@@ -943,9 +945,11 @@ static char **start_links(char **env)
 	snprintf(path, sizeof(path), "%s/share/applications", open_dir);
 	mkdir(path, 0700);
 	/* A pipe takes up to 4096 bytes in one piece */
-	put_file("open-on-mac", 0700, "#!/bin/sh\nfor u; do\n\t[ ${#u} -le 4000 ] && printf '%%s\\n' \"$u\" >%s/links || exit 1\ndone\n", open_dir);
+	put_file("open-on-mac", 0700, "#!/bin/sh\n[ $# = 0 ] && set -- about:browser\n"
+		 "for u; do\n\t[ ${#u} -le 4000 ] && printf '%%s\\n' \"$u\" >%s/links || exit 1\ndone\n", open_dir);
 	put_file("share/applications/linoxs-open.desktop", 0600,
-		 "[Desktop Entry]\nType=Application\nName=The Mac's browser\nExec=%s/open-on-mac %%u\nNoDisplay=true\n"
+		 "[Desktop Entry]\nType=Application\nName=The Mac's browser\nComment=Opens links in the browser of the Mac\n"
+		 "Exec=%s/open-on-mac %%u\nNoDisplay=true\nIcon=web-browser\n"
 		 "MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/mailto;\n", open_dir);
 	put_file("share/applications/mimeinfo.cache", 0600, "[MIME Cache]\nx-scheme-handler/http=%1$s;\n"
 		 "x-scheme-handler/https=%1$s;\nx-scheme-handler/mailto=%1$s;\n", "linoxs-open.desktop");
@@ -1084,6 +1088,8 @@ void x_dir_is_roots(void)
 }
 
 /* LINOXS_WINDOW_SIZE of process PID, "WxH", or nothing */
+/* LINOXS_WINDOW_SIZE and LINOXS_WINDOW_TITLE of the program, for its windows
+ * (linoxs desktop: the compositor nested in one) */
 static void wanted_size(pid_t pid, char *to, size_t n)
 {
 	char path[64], env[16384];
@@ -1094,14 +1100,28 @@ static void wanted_size(pid_t pid, char *to, size_t n)
 	ssize_t got = fd < 0 ? -1 : read(fd, env, sizeof(env) - 1);
 	if (fd >= 0)
 		close(fd);
+	/* A program with file capabilities (kwin_wayland) is not ours to read:
+	 * the variables of the one we started, then */
+	if (got <= 0 && run_env) {
+		got = 0;
+		for (char **v = run_env; *v; v++)
+			if (!strncmp(*v, "LINOXS_WINDOW_", 14) && got + (ssize_t)strlen(*v) + 1 < (ssize_t)sizeof(env)) {
+				strcpy(env + got, *v);
+				got += (ssize_t)strlen(*v) + 1;
+			}
+	}
+	char size[32] = "", title[200] = "";
 	for (ssize_t i = 0; i < got; i += (ssize_t)strlen(env + i) + 1) {
 		env[got] = 0;
 		if (!strncmp(env + i, "LINOXS_WINDOW_SIZE=", 19) &&
-		    sscanf(env + i + 19, "%ux%u", &w, &h) == 2 && w >= 100 && h >= 100 && w <= 8192 && h <= 8192) {
-			snprintf(to, n, "%ux%u", w, h);
-			return;
-		}
+		    sscanf(env + i + 19, "%ux%u", &w, &h) == 2 && w >= 100 && h >= 100 && w <= 8192 && h <= 8192)
+			snprintf(size, sizeof(size), "%ux%u", w, h);
+		else if (!strncmp(env + i, "LINOXS_WINDOW_TITLE=", 20))
+			snprintf(title, sizeof(title), "%s", env + i + 20);
 	}
+	/* "WxH", then a line with the title its windows shall have */
+	title[strcspn(title, "\n")] = 0;
+	snprintf(to, n, "%s%s%s", size, *title ? "\n" : "", title);
 }
 
 static char **start_x(char **env)
@@ -1557,7 +1577,7 @@ static void serve(int listener, pid_t prog)
 				/* The first size it asks for: LINOXS_WINDOW_SIZE=WxH, as
 				 * `linoxs desktop` gives a nested desktop, which takes
 				 * the size it is given and has no other way to say */
-				char want[32] = "";
+				char want[256] = "";
 				if (!gpu)
 					wanted_size(who.pid, want, sizeof(want));
 				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, want, (uint32_t)strlen(want));
@@ -1670,6 +1690,13 @@ char **start_windows(char **env, char **argv, int bus)
 		fprintf(stderr, "linoxs: %s: %s\n", dir, strerror(errno));
 		_exit(126);
 	}
+	/* Its lock, as libwayland's: else a compositor started inside (a
+	 * nested desktop's) takes the socket's name as a stale one's */
+	char lock[160];
+	snprintf(lock, sizeof(lock), "%s/wayland-0.lock", dir);
+	lock_fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0640);
+	if (lock_fd >= 0)
+		flock(lock_fd, LOCK_EX | LOCK_NB);
 	snprintf(a.sun_path, sizeof(a.sun_path), "%s/wayland-0", dir);
 	if (bind(s, (struct sockaddr *)&a, sizeof(a)) || listen(s, 16)) {
 		fprintf(stderr, "linoxs: %s: %s\n", a.sun_path, strerror(errno));
@@ -1730,7 +1757,7 @@ char **start_windows(char **env, char **argv, int bus)
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1])
+			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd)
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

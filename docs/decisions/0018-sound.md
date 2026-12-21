@@ -1,7 +1,7 @@
 # 0018: Sound
 
-Status: proposed, 20 Dec 2026 (plan G.9). Nothing built yet. Claims marked [I]
-are from memory and still to be checked in the first step.
+Status: proposed, 20 Dec 2026 (plan G.9). The Linux half is tried (below); the
+Mac half is not built. Claims marked [I] are from memory and not yet checked.
 
 ## The question
 
@@ -25,7 +25,7 @@ the machine and none is needed.
    from the distribution's packages, started by the session as now the D-Bus
    session is (or by systemd's user units with `--init systemd`).
 2. **One sink and one source that are pipes.** PipeWire's `pipe-tunnel` module
-   [I] writes what is played to a named pipe as plain samples (48 kHz, 2
+   writes what is played to a named pipe as plain samples (48 kHz, 2
    channels, 32-bit float) and reads what is recorded from another.
    `/dev/linoxs/sound-out` and `/dev/linoxs/sound-in`, made by process 1 like
    `/dev/linoxs/links`.
@@ -52,11 +52,21 @@ the machine and none is needed.
 - **PulseAudio over TCP to a server on the Mac:** needs PulseAudio installed on
   the Mac.
 
-## Questions for the first step
+## Tried: the Linux half
 
-- Does `pipe-tunnel` exist in the PipeWire of Debian 13, Ubuntu 26.04 and
-  Fedora 43, with these arguments? If not: `module-pipe-sink` of
-  `pipewire-pulse`, or a small PipeWire client of ours.
+21 Dec 2026, `tools/env/sound-trial.sh` in `linoxs run --rm debian:13`
+(PipeWire 1.4.2, WirePlumber, `pipewire-pulse`, all from Debian; no systemd,
+no D-Bus): with only the configuration above, PulseAudio's `pactl` sees
+"PulseAudio (on PipeWire 1.4.2)" with our pipe as its default sink. `paplay`
+of a 2 s tone of 440 Hz at half volume took 2.1 s, and what came out of the
+pipe was that tone: 439 Hz counted, peak 0.500, 32-bit float, two channels.
+So nothing in the kernel or in process 1 is needed for this half.
+
+## Questions left
+
+- The same in Ubuntu 26.04 and Fedora 43 (both have PipeWire 1.x [I]).
+- Where process 1 puts the configuration: `/etc/pipewire/pipewire.conf.d/`,
+  written at start when `pipewire` is installed.
 - Is PipeWire in the images that people use for desktops, or must linoxs
   install it, as it asks for `xwayland`?
 - What it costs: frames of 10 ms are 3,840 bytes, 384 KB/s, which is little for

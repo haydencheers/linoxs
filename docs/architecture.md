@@ -45,6 +45,22 @@ be (see [Could a normal VM do this?](#could-a-normal-vm-do-this)). What it gives
   windows, sound and files are a function call away, not across a virtual
   device.
 
+**What the VM is for.** Not to hold a kernel, as a normal VM does, but:
+
+- **To catch every system call and fault** of the Linux programs and hand it
+  to the kernel. That is its main job.
+- **To keep programs inside their machine's memory.** Only the machine's RAM
+  is mapped into the VM, and a program sees only what its own page tables map
+  of it. The rest of the Mac process (the kernel's code, linoxs's own memory)
+  is not in the VM at all.
+- **To fix the machine's CPUs and memory.** A machine has as many CPUs as the
+  VM has vCPUs (`--cpus`), and as much memory as its RAM region (`-m`; 512 MB
+  for a run, 2 GB for an environment). These are real limits of a machine,
+  like a computer's, not shares of one kernel as docker's cgroups are: `nproc`
+  and `free` inside show them. They are set when the machine starts, so
+  `linoxs update -m` and `--cpus` count from its next start. Memory that is
+  not used is not taken from the Mac, and what is freed goes back.
+
 **The price:** each system call leaves the VM and comes back, about 750 ns
 where a VM's kernel takes 70. That is macOS's cost for a VM exit, and there is
 no way around it short of putting the kernel back inside

@@ -116,4 +116,15 @@ mkdir "$tmp/own"
 check "chown, and who made a file, in a shared folder" "$(L run --no-net -v "$tmp/own:/data" -v "$root/tools/env:/t:ro" -w /data debian:13 sh /t/owners.sh 2>&1)" "$(cat tools/env/owners.txt)"
 check "kept for the next machine" "$(L run --no-net -v "$tmp/own:/data" -w /data debian:13 stat -c '%n %u:%g' l ro d/f d/sub/g | xargs)" "l 7:7 ro 999:999 d/f 999:999 d/sub/g 999:999"
 check "the Mac's own owner and contents stay" "$(stat -f %u "$tmp/own/ro") $(cat "$tmp/own/d/f")" "$(id -u) mine"
+# shared folders and files added and taken away after it was made
+mkdir -p "$tmp/later"; echo later >"$tmp/later/a"; echo one >"$tmp/onefile"
+L create vupd --image alpine:3 >/dev/null 2>&1
+L update -v "$tmp/later:/later:ro" -v "$tmp/onefile:/etc/one" vupd >/dev/null
+check "update -v: a folder and a file from the next start" "$(L run vupd sh -c 'cat /later/a /etc/one; touch /later/b 2>/dev/null || echo ro')" "later
+one
+ro"
+L update --volume-rm /later vupd >/dev/null
+check "update --volume-rm" "$(L run vupd sh -c 'ls /later | wc -l; cat /etc/one')" "0
+one"
+L rm -f vupd >/dev/null 2>&1
 [ $fails = 0 ] && echo PASS || { echo FAIL; exit 1; }

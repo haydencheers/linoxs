@@ -97,28 +97,98 @@ int container_unpause(int argc, char **argv)
 
 /* ---- update ---- */
 
+/* The GUEST path of a saved -v */
+static const char *guest_of(const char *spec)
+{
+	const char *g = strchr(spec, ':');
+	return g ? g + 1 : spec;
+}
+
+static int same_guest(const char *spec, const char *path)
+{
+	const char *g = guest_of(spec);
+	size_t n = strcspn(g, ":");
+	size_t m = strlen(path);
+
+	while (m > 1 && path[m - 1] == '/')
+		m--;
+	return n == m && !strncmp(g, path, n);
+}
+
+/* Shared folders and volumes from the next start: those at a path in GONE
+ * go, those in ADD come (in place of one at the same path) */
+static void change_volumes(const char *name, const struct list *gone, const struct list *add_)
+{
+	FILE *f = fopen(file_of(name, "options"), "r");
+	struct list w = { 0 };
+	char *line = NULL;
+	size_t cap = 0;
+	ssize_t n;
+	int found[64] = { 0 };
+
+	while (f && (n = getline(&line, &cap, f)) > 0) {
+		if (line[n - 1] == '\n')
+			line[n - 1] = 0;
+		add(&w, strdup(line));
+	}
+	if (f)
+		fclose(f);
+	const char *tmp = xasprintf("%s.new", file_of(name, "options"));
+	FILE *o = fopen(tmp, "w");
+	if (!o)
+		fail("%s: %s", name, strerror(errno));
+	for (int i = 0; i < w.n; i++) {
+		int drop = 0;
+		if (!strcmp(w.v[i], "-v") && i + 1 < w.n) {
+			for (int k = 0; k < gone->n; k++)
+				if (same_guest(w.v[i + 1], gone->v[k]))
+					drop = 1, found[k < 64 ? k : 63] = 1;
+			for (int k = 0; k < add_->n; k++)
+				if (same_guest(w.v[i + 1], xasprintf("%.*s", (int)strcspn(guest_of(add_->v[k]), ":"), guest_of(add_->v[k]))))
+					drop = 1;
+		}
+		if (drop) {
+			i++;
+			continue;
+		}
+		fprintf(o, "%s\n", w.v[i]);
+	}
+	for (int k = 0; k < add_->n; k++)
+		fprintf(o, "-v\n%s\n", add_->v[k]);
+	if (fclose(o) || rename(tmp, file_of(name, "options")))
+		fail("%s: %s", name, strerror(errno));
+	for (int k = 0; k < gone->n && k < 64; k++)
+		if (!found[k])
+			fprintf(stderr, "linoxs: %s: nothing was mounted at %s\n", name, gone->v[k]);
+}
+
 int container_update(int argc, char **argv)
 {
 	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL;
+	struct list vols = { 0 }, gone = { 0 }, vabs = { 0 };
 	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 },
-		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 }, { 0 } };
-	const char *use = "update [-m SIZE] [--cpus NUMBER] NAME...";
+		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 },
+		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { 0 } };
+	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] NAME...";
 	struct list w = word_options(argc, argv, t, use), found = { 0 };
 
 	if (cpus && (quota || period))
 		fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
 	if (quota || period)
 		cpus = cpus_of(quota, period);
-	if (!w.n || (!mem && !cpus))
+	if (!w.n || (!mem && !cpus && !vols.n && !gone.n))
 		fail("usage: linoxs %s", use);
 	if (mem && size_option(mem, 0) < 64 << 20)
 		fail("--memory %s: at least 64m", mem);
 	fail_status = 125;		/* as docker's, for a word it cannot read */
 	cpu_count(cpus);
 	fail_status = 1;
+	volumes(&vols, &vabs);		/* checked, and with whole paths */
 	for (int i = 0; i < w.n; i++)
 		add(&found, must_find(w.v[i]));
 	for (int i = 0; i < w.n; i++) {
+		if (gone.n || vabs.n)
+			change_volumes(found.v[i], &gone, &vabs);
 		/* Of two, the later counts. */
 		FILE *f = fopen(file_of(found.v[i], "options"), "a");
 		if (!f || (mem && fprintf(f, "-m\n%s\n", mem) < 0) ||

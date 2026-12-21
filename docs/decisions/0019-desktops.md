@@ -39,7 +39,7 @@ GNOME 48's nested mode draws into an X11 window. Tried, in order:
 
 Without systemd GNOME stops at once (it asks logind for the session). It needs
 a session bus of its own (`dbus-run-session`): with the environment's,
-programs it starts (Terminal) went to the Mac's windows. And a UTF-8 locale:
+programs it starts (Terminal) did not appear in it. And a UTF-8 locale:
 GNOME's Terminal will not start without one (exit status 8).
 
 ## Changes elsewhere

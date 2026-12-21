@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * EL1 shim for linoxs. From the M1 spike (spikes/hvf-trap/src/shim.S); M3
  * adds resume_framed, the entry the host uses to start or resume EL0 from

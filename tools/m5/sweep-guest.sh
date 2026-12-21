@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Inside a Linux root: run every ELF program in /usr/bin and /bin with
 # --version (stdin /dev/null, 5 s limit) and report the ones that die of a
 # signal or print a page-size complaint:

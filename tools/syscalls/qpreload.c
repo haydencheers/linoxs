@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* qpreload.so: plan P.8 spike, stage 3. LD_PRELOAD it into a server so that
  * its reads and writes go through the system call queue (LINOXS_QUEUE=1 on
  * the Mac). Without the queue every call takes the ordinary way.

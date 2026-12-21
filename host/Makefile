@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # linoxs macOS host. Wildcard rules on purpose: adding a file under
 # os-darwin/ or a test under tests/ needs no edit here, so parallel work on
 # different host files never collides in this Makefile.

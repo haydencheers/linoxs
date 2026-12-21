@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Export kernel edits from the working checkout (KSRC, default
 # /Volumes/linoxs-cs/linux, a git repo whose first commit is the pinned tree)
 # into kernel/patches/. Files that come from kernel/overlay are left out:

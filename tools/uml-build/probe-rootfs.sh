@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Runs inside a debian:12 container with all capabilities (see probes.sh).
 # Builds /work/deb-root: a Debian 12 tree with every package the M0 probe
 # workloads need, plus the hello-world image saved for offline `docker load`,

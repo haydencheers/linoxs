@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build the image every performance test runs in, and load the identical
 # archive into linoxs, Apple container and Carrick.
 #

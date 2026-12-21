@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * The Darwin host layer without the kernel: a mock upcall table stands in
  * for it, and each check drives the same downcalls the kernel would.

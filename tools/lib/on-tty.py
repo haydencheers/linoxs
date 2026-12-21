@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """Run a command on a terminal of its own, as a person would; copy its output.
 
     python3 -I tools/lib/on-tty.py SECONDS COMMAND [ARG...]

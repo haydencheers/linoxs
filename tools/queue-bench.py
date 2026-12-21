@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """queue-bench.py: a request through shared memory to another core and back,
 against a system call that leaves the VM (plan P.6a). Build first:
 spikes/hvf-trap/build.sh. Run it from the repository, with nothing else running."""

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """count.py NAME COMMS: in the guest, trace for a moment and summarise the
 system calls of the programs whose name is in COMMS (a,b): which, how long in
 the kernel (mean; the trace counts whole microseconds), how often another

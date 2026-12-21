@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # docker run's command lines, unchanged, with linoxs run (plan B.4).
 #
 #   tools/m6/docker-flags-test.sh

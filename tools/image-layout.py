@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """image-layout.py ROOTFS.EXT4...: how much of an image's file data could be
 shared with macOS's file cache in 16 KiB pages (plan B.1b)? A page can if its
 16 KiB lie in one piece, starting at a multiple of 16 KiB of the disk file."""

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # In debian:13, as root, with a new folder of the Mac's as the working
 # directory: Linux's owners in shared folders (host/os-darwin/hostfs.c).
 chmod 755 .

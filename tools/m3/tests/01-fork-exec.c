@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* fork, exec, wait: exit statuses and argv/env survive exec. */
 #include <string.h>
 #include <sys/wait.h>

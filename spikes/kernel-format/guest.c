@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * The ELF side of spike 2.1: stands in for the UML kernel. Freestanding,
  * static-pie, -ffixed-x18, no libc. Exercises what UML needs from its host:

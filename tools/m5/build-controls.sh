@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Control binaries for the 16K survey: tools/m4/tests/hello.c linked with
 # 4 KiB maximum page size (as some toolchains and Android-style builds do),
 # static and dynamic, with and without separate code segments. Debian 13

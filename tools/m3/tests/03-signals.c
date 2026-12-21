@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* signals: handlers run and return (sigreturn), kill between processes,
  * alarm + pause, a SIGSEGV handler sees the fault address, SIG_DFL kills. */
 #include <setjmp.h>

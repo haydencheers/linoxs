@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * kprobe: the shim is mapped EL1-only (TTBR1, AP = EL1 only). A read from EL0
  * must fault. Expected: host reports SIGSEGV (permission fault), status 139.

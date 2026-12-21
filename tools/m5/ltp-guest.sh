@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Inside the LTP root: run the tests listed in $RES/list ("tag command..."
 # lines, from LTP's runtest files), starting at line $FROM (1-based).
 # Prints "START n tag" before and "END n tag status seconds" after each

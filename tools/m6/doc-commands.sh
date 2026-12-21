@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Command lines from the documentation of 20 images of Docker Hub (the
 # `docker run` lines of docker-library/docs, 20 Dec 2026), with linoxs for
 # docker, and other ports and paths (plan B.5c). Each must do what it is for.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # image: postgres:17
 # kind: baseline
 # privileged: yes (strace mode attaches to the server: CAP_SYS_PTRACE)

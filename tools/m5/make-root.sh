@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # make-root.sh NAME IMAGE 'SETUP COMMAND'
 # Runs SETUP in a container from IMAGE (e.g. package installs), tars the
 # container's filesystem and unpacks it at /Volumes/linoxs-cs/roots/NAME

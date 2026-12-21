@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * hvf-check: confirm Hypervisor.framework works for this binary on this Mac.
  *

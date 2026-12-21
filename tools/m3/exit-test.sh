@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M3 exit test: boot linoxs on build/m3/root.ext4, whose /sbin/init
 # (tools/m3/init.sh) runs the programs in tools/m3/tests -- fork/exec,
 # pipes, signals, copy-on-write, preemption, BusyBox shell -- as Linux

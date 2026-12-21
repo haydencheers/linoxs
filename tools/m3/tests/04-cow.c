@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* copy-on-write: after fork, writes on either side stay private; many
  * pages; a child of a child. */
 #include <string.h>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* BusyBox shell: pipelines, subshells, redirection, background jobs. */
 #include <string.h>
 #include <sys/wait.h>

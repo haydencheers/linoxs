@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Registers and system calls survive interruption: processes, twice as many
  * as CPUs, hold a value of their own in every register while the timer and
  * other CPUs stop them, and check that each system call happened just once.

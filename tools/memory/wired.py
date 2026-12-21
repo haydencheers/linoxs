@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """wired.py COMMAND...: run it, and say how much more memory macOS has wired
 (cannot page out) afterwards than before. Differences below about 100 MB are
 noise. See docs/performance.md, "Memory that macOS keeps"."""

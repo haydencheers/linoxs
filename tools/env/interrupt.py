@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """interrupt.py LINOXS ENVIRONMENT COUNT: ^C in `linoxs run ENVIRONMENT`, while it
 runs, at any early moment: the program must end. 4 of 800 went on before
 kill_group (guest/init/sessions.c)."""

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * s1pt: arm64 stage-1 translation tables in guest RAM. Lifted from the M1
  * spike (spikes/hvf-trap/src/s1pt.c) for the HVF backend (decision 0002,

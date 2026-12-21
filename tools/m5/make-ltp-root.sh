@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds LTP (release tag $LTP_TAG) in a Debian 13 container and exports the
 # container as the root /Volumes/linoxs-cs/roots/debian13-ltp, with LTP
 # installed in /opt/ltp. The source is cloned from

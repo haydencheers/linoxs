@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 // hello: write(1, msg, len); exit_group(0). Pure assembly, no runtime.
 	.text
 	.globl _start

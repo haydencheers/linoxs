@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """exit-test.py [IMAGE]: memory that programs in the guest free goes back to
 the Mac (plan B.1), and comes back unharmed when used again. IMAGE needs
 python3 (default linoxs-perf:1). Prints PASS/FAIL, then PASS or FAIL."""

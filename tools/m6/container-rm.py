@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """container-rm.py LINOXS COUNT: containers made with --rm, 8 at a time, that
 end by themselves, by rm -f, stop after restart, or ^C at any moment: each must
 go, leave its name free and give the right status. LINOXS_HOME needs alpine:3."""

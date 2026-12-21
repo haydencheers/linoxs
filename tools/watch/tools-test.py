@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """tools-test.py: three common tools, each with its own file watcher, reload
 when a file is saved on the Mac (plan D.1): node --watch, deno run --watch,
 traefik's file provider. Each save is done in two ways: written in place, and

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # The same command lines for docker and linoxs (container-test.sh compares).
 # $D: the command. Prints "== CASE", then standard output and exit status.
 # Messages on standard error differ and are not compared.

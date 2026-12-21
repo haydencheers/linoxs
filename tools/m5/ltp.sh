@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # ltp.sh linoxs|ref SUITE...: run LTP runtest suites (e.g. syscalls mm)
 # from the root /Volumes/linoxs-cs/roots/debian13-ltp (make-ltp-root.sh).
 #

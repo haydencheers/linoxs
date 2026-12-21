@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """layers.py SC [ROUNDS]: where a system call's time goes (plan P.7). In turn: only
 leaving the VM and coming back; a whole trap without Linux; real calls in linoxs
 with 1 and 4 CPUs. SC: directory with `sc`, sc.c built static. Medians, lowest to

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M1 trap benchmark: RUNS (default 5) runs each of
 #   - the trap round trip: tests/guest/bench, N getppid via svc at EL0, with
 #       trap-plain      plain shim, host reads only what the stub needs

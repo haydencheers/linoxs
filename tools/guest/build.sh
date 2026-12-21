@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds the guest side of `linoxs run` in a Debian 13 container:
 #   build/guest/initramfs.cpio  newc archive: /init (guest/init/linoxs-init.c,
 #                               static), /dev/console

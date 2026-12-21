@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # sweep.sh pull|run|ref [IMAGE...]: popular images under linoxs's 16 KiB pages.
 #
 #   pull   fetch the images of sweep.txt (or those named), three at a time

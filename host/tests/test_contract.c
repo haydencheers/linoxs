@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* The generated contract links: every downcall slot is filled (by a real
  * implementation or its weak stub) and the version matches. */
 #include <linoxs/hostabi.h>

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # linoxs ssh: environments over SSH, for editors (plan D.2, decision 0015).
 #
 #   tools/env/ssh-test.sh

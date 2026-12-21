@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """linoxs gui: real Linux programs in windows, without showing any.
 
 The window program (LINOXS_WINDOW_TEST) takes commands in place of the Mac's

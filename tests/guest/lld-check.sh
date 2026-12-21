@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Cross-check the loader against a real ELF linker: link the same objects with
 # ld.lld inside a Debian 13 container (Apple container), then run them.
 # Needs: tests/guest/build.sh and spikes/hvf-trap/build.sh already run.

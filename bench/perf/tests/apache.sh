@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Apache with wrk, in the guest
 . /t/sh.inc
 mkdir -p /var/run/apache2 /var/log/apache2 /run/lock

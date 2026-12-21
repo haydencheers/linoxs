@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds build/guest/unpack-root/, the small Linux root in which
 # linoxs-image runs guest/unpack/linoxs-unpack.c to turn image layers into
 # an ext4 file: linoxs-unpack, Debian 13's e2fsprogs tools, and their

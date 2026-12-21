@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * segv: touching memory after munmap must not succeed. Expected result: the
  * host reports SIGSEGV at the unmapped address and exits with status 139.

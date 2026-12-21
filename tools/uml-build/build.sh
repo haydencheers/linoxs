@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Task 0.11: build and boot the pinned arm64 UML port inside a Debian 13
 # container under Apple container.
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # smoke.sh ROOT IMAGE: run tools/m5/smoke-guest.sh in ROOT twice --
 #   linoxs  : build/host/linoxs run --root ROOT (16 KiB pages)
 #   ref     : chrooted into ROOT inside an Apple container VM from IMAGE

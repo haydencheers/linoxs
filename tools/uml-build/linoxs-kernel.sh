@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build the UML kernel for the linoxs macOS host (CONFIG_UML_HOST_LINOXS) in
 # a Debian 13 container. Source: a case-sensitive checkout (default
 # /Volumes/linoxs-cs/linux; KSRC=...). Objects: O=/work/build-linoxs[VARIANT] on the

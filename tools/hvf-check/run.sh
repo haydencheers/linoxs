@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build hvf-check twice: ad-hoc signed with the hypervisor entitlement, and
 # without it. Expect the first to PASS and the second to fail with HV_DENIED.
 set -eu

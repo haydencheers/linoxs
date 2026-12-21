@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* qsc: plan P.8 spike. The same calls as sc.c, through the system call queue
  * (LINOXS_QUEUE=1 on the Mac) and, for comparison, the ordinary way. Built
  * static inside Linux: gcc -O2 -static -o qsc qsc.c */

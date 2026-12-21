@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Darwin errno values reach the kernel as Linux values. */
 #include <errno.h>
 #include <linoxs/os_host.h>

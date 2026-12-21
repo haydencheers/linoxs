@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Several CPUs (decision 0009): the races that only exist when threads of
  * one program, and the kernel on their behalf, really run at the same time.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """Does macOS keep memory for each Linux process (docs/upstream-bugs.md, 15)?
 
   tools/memory/kept-test.py

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # image: golang:1.23-bookworm
 # kind: baseline
 # privileged: no

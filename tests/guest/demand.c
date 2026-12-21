@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * demand: anonymous memory and stack that are only mapped when touched.
  * mmap 32 MiB anonymous (nothing mapped yet), write every 4 KiB page, read

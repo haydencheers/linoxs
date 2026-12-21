@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build the M0 workload image once and load the identical archive into both
 # Apple container and Carrick, so both runtimes run the same bits.
 #

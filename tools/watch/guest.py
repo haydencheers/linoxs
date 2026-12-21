@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """guest.py DIR: watches DIR and all below with inotify; prints each event as
 "MASKS PATH" and obeys stdin: "watch PATH", "read PATH", "write PATH TEXT",
 "mv A B", "rm PATH", "quiet SEC" (prints "quiet" after SEC without events)."""

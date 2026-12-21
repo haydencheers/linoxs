@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """qservers.py ROUNDS: plan P.8 stage 3. Redis and nginx in linoxs-perf:1 on 4
 CPUs, rounds alternating: queue off; queue on without the preload; queue on
 with reads/writes queued; also epoll; and nginx with two workers, queue off.

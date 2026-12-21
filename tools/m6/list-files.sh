@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # list-files.sh OUTFILE: describe every file in this root, for comparing
 # linoxs's unpacked image with the same image elsewhere. Run inside the image
 # as root, with /cmp mounted: path|type|mode|uid:gid|link target|links|mtime,

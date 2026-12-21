@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Inside linoxs-perf:1 (plan P.8, stage 3): one server under load, with or
 # without the queue's preload. $1: none | rw | epoll; $2: redis | nginx |
 # nginx2 (two workers). Prints M lines; "M requests N" counts all requests.

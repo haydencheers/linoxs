@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """port-taken.py LINOXS COUNT: `run -d --rm` with a port of the Mac that is taken,
 8 at a time. The machine's keeper then goes while the command still talks to it:
 each must fail with 125, say why, and leave nothing. 24 of 400 were killed by

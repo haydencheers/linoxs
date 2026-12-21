@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 #include "s1pt.h"
 #include <errno.h>
 #include <stddef.h>

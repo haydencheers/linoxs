@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Timings, not checks: syscall round trip (getppid), page fault on fresh
  * anonymous memory, fork+exit+wait, fork+exec+wait. Measured inside the
  * guest with clock_gettime(CLOCK_MONOTONIC); best of 5 batches. */

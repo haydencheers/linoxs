@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Make a linoxs kernel tree from the pinned source: apply kernel/patches in
 # order, then copy kernel/overlay over it.
 #   kernel/apply.sh /path/to/pinned/linux-um-arm64   (a clean extract of 32e5e10b)

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Connect the disk image with the kernel source and the test roots, if it is
 # not connected: Linux's source needs a file system that tells upper from lower
 # case. The scripts that need it call this; nobody else has to.

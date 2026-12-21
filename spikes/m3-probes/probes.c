@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * M3 probes: two Hypervisor.framework facts the HVF backend depends on.
  *

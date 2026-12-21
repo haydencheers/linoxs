@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 set -u
 apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends pipewire pipewire-pulse wireplumber pulseaudio-utils sox >/dev/null 2>&1
 export XDG_RUNTIME_DIR=/run/u; mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR

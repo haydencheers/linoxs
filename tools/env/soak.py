@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """soak.py MINUTES [JOBS]: builds for a long time (plan D.5).
 
 Compiles git (from Debian's source package) again and again in three places at

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * s1pt: build and edit arm64 stage-1 translation tables in guest RAM.
  *

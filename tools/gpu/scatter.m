@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 // Does Metal take scattered pages of a shared file, mapped next to each other, as one buffer?
 #import <Metal/Metal.h>
 #include <sys/mman.h>

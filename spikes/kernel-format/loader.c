@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * The Mach-O side of spike 2.1, option (a): load a static-pie aarch64 ELF
  * into this process, relocate it, make its text executable, and call its

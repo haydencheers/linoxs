@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Exit-code, argv, env, stdio and cwd check for `linoxs run`. */
 #include <stdio.h>
 #include <stdlib.h>

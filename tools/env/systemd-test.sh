@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # create --init systemd (decision 0016): Debian, Ubuntu and Fedora, with
 # PostgreSQL and nginx (and Docker in Debian) as services.
 #

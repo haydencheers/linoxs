@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Task 0.12: run the M0 probe workloads (01-07) inside the UML kernel built
 # by build.sh, booted under Apple container. A probe only counts as a linoxs
 # advantage if Carrick fails it and this UML kernel passes it.

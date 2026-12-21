@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # gpu-test.sh runs this in the environment, as root
 cd /opt/draw || exit 1
 free() { echo 3 > /proc/sys/vm/drop_caches; awk '/MemFree/{print int($2/1024)}' /proc/meminfo; }

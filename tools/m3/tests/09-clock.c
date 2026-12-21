@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Clocks read without a system call (the vDSO) agree with the system call:
  * a system call's answer always lies between vDSO reads made just before and
  * just after it. Also after the clock is set, and in a time namespace. */

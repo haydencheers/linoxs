@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Prelude prepended to every workload script; runs inside the guest under sh.
 #
 # A workload reports through marker lines on stdout, never its exit status:

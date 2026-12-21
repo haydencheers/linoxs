@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Logins to registries (plan 6.7), against registry.py on this Mac: one that
 # gives tokens, as Docker Hub does, and one that wants the password each time.
 # LINOXS_IMAGE: the program to test (default build/host/linoxs-image).

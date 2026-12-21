@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Spike 2.1, option (a). Builds the ELF guest the way the kernel would be
 # built (clang + ld.lld in Debian 13, freestanding, static-pie, -ffixed-x18),
 # checks it never touches x18, builds the Mach-O loader here, signs it like

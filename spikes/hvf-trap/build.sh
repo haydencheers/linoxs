@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build hvf-trap (ad-hoc signed with com.apple.security.hypervisor) and the
 # guest test programs. Output: build/hvf-trap/hvf-trap, build/guest/*.
 set -eu

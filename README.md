@@ -1,124 +1,117 @@
 # linoxs
 
-Run a real Linux kernel as an ordinary macOS process on Apple Silicon. Linux
-programs run natively inside a kernel-less Hypervisor.framework VM; their
-syscalls and page faults trap out to a User-mode Linux kernel in macOS
-userspace.
+linoxs runs a real Linux kernel as an ordinary macOS process on Apple Silicon.
+It needs no virtual machine with a kernel of its own, no daemon and no root.
 
-Status: **M3 done**: Linux programs run. The UML kernel runs as a macOS
-process and its processes run at EL0 under Hypervisor.framework: a static
-BusyBox shell, fork/exec, pipes, signals and copy-on-write pass
-(`tools/m3/exit-test.sh`). M0, M1 and M2 are done too.
+Linux programs run natively on the CPU, at EL0, inside a Hypervisor.framework
+VM with no kernel in it. When a program makes a system call or touches memory
+it may not, the VM exits. The kernel then handles it: an arm64 port of
+User-mode Linux (UML), running in macOS user space in the same process. See
+[the design](docs/DESIGN.md) for how and why.
 
-M4 (done): `linoxs run [--root DIR] [-v HOST:GUEST] [-p HOST:GUEST] PROGRAM ARGS`
-runs a Linux arm64 program like a Mac command: stdio, exit codes,
-signals, terminals, host directories, dynamically linked programs given a
-Linux root, outbound networking and published ports. Networking needs
-libslirp (`brew install libslirp`); without it `linoxs` runs with no
-network.
+**Status: a research project.** It works well enough to use day to day. You
+can run container images, keep Linux environments, and open Linux programs as
+Mac windows with GPU drawing and sound. It has not had wide use, and parts
+depend on undocumented behaviour of macOS. Expect rough edges.
 
-```
-make -C host && tools/guest/build.sh && tools/guest/x11.sh && tools/uml-build/linoxs-kernel.sh
-build/host/linoxs run ./some-linux-arm64-program args
-```
+## What it can do
 
-M6 (in progress): container images, with no daemon. Images are kept in
-`~/.linoxs`; a run never changes them.
+- **Container images, docker's way, with no daemon.** Most of docker's
+  commands and options, with the same output
+  ([which ones](docs/docker-cli.md)):
 
-```
-tools/guest/build-unpack.sh
-build/host/linoxs run -it debian:13 bash
-build/host/linoxs images          # also: pull, load, rmi, login, logout
-build/host/linoxs run -p 5432:5432 -e POSTGRES_PASSWORD=... postgres:17
-build/host/linoxs run -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=... postgres:17   # keeps its data
-build/host/linoxs run -d --name web -p 8080:80 nginx   # as docker's: ps, logs, exec, stop, start, rm
-build/host/linoxs run -d --rm --name tmp redis         # deleted when it ends
-```
+  ```sh
+  linoxs run -it debian:13 bash
+  linoxs run -d --name web -p 8080:80 nginx
+  linoxs run -p 5432:5432 -v pgdata:/var/lib/postgresql/data -e POSTGRES_PASSWORD=x postgres:17
+  linoxs ps; linoxs logs web; linoxs exec -it web sh; linoxs rm -f web
+  ```
 
-An environment is a Linux system that keeps its changes (decision 0008).
-It starts with the first program run in it and stops after the last:
+  Docker Compose works too, against the Docker daemon run inside linoxs
+  ([example](examples/compose/README.md)).
 
-```sh
-build/host/linoxs create dev --image debian:13 -v ~/src:/src
-build/host/linoxs run dev apt-get install -y git
-build/host/linoxs shell dev      # in as many terminals as you like
-build/host/linoxs start dev      # keep it running; linoxs stop dev
-build/host/linoxs backup dev dev.tar.gz   # when stopped; linoxs restore dev.tar.gz dev2
-build/host/linoxs ls
-```
+- **Environments**: named Linux systems that keep their changes, can run
+  systemd, and start on first use ([decision 0008](docs/decisions/0008-environments.md)):
 
-A project can describe its environment in a file `linoxs.conf` (decision 0017). The
-smallest one is `image debian:13`; `setup` lines are commands to run once:
+  ```sh
+  linoxs create dev --image debian:13 -v ~/src:/src
+  linoxs shell dev
+  linoxs backup dev dev.tar.gz
+  ```
 
-```sh
-cd my-project && linoxs up         # shows the file and asks, makes it, opens a shell
-linoxs up npm test                 # later: a program in it
-```
+  A project can describe its own in a file `linoxs.conf`; `linoxs up` makes
+  it and opens a shell ([decision 0017](docs/decisions/0017-project-file.md)).
+  Editors that work over SSH reach it as `dev.linoxs`, with no port opened
+  ([decision 0015](docs/decisions/0015-ssh.md)).
 
-Editors that work over SSH (VS Code's Remote-SSH and others), and `ssh` itself,
-reach an environment as `NAME.linoxs` (decision 0015). No port is opened:
+- **Linux programs as Mac windows.** A Wayland compositor drawn by Metal
+  ([decision 0013](docs/decisions/0013-windows.md)), with X11 programs through
+  Xwayland. The menu bar, the Dock, the clipboard and the keyboard layout are
+  the Mac's. Each program gets a small Mac app with its icon:
 
-```sh
-build/host/linoxs ssh dev          # log in; the first time, installs an SSH server there
-build/host/linoxs ssh --config     # adds one line to ~/.ssh/config, for editors
-```
+  ```sh
+  linoxs run dev apt-get install -y thunar
+  linoxs gui dev thunar
+  linoxs apps dev          # all of them in ~/Applications/Linux, for Spotlight
+  ```
 
-Programs with windows open as windows of the Mac, drawn by Metal (decision
-0013); menus, the clipboard and the keyboard layout are the Mac's:
+  Vulkan and GTK 4 draw on the Mac's GPU through Mesa's Venus and KosmicKrisp
+  drivers ([decision 0014](docs/decisions/0014-gpu.md)). Sound from PipeWire
+  plays on the Mac ([decision 0018](docs/decisions/0018-sound.md)).
 
-```sh
-build/host/linoxs run dev sh -c 'apt-get update && apt-get install -y thunar adwaita-icon-theme'
-build/host/linoxs gui dev thunar
-```
+## Requirements
 
-They run as an ordinary user with your name on the Mac and a home of their own,
-made when first needed; files in shared folders are yours on both sides. `run`
-and `shell` stay root's (`-u NAME` chooses). `sudo`, once installed, asks for no
-password. An environment made before 20 Dec 2026 has no such user: there `gui`
-runs as root unless told `-u`.
+- An Apple Silicon Mac with macOS 26 or later.
+- Xcode or its Command Line Tools.
+- To build the kernel and the guest programs: Apple's
+  [`container`](https://github.com/apple/container) (they are built in Debian
+  13 containers), and a case-sensitive volume for the kernel source
+  ([machine setup](docs/dev-setup.md)).
+- Optional: `brew install libslirp` for networking (without it, programs have
+  no network), and `brew install mesa` for drawing on the GPU.
 
-A program run this way gets a small Mac app, in `~/.linoxs/envs/NAME/apps/`,
-with its own name and icon. "Keep in Dock" works: a click later starts the
-environment and the program. Its actions ("New Window" and others) are in the
-Dock's menu. `linoxs rm` removes the apps with the environment.
-
-Programs that know only X11 work too, as windows like the others, if the
-environment has Xwayland (Debian: `apt-get install xwayland`).
-
-To have all of an environment's programs in Spotlight and the Apps view, in
-`~/Applications/Linux`:
+## Building
 
 ```sh
-build/host/linoxs apps dev
+make -C host                       # the Mac programs, in build/host/
+tools/guest/build.sh               # process 1 of the guest
+tools/guest/build-unpack.sh        # what unpacks images
+tools/guest/x11.sh                 # Xwayland support (optional)
+kernel/apply.sh /path/to/linux     # onto a clean checkout of the pinned tree,
+                                   # see kernel/README.md
+KSRC=/path/to/linux tools/uml-build/linoxs-kernel.sh
+build/host/linoxs run -it alpine:3 sh
 ```
 
-They follow what is installed and removed later, `linoxs rename` and `linoxs
-rm`. `linoxs apps --rm dev` takes them away again.
+The programs run from `build/host/`. Images and environments are kept in
+`~/.linoxs` (or `$LINOXS_HOME`).
 
-Vulkan programs draw on the Mac's GPU (decision 0014) if the Mac has Homebrew's
-`mesa` and the environment has a Mesa with the Venus driver, as Debian 13's
-`mesa-vulkan-drivers`. GTK 4 programs do so by themselves. Without these, the
-CPU draws. OpenGL is the CPU's too, as the GPU has only OpenGL 2.1 and ES 2.0
-here; for a program that needs no more, `linoxs gui -e LINOXS_OPENGL=gpu` is
-much faster.
+## Tests and measurements
 
-```sh
-brew install mesa
-build/host/linoxs run dev apt-get install -y mesa-vulkan-drivers vulkan-tools
-build/host/linoxs gui dev vkcube --wsi wayland
-```
+`tools/test-all.sh` runs every regression set (27 of them, about 10
+minutes). [Performance](docs/performance.md) compares linoxs with Apple's
+`container` and Carrick, measured, with method and hardware. Results are in
+`results/`.
 
-Programs' own menus are in the Mac's menu bar: those of Qt programs by
-themselves, those of most GTK 3 programs (Thunar) if the environment has the
-package `appmenu-gtk3-module`. Others, such as GNOME's, have none and get an
-Edit menu.
+## Documents
 
-- [Example](examples/compose/README.md): an application, PostgreSQL and Redis with Docker Compose
-- [Docker's commands and options](docs/docker-cli.md), and which of them linoxs has
-- [Design](docs/DESIGN.md): architecture, risks, milestones, verification log
-- [Host-function inventory](docs/host-inventory.md): what UML needs from the host, and the macOS equivalent
-- [Candidate workloads](docs/workloads.md): what M0 will run on Carrick and Apple `container`
-- [Decisions](docs/decisions/)
-- [M0 report](docs/m0-report.md): results and recommendation
-- [Plan](docs/plan.md): M0 tasks, who does what, status
+- [Design](docs/DESIGN.md): architecture, risks, how it was checked
+- [Decisions](docs/decisions/): each design choice and why
+- [Plan](docs/plan.md): what was done, what is left, and status
+- [Docker's commands and options](docs/docker-cli.md), and which linoxs has
+- [Problems found in other projects](docs/upstream-bugs.md), and how linoxs
+  works around them
+- [Reliability](docs/reliability.md), [system call speed](docs/syscall-queue.md)
+- [Host-function inventory](docs/host-inventory.md): what UML needs from its
+  host, and the macOS equivalent
 - [Machine setup](docs/dev-setup.md)
+
+## Licence
+
+GPL-2.0, as the Linux kernel it is built around: see [LICENSE](LICENSE).
+Parts come from other projects under their own licences, listed in
+[NOTICE.md](NOTICE.md).
+
+The kernel is a fork of
+[zalexdev/linux-um-arm64](https://github.com/zalexdev/linux-um-arm64) (arm64
+UML), with the changes in [kernel/](kernel/README.md).

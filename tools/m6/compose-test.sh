@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Several services with Docker Compose in an environment (plan D.4): the
 # example in examples/compose. Needs the network (Docker Hub, PyPI).
 # Prints PASS/FAIL per check, then PASS or FAIL.

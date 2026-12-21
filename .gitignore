@@ -1,3 +1,4 @@
 /build/
 .DS_Store
 /results/m0/*-selftest/
+__pycache__/

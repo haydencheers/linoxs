@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """Each visit adds a row to the database and one to a counter in the cache."""
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

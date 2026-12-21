@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Runs inside a debian:13 container (same glibc the UML kernel was built
 # against; see probes.sh). Packs the probe workloads into the Debian tree,
 # makes an ext4 image, boots the UML kernel on it and reports each verdict.

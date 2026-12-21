@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 . /t/sh.inc
 P=(/usr/lib/postgresql/*/bin); mkdir -p /var/pg /var/run/postgresql; chown postgres /var/pg /var/run/postgresql
 export HOME=/tmp

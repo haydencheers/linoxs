@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """Turn <work>/layer.tar into a one-layer image archive at <work>/linoxs-m0.tar.
 
 The archive is in both formats at once, as Docker 25+ writes them: an OCI

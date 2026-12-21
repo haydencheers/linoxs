@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Freestanding runtime for linoxs guest test programs (aarch64 Linux ABI). */
 #ifndef RT_H
 #define RT_H

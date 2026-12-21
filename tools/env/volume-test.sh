@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Named volumes (plan D.3a, decision 0010).
 #
 #   tools/env/volume-test.sh

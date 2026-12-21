@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """exit-test.py [IMAGE]: programs in the guest that watch a shared folder
 notice what happens to it on the Mac (plan D.1). IMAGE needs python3
 (default linoxs-perf:1). Prints PASS/FAIL per check, then PASS or FAIL."""

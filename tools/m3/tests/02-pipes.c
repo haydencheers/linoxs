@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* pipes: 4 MiB through a pipe between processes, data intact; EOF; EPIPE. */
 #include <errno.h>
 #include <signal.h>

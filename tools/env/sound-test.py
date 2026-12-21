@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """sound-test.py: sound from Linux reaches the Mac unchanged (decision 0018).
 
 Two environments, `sound-test` and `sound-test-systemd` (--init systemd), made

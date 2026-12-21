@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * EL1 shim for linoxs, M1 version.
  *

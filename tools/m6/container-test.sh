@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Docker's words for containers (decision 0012): the same command lines, run
 # by real docker (docker:dind, inside linoxs) and by linoxs, must print the
 # same and exit alike; then what only linoxs has. LINOXS_HOME needs alpine:3,

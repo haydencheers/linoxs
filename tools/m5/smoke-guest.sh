@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Runs inside a Linux root (under linoxs, or chrooted in a reference VM):
 # a smoke test per program. Prints "PASS name", "FAIL name status" or
 # "SKIP name" (program not installed); each test's output goes to

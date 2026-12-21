@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # An environment on a full disk: the Mac's, then its own (plan D.5).
 #
 #   tools/env/full-test.sh

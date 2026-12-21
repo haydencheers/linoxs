@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """make-test-image.py BUSYBOX OUTDIR: an OCI layout whose layers exercise the
 layer rules (whiteouts, opaque directories, replacement, hard links, hostile
 names) for tools/m6/exit-test.sh. No network, no container tool."""

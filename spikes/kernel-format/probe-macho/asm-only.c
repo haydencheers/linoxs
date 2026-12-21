@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* Constructs the Linux kernel relies on everywhere, compiled for Mach-O to
  * see which the Apple toolchain rejects (spike 2.1, option b). */
 typedef int (*initcall_t)(void);

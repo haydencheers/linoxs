@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M1 exit tests: run every guest program under every shim mode and check the
 # exit status (and, for hello, the output). Prints PASS/FAIL per case.
 set -u

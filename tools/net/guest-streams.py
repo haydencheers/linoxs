@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # In the guest: TCP server on 9000 (S n seed: send n bytes of the pattern;
 # R n seed: receive and check them) and UDP echo on 9001. As a client
 # (argv: HOST PORT): download and upload through outbound connections.

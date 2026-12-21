@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # copy, backup and restore of environments (plan D.5).
 #
 #   tools/env/backup-test.sh

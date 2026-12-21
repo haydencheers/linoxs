@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M0 workload driver. Runs each workload in a fresh container on one runtime
 # and records verdicts and timings.
 #

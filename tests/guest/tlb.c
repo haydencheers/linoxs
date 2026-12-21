@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * tlb: madvise(MADV_DONTNEED) on private anonymous memory must drop the page,
  * so the next read sees zero (Linux semantics). The host unmaps the page from

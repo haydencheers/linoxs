@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M2 exit test: the UML kernel, running as a macOS process, mounts an ext4
 # root and panics only because init cannot run (there is no userspace
 # backend until M3).

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Environments test (plan E.2 and E.3, decision 0008).
 #
 #   tools/env/exit-test.sh

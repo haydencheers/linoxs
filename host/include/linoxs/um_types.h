@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Kernel types the macOS host layer needs, with the exact layout the UML
  * kernel uses (zalexdev/linux-um-arm64 32e5e10b, ARCH=um SUBARCH=arm64).

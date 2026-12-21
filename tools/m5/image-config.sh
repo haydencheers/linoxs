@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # image-config.sh IMAGE ROOT
 # Saves the parts of IMAGE's config (arm64 variant) that `linoxs run
 # --root ROOT` uses, under ROOT/.linoxs/:

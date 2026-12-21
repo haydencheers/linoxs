@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M4 exit test: `linoxs run` with single binaries.
 #
 #   tools/m4/exit-test.sh          build what is missing, run every check

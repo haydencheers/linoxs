@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # nginx with wrk, in the guest
 . /t/sh.inc
 nginx -c /t/nginx.conf & p=$!; up 9000

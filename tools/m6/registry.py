@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """registry.py LAYOUT PORTFILE: a tiny container registry for tests. Serves an
 OCI layout as HOST/test/app:1 the way Docker Hub does: 401 with a Bearer
 challenge, a token service, and blobs through a redirect to another host name

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # linoxs up: a project's environment from its linoxs.conf (plan D.3).
 #
 #   tools/env/project-test.sh

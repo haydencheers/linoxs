@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """minild: a tiny static linker for aarch64 Linux ELF test programs.
 
 Why it exists: this Mac has no ld.lld (Xcode ships no ELF linker, Apple's ld

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Runs inside an arm64 Debian 13 container (Linux 7.2 needs clang >= 17; Debian 12 has 14) (see build.sh). Builds the pinned
 # arm64 UML port, makes an Alpine ext4 root and boots it once.
 # /work is a container volume (case-sensitive, kept between runs) holding the

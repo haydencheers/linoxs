@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 // regs: every EL0 register except x0 must survive a syscall unchanged.
 // Fills x1-x30, q0-q31, TPIDR_EL0, NZCV and sp with patterns, does getppid
 // 1000 times, then checks them. Exit status = number of mismatches (0 = ok).

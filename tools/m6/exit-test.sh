@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # M6 test: container images (decision 0007), without a network or any
 # container tool.
 #

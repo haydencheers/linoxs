@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds the M4 test programs into build/m4/bin (Linux arm64, static unless
 # noted) in a Debian 13 container, plus Debian's static BusyBox.
 set -eu

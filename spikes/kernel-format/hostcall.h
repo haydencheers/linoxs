@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Spike 2.1, option (a): the interface between a Mach-O host process and an
  * ELF "kernel" it loads. Shared by both sides, so it must mean the same thing

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # What linoxs gui gives an environment for programs that know only X11 (plan
 # G.8): build/guest/x11.tar, with xwayland-satellite (MPL-2.0) and what it needs
 # to run in any distribution: a loader (as ld.so) and libraries. Built from

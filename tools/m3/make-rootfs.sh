@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds build/m3/root.ext4: ext4 root with Debian's static BusyBox
 # (busybox-static, aarch64) and the M3 test programs (tools/m3/tests/*.c,
 # built static with gcc in the same container). /sbin/init is

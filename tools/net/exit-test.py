@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """exit-test.py [IMAGE]: the network between the Mac and a guest carries data
 unharmed: published TCP and UDP ports, many connections at once, and outbound
 connections from the guest. IMAGE needs python3 (default linoxs-perf:1).

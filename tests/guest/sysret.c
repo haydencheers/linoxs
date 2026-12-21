@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * sysret: argument and return passing. Unknown syscalls return -ENOSYS;
  * getppid returns the host's constant; write returns the byte count; argv

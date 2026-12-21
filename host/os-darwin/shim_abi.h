@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * Shared between the shim (shim.S) and the host: blob layout and the layout
  * of the register frame the "framed" vectors save into guest memory.

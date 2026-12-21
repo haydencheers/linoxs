@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Build the static aarch64 Linux test programs into build/guest/.
 #
 # The task asked for clang --target=aarch64-linux-gnu -nostdlib -static

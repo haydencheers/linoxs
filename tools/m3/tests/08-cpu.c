@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* What EL0 may use on arm64 Linux: the generic timer's virtual counter and
  * frequency (CNTKCTL_EL1.EL0VCTEN, which Linux sets) and AT_HWCAP that
  * reports the CPU's real features (at least FP and AdvSIMD). */

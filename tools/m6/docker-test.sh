@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # dockerd, containerd and runc from the docker:dind image inside linoxs
 # (plan 6.6, B.2). Needs the network (Docker Hub). PASS/FAIL per check.
 set -u

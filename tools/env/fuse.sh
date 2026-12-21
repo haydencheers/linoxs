@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # In an environment, as an ordinary user: file systems that programs serve.
 # Needs bindfs, squashfuse, squashfs-tools, python3. Prints one line per check.
 cd "$(mktemp -d)" && mkdir a b sq sm && echo one >a/x || exit

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # Builds build/m2/root.ext4: a small ext4 file system for the M2 exit test.
 # M2 has no userspace backend, so init cannot run whatever it is; the image
 # only has to be a valid ext4 root with the usual mount points. Made in a

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
 # /sbin/init for the M3 root file system: run every test in /m3, report,
 # power off. tools/m3/run-tests.sh reads the "M3:" lines.
 export PATH=/bin:/sbin:/usr/bin

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /* preemption: a child spinning in user code is preempted by the timer, so
  * the parent's sleep ends on time and it can kill the child. */
 #include <signal.h>

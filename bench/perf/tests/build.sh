@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Compile 40 C files, a git repository of 2000 files, an archive
 . /t/sh.inc
 mkdir /var/w; cd /var/w

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Run every regression set at the same time (about 3 minutes; LTP is apart:
 # tools/m5/ltp.sh). Prints one line for each; output in build/test-all/.
 # Exit status 1 if one fails.

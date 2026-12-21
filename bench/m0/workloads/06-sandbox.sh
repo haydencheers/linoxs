@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # image: linoxs-m0:1
 # kind: probe
 # privileged: yes

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 """hog.py: the guest's side of exit-test.py. Commands on stdin:
   fill MB      allocate and write MB, answer "filled"
   free         let it go, answer "freed"

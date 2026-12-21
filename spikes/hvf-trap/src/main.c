@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * hvf-trap: linoxs milestone M1, a standalone HVF trap prototype.
  *

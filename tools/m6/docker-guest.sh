@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # Runs in the docker:dind image (docker-test.sh): start dockerd, use it.
 check() { if [ "$2" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1: got '$2', want '$3'"; fi; }
 # overlay2 cannot use an overlay as its upper layer: give it a tmpfs

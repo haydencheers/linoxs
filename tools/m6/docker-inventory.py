@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
 """docker-inventory.py: is docs/docker-cli.md complete and true (plan B.5a)?
 Asks docker's own client (image docker:cli, run by linoxs) for all its
 commands and options, and linoxs run whether it accepts each option.

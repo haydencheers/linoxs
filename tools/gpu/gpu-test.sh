@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0
 # Linux programs on the Mac's GPU (plan G.4).
 #
 #   tools/gpu/gpu-test.sh

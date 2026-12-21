@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
 # In linoxs-perf:1: each server of the performance tests, traced under load
 . /b/sh.inc
 load() { "$@" >/tmp/load 2>&1 & l=$!; nap; nap; nap; nap; nap; nap; }

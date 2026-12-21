@@ -1,7 +1,9 @@
 # Linux kernel in macOS userspace: design brief
 
-Status: M0 exit test met (18 Dec 2026, see below); M0 report and M1 in progress. Brief written 18 December 2026; first verification
-pass the same day (see "Verification log" at the end). Project name: **linoxs**.
+The design brief the project started from, 18 December 2026, with its
+verification log at the end. It is kept as written, with corrections where a
+claim was found wrong; what was built since, and its status, is in
+[the plan](plan.md) and [the decisions](decisions/). Project name: **linoxs**.
 
 ## Summary
 

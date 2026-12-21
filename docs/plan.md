@@ -1,10 +1,20 @@
 # Plan
 
-Last updated 18 Dec 2026. The design and milestone exit tests are in
-`DESIGN.md`; this file is the working order of tasks and who does what.
+Last updated 21 Dec 2026. The design and milestone exit tests are in
+`DESIGN.md`; this file is the working order of tasks, who does what, and where
+each stands.
+
+Where things stand, 21 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
+5.1, stopped at a spike: programs run with 16 KiB pages), and most later work.
+Open: D.2 (VS Code, which needs trying by hand), D.5 (Mac sleep
+and wake, a day of builds, a week of real use), G.5 (a browser with GPU
+compositing), G.6 (by hand on the real screen), G.9 (sound against video,
+recording), G.10 (pictures on the clipboard, the second clipboard), B.5's
+last words (`diff`, `network`) and L.1 (an idea for later). All 28 test sets
+pass (`tools/test-all.sh`).
 
 Rule from the brief: no milestone starts until the previous one's exit test
-passes. So only M0 is planned in detail; later milestones are a sketch.
+passes.
 
 ## M0: validate the premise
 

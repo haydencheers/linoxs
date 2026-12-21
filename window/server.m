@@ -216,6 +216,9 @@ static void gone(Obj *o)
 	case SOURCE:
 		source_gone((Source *)o);
 		break;
+	case PS_SOURCE:
+		primary_gone((Source *)o);
+		break;
 	}
 	uint32_t oid = o->oid;
 	o->oid = 0;
@@ -487,6 +490,7 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "org_kde_kwin_server_decoration_manager", KDE_MANAGER, 1 }, { "wp_viewporter", VIEWPORTER, 1 },
 	{ "wp_cursor_shape_manager_v1", SHAPES, 1 }, { "xdg_activation_v1", ACTIVATION, 1 },
 	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 3 },
+	{ "zwp_primary_selection_device_manager_v1", PS_MANAGER, 1 },
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
 
@@ -595,6 +599,15 @@ void read_source(Source *src, NSString *mime, void (^then)(NSData *))
 			then(all);
 	});
 	event(src, 1, "s", mime);
+}
+
+/* An object that we make, as for an event's new_id */
+Obj *server_object(Client *c, int kind, int version)
+{
+	Obj *o = [Obj new];
+
+	add(c, o, 0xff000000 + c->next_server_id++, kind, version);
+	return o;
 }
 
 Obj *offer_for(Obj *dev, Source *src, BOOL drag)
@@ -941,6 +954,30 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		return;
 	}
 	case ON(DATA_MANAGER, 1): NEW(Obj, DEVICE); return;
+
+	/* zwp_primary_selection_v1: select, then the middle button */
+	case ON(PS_MANAGER, 0): {
+		Source *s = NEW(Source, PS_SOURCE);
+		s->mimes = [NSMutableArray new];
+		return;
+	}
+	case ON(PS_MANAGER, 1): NEW(Obj, PS_DEVICE); get(c, a, SEAT); return;
+	case ON(PS_SOURCE, 0): { NSString *m = S(a); if (m) [((Source *)o)->mimes addObject:m]; return; }
+	case ON(PS_DEVICE, 0): { Source *s = get(c, a, PS_SOURCE); U(a); if (!a->bad) set_primary(s); return; }
+	case ON(PS_OFFER, 0): {
+		NSString *m = S(a);
+		NSNumber *pipe = take_fd(c);
+		Source *s = o->link;
+		if (![pipe isKindOfClass:NSNumber.class]) {
+			a->bad = YES;
+		} else if (s && s->client) {
+			channel_send(W_PASS, pipe.unsignedIntValue, s->client->cid, NULL, 0);
+			event(s, 0, "s", m);
+		} else {
+			channel_send(W_CLOSE, pipe.unsignedIntValue, 0, NULL, 0);
+		}
+		return;
+	}
 	case ON(SOURCE, 0): { NSString *m = S(a); if (m) [((Source *)o)->mimes addObject:m]; return; }
 	case ON(SOURCE, 2): ((Source *)o)->actions = I(a); return;
 	case ON(DEVICE, 0): {
@@ -1162,6 +1199,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(DEVICE, 2): case ON(OFFER, 2): case ON(WM_BASE, 0): case ON(POSITIONER, 0): case ON(XDG_SURFACE, 0):
 	case ON(TOPLEVEL, 0): case ON(POPUP, 0): case ON(DECO_MANAGER, 0): case ON(DECO, 0): case ON(KDE_DECO, 0):
 	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0):
+	case ON(PS_MANAGER, 2): case ON(PS_SOURCE, 1): case ON(PS_OFFER, 1): case ON(PS_DEVICE, 1):
 		break;
 	default:
 		a->bad = YES;

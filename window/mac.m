@@ -588,8 +588,47 @@ void source_gone(Source *s)
 		drag.source = nil;
 }
 
+static Source *primary;
+
+static void send_primary(Client *c)
+{
+	for (Obj *d in objects(c, PS_DEVICE)) {
+		Obj *o = nil;
+		Source *s = primary;
+		if (s && s->client) {
+			o = server_object(c, PS_OFFER, d->version);
+			o->link = s;
+			event(d, 0, "o", o);
+			for (NSString *m in s->mimes)
+				event(o, 0, "s", m);
+		}
+		event(d, 1, "o", o);
+	}
+}
+
+void set_primary(Source *s)
+{
+	if (primary && primary != s)
+		event(primary, 1, "");		/* cancelled */
+	primary = s;
+	Surface *f = focus;
+	if (f)
+		send_primary(f->client);
+}
+
+void primary_gone(Source *s)
+{
+	if (primary != s)
+		return;
+	primary = nil;
+	Surface *f = focus;
+	if (f)
+		send_primary(f->client);
+}
+
 void send_selection(Client *c)
 {
+	send_primary(c);
 	for (Obj *d in objects(c, DEVICE)) {
 		Source *s = board.changeCount == chosen_at ? chosen : nil;
 		Obj *o = nil;
@@ -1441,6 +1480,16 @@ BOOL test_command(NSString *line)
 		memset(&stats, 0, sizeof(stats));
 	} else if ([c isEqual:@"text"]) {
 		printf("%s\n", [board stringForType:NSPasteboardTypeString].UTF8String ?: "");
+	} else if ([c isEqual:@"copyimage"] && w.count > 1) {	/* a PNG file on the clipboard */
+		NSData *d = [NSData dataWithContentsOfFile:w[1]];
+		[board clearContents];
+		[board setData:d forType:NSPasteboardTypePNG];
+		if (focus)
+			send_selection(focus->client);
+		printf("%s\n", d ? "ok" : "error");
+	} else if ([c isEqual:@"image"] && w.count > 1) {	/* the clipboard's PNG to a file */
+		NSData *d = [board dataForType:NSPasteboardTypePNG];
+		printf("%ld\n", d && [d writeToFile:w[1] atomically:YES] ? (long)d.length : -1L);
 	} else {
 		printf("error\n");
 	}

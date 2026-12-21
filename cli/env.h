@@ -76,6 +76,7 @@ const char *image_id(const char *w, struct list *tags);
 int image_is(const char *ref, const char *w);	/* is W a way to write REF? */
 const char *image_full(const char *w);		/* docker.io/library/alpine:latest */
 int container_export(int argc, char **argv);	/* cp.c */
+int container_diff(int argc, char **argv);
 /* upkeep.c */
 int is_paused(const char *name);
 int container_pause(int argc, char **argv);

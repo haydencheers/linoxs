@@ -1266,7 +1266,7 @@ int docker_word(int argc, char **argv)
 	static const struct { const char *word; int (*f)(int, char **); } t[] = {
 		{ "start", start }, { "stop", stop }, { "rm", rm }, { "ps", ps }, { "logs", logs },
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
-		{ "restart", restart }, { "cp", container_cp }, { "export", container_export },
+		{ "restart", restart }, { "cp", container_cp }, { "export", container_export }, { "diff", container_diff },
 		{ "images", images_cmd }, { "history", image_history }, { "rmi", image_rm }, { "pull", image_pull },
 		 { "top", container_top }, { "stats", container_stats },
 		{ "pause", container_pause }, { "unpause", container_unpause }, { "update", container_update }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },

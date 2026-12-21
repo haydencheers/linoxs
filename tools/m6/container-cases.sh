@@ -162,6 +162,13 @@ c $D cp box2:/early o/early
 c $D ps -a --filter name=box2 --format "$NAMES"
 s 'cat o/early'
 
+# --- diff: of the image's files, what was added, changed or deleted
+c $D diff box2
+$D run --name dif $A sh -c 'echo hi >/root/new; rm -rf /media; chmod 700 /srv; mkdir -p /opt/a/b; echo x >>/etc/motd; ln -s /x /usr/lnk; mv /bin/ls /sbin/ls2' >/dev/null
+s '$D diff dif | sort'
+c $D rm dif
+c $D diff dif
+
 # --- top
 s '$D top box1 | tail -n +2 | awk "{print \$NF}"'
 c $D top box2

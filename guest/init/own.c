@@ -11,6 +11,8 @@
  *                                  t: whatever the user's tar has, into PATH
  *   export                         all files, as a tar stream, without what is
  *                                  mounted there
+ *   diff                           what differs from the image, whose layers
+ *                                  come as tar streams one after another
  *   top SECONDS                    the processes; SECONDS: the Mac's time zone
  *
  * tar: ustar with pax headers where those do not do, which is what the Mac's
@@ -22,6 +24,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pwd.h>
+#include <search.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -384,7 +387,7 @@ static void make_parents(char *path)
 	}
 }
 
-struct entry {
+struct tar_entry {
 	char *name, *link;
 	char caps[256];
 	size_t ncaps;
@@ -430,7 +433,7 @@ static unsigned long long map_number(char *block, size_t *at, unsigned long long
 	}
 }
 
-static void with_holes(int fd, const char *path, const struct entry *e)
+static void with_holes(int fd, const char *path, const struct tar_entry *e)
 {
 	static char b[1 << 16];
 	char block[512];
@@ -461,7 +464,7 @@ static void with_holes(int fd, const char *path, const struct entry *e)
 		no("%s: %s", path, strerror(errno));
 }
 
-static void place(const struct entry *e, char *path, const char *link)
+static void place(const struct tar_entry *e, char *path, const char *link)
 {
 	static char b[1 << 16];
 	unsigned long long left = e->size;
@@ -545,7 +548,7 @@ static void place(const struct entry *e, char *path, const char *link)
 }
 
 /* pax headers for the next entry */
-static void extra(char *p, size_t len, struct entry *e, int *has_size, int *has_time)
+static void extra(char *p, size_t len, struct tar_entry *e, int *has_size, int *has_time)
 {
 	char *real_name = NULL;		/* "path" is one made up, whichever comes first */
 
@@ -595,12 +598,69 @@ static void extra(char *p, size_t len, struct entry *e, int *has_size, int *has_
 		e->name = real_name;
 }
 
+/* The next entry of a tar stream, its data still to come if it has any;
+ * 0 at the end of the archive (also at a clean end of input, if ANY). */
+static int next_entry(struct tar_entry *e, int any)
+{
+	struct tar h;
+	int has = 0, has_time = 0;
+
+	*e = (struct tar_entry){ 0 };
+	for (;;) {
+		size_t got = get(&h, sizeof(h));
+		if (!got && any)
+			return 0;
+		if (got != sizeof(h))
+			no("%s", got || any ? "the archive ends too early" : "nothing came to copy");
+		if (!h.name[0] && !h.sum[0])
+			return 0;
+		unsigned long long size = value(h.size, sizeof(h.size));
+		if (h.type == 'x' || h.type == 'g' || h.type == 'L' || h.type == 'K') {
+			char *x = size < 1 << 20 ? malloc((size_t)size + 1) : NULL;
+			if (!x || get(x, (size_t)size) != size)
+				no("the archive is damaged");
+			x[size] = 0;
+			skip(-size & 511);
+			if (h.type == 'x')
+				extra(x, (size_t)size, e, &has, &has_time);
+			else if (h.type == 'L')
+				e->name = strdup(x);
+			else if (h.type == 'K')
+				e->link = strdup(x);
+			free(x);
+			continue;
+		}
+		if (!e->name)
+			e->name = h.prefix[0] && !memcmp(h.magic, "ustar", 6) ?
+				str("%.155s/%.100s", h.prefix, h.name) : str("%.100s", h.name);
+		if (!e->link)
+			e->link = str("%.100s", h.link);
+		if (!(has & 1))
+			e->size = size;
+		if (!(has & 2))
+			e->uid = (unsigned)value(h.uid, sizeof(h.uid));
+		if (!(has & 4))
+			e->gid = (unsigned)value(h.gid, sizeof(h.gid));
+		if (!has_time)
+			e->t = (struct timespec){ (time_t)value(h.mtime, sizeof(h.mtime)), 0 };
+		e->mode = (unsigned)value(h.mode, sizeof(h.mode)) & 07777;
+		e->major = (unsigned)value(h.major, sizeof(h.major));
+		e->minor = (unsigned)value(h.minor, sizeof(h.minor));
+		e->type = h.type == 0 || h.type == '7' ? '0' : h.type;
+		if (e->type == '0' && *e->name && e->name[strlen(e->name) - 1] == '/')
+			e->type = '5';
+		if (e->type != '0' && e->size)	/* a hard link may come with the file */
+			skip(e->size + (-e->size & 511));
+
+		return 1;
+	}
+}
+
 static int cp_in(char *path, char kind, const char *base)
 {
 	struct tar h;
 	struct stat st;
-	struct entry e = { 0 };
-	int has = 0, has_time = 0;
+	struct tar_entry e;
 	if (*path != '/')
 		path = str("/%s", path);
 	size_t n = strlen(path);
@@ -629,52 +689,7 @@ static int cp_in(char *path, char kind, const char *base)
 			no("no such directory in the container: %s", up);
 	}
 
-	for (int any = 0; ; any = 1) {
-		size_t got = get(&h, sizeof(h));
-		if (!got && any)
-			break;
-		if (got != sizeof(h))
-			no("%s", got || any ? "the archive ends too early" : "nothing came to copy");
-		if (!h.name[0] && !h.sum[0])
-			break;
-		unsigned long long size = value(h.size, sizeof(h.size));
-		if (h.type == 'x' || h.type == 'g' || h.type == 'L' || h.type == 'K') {
-			char *x = size < 1 << 20 ? malloc((size_t)size + 1) : NULL;
-			if (!x || get(x, (size_t)size) != size)
-				no("the archive is damaged");
-			x[size] = 0;
-			skip(-size & 511);
-			if (h.type == 'x')
-				extra(x, (size_t)size, &e, &has, &has_time);
-			else if (h.type == 'L')
-				e.name = strdup(x);
-			else if (h.type == 'K')
-				e.link = strdup(x);
-			free(x);
-			continue;
-		}
-		if (!e.name)
-			e.name = h.prefix[0] && !memcmp(h.magic, "ustar", 6) ?
-				str("%.155s/%.100s", h.prefix, h.name) : str("%.100s", h.name);
-		if (!e.link)
-			e.link = str("%.100s", h.link);
-		if (!(has & 1))
-			e.size = size;
-		if (!(has & 2))
-			e.uid = (unsigned)value(h.uid, sizeof(h.uid));
-		if (!(has & 4))
-			e.gid = (unsigned)value(h.gid, sizeof(h.gid));
-		if (!has_time)
-			e.t = (struct timespec){ (time_t)value(h.mtime, sizeof(h.mtime)), 0 };
-		e.mode = (unsigned)value(h.mode, sizeof(h.mode)) & 07777;
-		e.major = (unsigned)value(h.major, sizeof(h.major));
-		e.minor = (unsigned)value(h.minor, sizeof(h.minor));
-		e.type = h.type == 0 || h.type == '7' ? '0' : h.type;
-		if (e.type == '0' && *e.name && e.name[strlen(e.name) - 1] == '/')
-			e.type = '5';
-		if (e.type != '0' && e.size)	/* a hard link may come with the file */
-			skip(e.size + (-e.size & 511));
-
+	for (int any = 0; next_entry(&e, any); any = 1) {
 		char *in = clean(e.name), *link = e.link;
 		char *at = kind == 'f' || !*in ? strdup(to) : str("%s/%s", strcmp(to, "/") ? to : "", in);
 		if (e.type == '1')	/* names another entry */
@@ -683,8 +698,6 @@ static int cp_in(char *path, char kind, const char *base)
 			place(&e, at, link);
 		free(at);
 		free(in);
-		e = (struct entry){ 0 };
-		has = has_time = 0;
 	}
 	for (size_t i = ndirs; i-- > 0; ) {
 		struct timespec t[2] = { dirs[i].t, dirs[i].t };
@@ -693,6 +706,244 @@ static int cp_in(char *path, char kind, const char *base)
 	while (get(&h, sizeof(h)))	/* tar's padding: else it gets SIGPIPE */
 		;
 	return 0;
+}
+
+/* ---- diff: what differs from the image, as docker's diff shows it ---- */
+
+/*
+ * Docker shows what is in a container's own layer. Here a container has a
+ * disk of its own, a copy of its image's, so that is compared with the
+ * image's layers, applied in order as tar streams on standard input. Changed:
+ * another kind, mode, owner or link, a file of another size or time, and a
+ * directory with anything changed below it, as docker's layer then has it.
+ */
+struct img {
+	char *path, *link;
+	char type, dead, seen;
+	unsigned mode, uid, gid;
+	unsigned long long size;
+	time_t t;
+	int layer;
+};
+
+static struct img **imgs;
+static size_t nimgs;
+static void *img_tree, *change_tree;
+static struct img **changes;	/* path and, in type, A, C or D */
+static size_t nchanges;
+
+static int by_path(const void *a, const void *b)
+{
+	return strcmp(((const struct img *)a)->path, ((const struct img *)b)->path);
+}
+
+static struct img *find_in(void **tree, const char *path)
+{
+	struct img k = { .path = (char *)path };
+	struct img **f = tfind(&k, tree, by_path);
+
+	return f ? *f : NULL;
+}
+
+static void *grow(void *p, size_t n, size_t size)
+{
+	if (!(n & (n - 1)) && !(p = realloc(p, (n ? 2 * n : 16) * size)))
+		no("out of memory");
+	return p;
+}
+
+/* Whiteouts: what earlier layers had at PATH and below it */
+static void kill_below(const char *path, int self, int layer)
+{
+	size_t n = strlen(path);
+
+	for (size_t i = 0; i < nimgs; i++) {
+		struct img *m = imgs[i];
+		if (m->layer >= layer)
+			continue;
+		if ((self && !strcmp(m->path, path)) ||
+		    (!n || (!strncmp(m->path, path, n) && m->path[n] == '/')))
+			m->dead = 1;
+	}
+}
+
+static void read_image(void)
+{
+	struct tar_entry e;
+	int layer = 0, in_layer = 0;
+
+	for (;;) {
+		if (!next_entry(&e, 1)) {
+			if (in_layer)
+				layer++;
+			in_layer = 0;
+			if (feof(stdin) || ferror(stdin))
+				return;
+			continue;
+		}
+		in_layer = 1;
+		if (e.type == '0' && e.size)
+			skip(e.size + (-e.size & 511));
+		char *p = clean(e.name), *base = strrchr(p, '/');
+		base = base ? base + 1 : p;
+		if (!strncmp(base, ".wh.", 4)) {
+			char *dir = strndup(p, base > p ? (size_t)(base - p - 1) : 0);
+			if (!strcmp(base, ".wh..wh..opq"))
+				kill_below(dir, 0, layer);
+			else
+				kill_below(*dir ? str("%s/%s", dir, base + 4) : base + 4, 1, layer);
+			continue;
+		}
+		if (!*p)
+			continue;
+		struct img *m = find_in(&img_tree, p);
+		if (!m) {
+			m = calloc(1, sizeof(*m));
+			if (!m)
+				no("out of memory");
+			m->path = p;
+			imgs = grow(imgs, nimgs, sizeof(*imgs));
+			imgs[nimgs++] = m;
+			tsearch(m, &img_tree, by_path);
+		}
+		m->dead = 0;
+		m->layer = layer;
+		m->type = e.type;
+		m->mode = e.mode;
+		m->uid = e.uid;
+		m->gid = e.gid;
+		m->size = e.holes ? e.real : e.size;
+		m->t = e.t.tv_sec;
+		m->link = e.link;
+		if (e.type == '1') {	/* the same file as another */
+			struct img *to = find_in(&img_tree, clean(e.link));
+			m->type = '0';
+			if (to) {
+				m->mode = to->mode;
+				m->uid = to->uid;
+				m->gid = to->gid;
+				m->size = to->size;
+				m->t = to->t;
+			}
+		}
+	}
+}
+
+static void change(const char *path, char kind)
+{
+	if (find_in(&change_tree, path))
+		return;
+	struct img *c = calloc(1, sizeof(*c));
+	if (!c || !(c->path = strdup(path)))
+		no("out of memory");
+	c->type = kind;
+	changes = grow(changes, nchanges, sizeof(*changes));
+	changes[nchanges++] = c;
+	tsearch(c, &change_tree, by_path);
+}
+
+static char kind_of(mode_t m)
+{
+	return S_ISDIR(m) ? '5' : S_ISLNK(m) ? '2' : S_ISCHR(m) ? '3' : S_ISBLK(m) ? '4' : S_ISFIFO(m) ? '6' :
+	       S_ISSOCK(m) ? 's' : '0';
+}
+
+static int differs(const struct img *m, const char *path, const struct stat *st)
+{
+	char link[PATH_MAX];
+
+	if (m->type != kind_of(st->st_mode) || m->mode != (st->st_mode & 07777) || m->uid != st->st_uid ||
+	    m->gid != st->st_gid)
+		return 1;
+	if (m->type == '0')
+		return m->size != (unsigned long long)st->st_size || m->t != st->st_mtime;
+	if (m->type == '2') {
+		ssize_t n = readlink(path, link, sizeof(link) - 1);
+		return n < 0 || (link[n] = 0, strcmp(link, m->link ? m->link : ""));
+	}
+	return 0;
+}
+
+/* Not the container's own: linoxs writes them, as docker mounts its */
+static const char *const not_own[] = { "etc/hosts", "etc/hostname", "etc/resolv.conf", NULL };
+
+static void compare(const char *path, const char *name, const struct stat *st, int mounted)
+{
+	struct img *m = *name ? find_in(&img_tree, name) : NULL;
+	struct dirent *e;
+
+	for (int i = 0; not_own[i]; i++)
+		if (!strcmp(name, not_own[i])) {
+			if (m)
+				m->seen = 1;
+			return;
+		}
+	if (m && !m->dead)
+		m->seen = 1;
+	if (mounted) {		/* a volume, or what the kernel makes up */
+		size_t n = strlen(name);
+		for (size_t i = 0; i < nimgs; i++)
+			if (!strncmp(imgs[i]->path, name, n) && imgs[i]->path[n] == '/')
+				imgs[i]->seen = 1;
+		return;
+	}
+	if (*name && (!m || m->dead))
+		change(name, 'A');
+	else if (*name && differs(m, path, st))
+		change(name, 'C');
+	if (!S_ISDIR(st->st_mode))
+		return;
+	DIR *d = opendir(path);
+	if (!d)
+		no("%s: %s", path, strerror(errno));
+	while ((e = readdir(d))) {
+		struct stat s;
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		char *p = str("%s/%s", strcmp(path, "/") ? path : "", e->d_name);
+		char *n = str("%s%s%s", name, *name ? "/" : "", e->d_name);
+		if (!lstat(p, &s))
+			compare(p, n, &s, s.st_dev != st->st_dev || (S_ISDIR(s.st_mode) && made_up(p, st->st_dev, s.st_dev)));
+		free(p);
+		free(n);
+	}
+	closedir(d);
+}
+
+static int by_change(const void *a, const void *b)
+{
+	return strcmp((*(struct img *const *)a)->path, (*(struct img *const *)b)->path);
+}
+
+static int diff(void)
+{
+	struct stat st;
+
+	read_image();
+	if (lstat("/", &st))
+		no("/: %s", strerror(errno));
+	compare("/", "", &st, 0);
+	for (size_t i = 0; i < nimgs; i++) {	/* gone: only the highest */
+		struct img *m = imgs[i], *up;
+		if (m->dead || m->seen)
+			continue;
+		char *s = strrchr(m->path, '/');
+		if (s && (up = find_in(&img_tree, strndup(m->path, (size_t)(s - m->path)))) && !up->dead && !up->seen)
+			continue;
+		change(m->path, 'D');
+	}
+	for (size_t i = 0, n = nchanges; i < n; i++) {	/* and the directories they are in */
+		char *p = strdup(changes[i]->path), *s;
+		while ((s = strrchr(p, '/'))) {
+			*s = 0;
+			change(p, 'C');
+		}
+		free(p);
+	}
+	qsort(changes, nchanges, sizeof(*changes), by_change);
+	for (size_t i = 0; i < nchanges; i++)
+		printf("%c /%s\n", changes[i]->type, changes[i]->path);
+	return fflush(stdout) ? 1 : 0;
 }
 
 /* ---- top: what ps -ef shows ---- */
@@ -856,6 +1107,8 @@ void own_program(char **argv)
 	}
 	if (n == 4 && !strcmp(argv[0], "cp-in"))
 		exit(cp_in(argv[1], argv[2][0], argv[3]));
+	if (n == 1 && !strcmp(argv[0], "diff"))
+		exit(diff());
 	if (n == 2 && !strcmp(argv[0], "top"))
 		exit(top(atol(argv[1])));
 	if (n == 2 && !strcmp(argv[0], "stats"))

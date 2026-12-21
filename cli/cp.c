@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -311,4 +312,91 @@ int container_top(int argc, char **argv)
 		fail("top shows what ps -ef does; for other options of ps: linoxs exec %s ps ...", argv[0]);
 	char *v[] = { "top", xasprintf("%ld", localtime(&now)->tm_gmtoff) };
 	return own_run(must_find(argv[0]), 2, v, 0, 0);
+}
+
+/* The layers of the image whose configuration is HEX, from the image or a
+ * name that stands for it; NULL if it is no longer here */
+static struct list image_layers(const char *hex)
+{
+	struct list l = { 0 };
+	char line[200];
+	FILE *f = fopen(xasprintf("%s/images/%s/layers", home(), hex), "r");
+	DIR *d;
+	struct dirent *e;
+
+	if (!f && (d = opendir(xasprintf("%s/refs", home())))) {
+		while (!f && (e = readdir(d))) {
+			FILE *r = *e->d_name == '.' ? NULL : fopen(xasprintf("%s/refs/%s", home(), e->d_name), "r");
+			if (r && fgets(line, sizeof(line), r) && !strncmp(line, "sha256:", 7) &&
+			    !strncmp(line + 7, hex, strlen(hex)) && line[7 + strlen(hex)] == '\n')
+				f = r;
+			else if (r)
+				fclose(r);
+		}
+		closedir(d);
+	}
+	if (!f)
+		return l;
+	while (fgets(line, sizeof(line), f)) {
+		line[strcspn(line, "\n")] = 0;
+		const char *h = strncmp(line, "sha256:", 7) ? line : line + 7;
+		if (*h)
+			add(&l, xasprintf("%s/blobs/sha256/%s", home(), h));
+	}
+	fclose(f);
+	return l;
+}
+
+int container_diff(int argc, char **argv)
+{
+	struct list w = word_options(argc, argv, (const struct word_opt[]){ { 0 } }, "diff NAME");
+
+	if (w.n != 1)
+		fail("usage: linoxs diff NAME");
+	const char *name = must_find(w.v[0]);
+	const char *img = file_of(name, "image");
+	FILE *f = fopen(img, "r");
+	char line[300], hex[300] = "";
+	if (!f || !fgets(line, sizeof(line), f) || !fgets(hex, sizeof(hex), f))
+		fail("%s: made without an image, so there is nothing to compare with", name);
+	fclose(f);
+	hex[strcspn(hex, "\n")] = 0;
+	struct list layers = image_layers(hex);
+	for (int i = 0; i < layers.n; i++)
+		if (access(layers.v[i], R_OK))
+			layers.n = 0;
+	if (!layers.n)
+		fail("%s: its image (%.12s) is no longer here, so there is nothing to compare with", name, hex);
+
+	int p[2];
+	if (pipe(p))
+		fail("pipe: %s", strerror(errno));
+	fcntl(p[0], F_SETFD, FD_CLOEXEC);
+	fcntl(p[1], F_SETFD, FD_CLOEXEC);
+	fflush(NULL);
+	pid_t feed = fork();
+	if (feed < 0)
+		fail("fork: %s", strerror(errno));
+	if (!feed) {		/* the layers, unpacked by the Mac's tar, one after another */
+		close(p[0]);
+		signal(SIGPIPE, SIG_DFL);
+		for (int i = 0; i < layers.n; i++) {
+			const char *v[] = { "tar", "--format", "pax", "-cf", "-", xasprintf("@%s", layers.v[i]), NULL };
+			tar(-1, p[1], v);
+			if (tar_status())
+				_exit(1);
+		}
+		_exit(0);
+	}
+	close(p[1]);
+	dup2(p[0], 0);
+	close(p[0]);
+	char *a[] = { "diff" };
+	int status = own_run(name, 1, a, 1, 1);
+	int null = open("/dev/null", O_RDONLY);
+	dup2(null, 0);
+	int st;
+	while (waitpid(feed, &st, 0) < 0 && errno == EINTR)
+		;
+	return status ? status : !WIFEXITED(st) || WEXITSTATUS(st);
 }

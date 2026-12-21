@@ -16,7 +16,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	WM_BASE, DECO_MANAGER, KDE_MANAGER, VIEWPORTER, SHAPES, ACTIVATION, GTK_SHELL,
 	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
 	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE,
-	DMABUF, PARAMS };
+	DMABUF, PARAMS, PS_MANAGER, PS_SOURCE, PS_OFFER, PS_DEVICE };
 
 @interface Obj : NSObject { @public
 	uint32_t oid;
@@ -252,6 +252,9 @@ void drag_negotiate(Obj *offer);
 void drag_finish(Obj *offer);
 void set_selection(Source *s);
 void send_selection(Client *c);
+Obj *server_object(Client *c, int kind, int version);
+void set_primary(Source *s);	/* Linux's second clipboard, between its windows only */
+void primary_gone(Source *s);
 void mac_receive(NSString *mime, uint32_t pipe);
 void send_keyboard(Obj *k);
 void client_focus(Obj *o);	/* a new pointer or keyboard of a client in focus */

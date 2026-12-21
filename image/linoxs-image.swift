@@ -626,6 +626,7 @@ struct Store {
         if let e = run?.Entrypoint, !e.isEmpty { try put("entrypoint", e.map { $0 + "\0" }.joined()) }
         if let c = run?.Cmd, !c.isEmpty { try put("cmd", c.map { $0 + "\0" }.joined()) }
         try put("stopsignal", (run?.StopSignal ?? "") + "\n")
+        try put("layers", layers.map { $0.hex + "\n" }.joined())	// for diff
         if rename(tmp.path, dir.path) != 0 && !fm.fileExists(atPath: dir.appending(path: "rootfs.ext4").path) {
             throw fail("\(dir.path): \(String(cString: strerror(errno)))")
         }

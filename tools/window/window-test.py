@@ -12,7 +12,7 @@ network) and kept in the test store.
 With --systemd: what differs where systemd runs (decision 0016), in a copy of
 that environment, which is made the first time and kept too.
 """
-import os, plistlib, re, struct, subprocess, sys, tempfile, time, zlib
+import base64, os, plistlib, re, struct, subprocess, sys, tempfile, time, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LINOXS = os.environ.get('LINOXS', ROOT + '/build/host/linoxs')
@@ -695,6 +695,51 @@ def main():
     check('a terminal ends with its program', g.end() == 0, g.p.returncode)
     got = sh('cat /home/user/typed')
     check("typing, capitals and the Mac's clipboard", got == 'hello world.Hcafé from the Mac', repr(got))
+
+    # Pictures, both ways (G.10): two small PNGs, made here
+    def png(rgb):
+        raw = b''.join(b'\0' + bytes(rgb) * 8 for _ in range(8))
+        part = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+        return (b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', 8, 8, 8, 2, 0, 0, 0))
+                + part(b'IDAT', zlib.compress(raw)) + part(b'IEND', b''))
+    pa, pb = png((200, 30, 30)), png((30, 30, 200))
+    sh('printf %s %s | base64 -d >/home/user/a.png; printf %s %s | base64 -d >/home/user/b.png; rm -f /home/user/gotpic'
+       % ('%s', base64.b64encode(pa).decode(), '%s', base64.b64encode(pb).decode()))
+    g = Gui('foot', 'sh', '-c', 'wl-copy --type image/png </home/user/a.png; '
+            'until wl-paste --type image/png 2>/dev/null | cmp -s - /home/user/b.png; do sleep 0.2; done; echo got >/home/user/gotpic; sleep 30')
+    g.until('window')
+    mac = os.path.join(tmp, 'clip.png')
+    for _ in range(50):
+        if g.do('image ' + mac) == str(len(pa)):
+            break
+        time.sleep(0.2)
+    with open(mac, 'rb') as f:
+        check("a picture copied in Linux is on the Mac's clipboard", f.read() == pa)
+    with open(mac, 'wb') as f:
+        f.write(pb)
+    g.do('copyimage ' + mac)
+    for _ in range(50):
+        if sh('cat /home/user/gotpic 2>/dev/null') == 'got':
+            break
+        time.sleep(0.2)
+    check("a picture copied on the Mac pastes in Linux", sh('cat /home/user/gotpic 2>/dev/null') == 'got')
+    g.do('close 0')
+    g.end()
+
+    # Linux's second clipboard: select, then the middle button (G.10)
+    sh('rm -f /home/user/prim')
+    g = Gui('foot', 'sh', '-c', 'printf "selected ✓" | wl-copy --primary; '
+            'until [ "$(wl-paste --primary -n 2>/dev/null)" = "selected ✓" ]; do sleep 0.2; done; echo ok >/home/user/prim; sleep 30')
+    g.until('window')
+    g.do('copy on the Mac')
+    for _ in range(50):
+        if sh('cat /home/user/prim 2>/dev/null') == 'ok':
+            break
+        time.sleep(0.2)
+    check("Linux's second clipboard, between its programs only", sh('cat /home/user/prim 2>/dev/null') == 'ok'
+          and g.do('text') == 'on the Mac', (sh('cat /home/user/prim 2>/dev/null'), g.do('text')))
+    g.do('close 0')
+    g.end()
 
     g = Gui('foot', 'sh', '-c', 'printf "from Linux ✓" | wl-copy; sleep 30')
     g.until('window')

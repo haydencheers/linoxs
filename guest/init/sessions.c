@@ -516,6 +516,8 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 			fprintf(stderr, "linoxs: cannot join systemd: %s\n", strerror(errno));
 		if (person)
 			make_person(person);
+		if (serve_windows)
+			x_dir_is_roots();
 		become(argv, env, user, cwd);
 	}
 	if (pid < 0 && !why)

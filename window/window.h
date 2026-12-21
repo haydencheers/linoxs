@@ -34,6 +34,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	NSMutableArray *fds;	/* Memory, or NSNumber: a pipe */
 	id waits;		/* Memory that is to come first */
 	BOOL dead;
+	NSSize want;		/* its first window's size, if it asked (LINOXS_WINDOW_SIZE) */
 }
 @end
 
@@ -122,6 +123,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	Surface *surface;
 	NSRect geometry;
 	BOOL has_geometry, configured;
+	NSSize want;		/* LINOXS_WINDOW_SIZE, once it shows (window.h, Client) */
 	uint32_t serial, acked, size_serial;
 	Win *win;
 	Obj *role;

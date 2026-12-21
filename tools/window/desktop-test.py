@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0
+"""desktop-test.py: whole desktops in one window (`linoxs desktop`).
+
+For each of Xfce, Plasma and GNOME an environment `desk-KIND`, made once with
+`linoxs desktop new` (minutes, and 1.5 to 3 GB each) and kept, is opened with
+windows hidden: its window comes at the size asked for, and draws a desktop
+(a picture of more than a few colours). In each, a terminal is found and
+started from the desktop's own search, with the keyboard, and a command typed
+in it runs. Closing the window ends it. Run from the repository; LINOXS_HOME
+is the store. Needs Docker Hub and Debian's mirrors the first time."""
+import os, re, subprocess, sys, tempfile, time, zlib, struct
+
+X = os.getcwd() + '/build/host/linoxs'
+tmp = tempfile.mkdtemp(prefix='linoxs-desktop-')
+bad = 0
+KEYS = dict(zip('asdfhgzxcv', range(10)))
+KEYS.update({'b': 11, 'q': 12, 'w': 13, 'e': 14, 'r': 15, 'y': 16, 't': 17, 'o': 31, 'u': 32, 'i': 34, 'p': 35,
+             'l': 37, 'j': 38, 'k': 40, 'n': 45, 'm': 46, ' ': 49, '/': 44, '.': 47, '>': None, '\n': 36})
+
+
+def check(what, ok, got=''):
+    global bad
+    print(('PASS  ' if ok else 'FAIL  ') + what + ('' if ok else f': {got}'), flush=True)
+    bad += not ok
+
+
+def run(*a, timeout=1800):
+    return subprocess.run([X, *a], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+
+
+def colours(path):
+    """How many colours a PNG of ours has, roughly (every 7th pixel of every 7th row)."""
+    d = open(path, 'rb').read()
+    w, h = struct.unpack('>II', d[16:24])
+    idat, i = b'', 8
+    while i < len(d):
+        n, k = struct.unpack('>I4s', d[i:i + 8])
+        if k == b'IDAT':
+            idat += d[i + 8:i + 8 + n]
+        i += 12 + n
+    raw, bpp = zlib.decompress(idat), 4 if d[25] == 6 else 3
+    stride, seen, prev = w * bpp + 1, set(), bytearray(w * bpp)
+    for y in range(h):		# undo the filters, as PNG says
+        f, row = raw[y * stride], bytearray(raw[y * stride + 1:(y + 1) * stride])
+        for x in range(len(row)):
+            a = row[x - bpp] if x >= bpp else 0
+            b, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1: row[x] = (row[x] + a) & 255
+            elif f == 2: row[x] = (row[x] + b) & 255
+            elif f == 3: row[x] = (row[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[x] = (row[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        if y % 7 == 0:
+            seen.update(bytes(row[x:x + 3]) for x in range(0, len(row), 7 * bpp))
+        prev = row
+    return len(seen)
+
+
+class Desk:
+    def __init__(self, name, size):
+        fifo = f'{tmp}/{name}'
+        os.mkfifo(fifo)
+        self.err = open(fifo + '.err', 'w+')
+        self.p = subprocess.Popen([X, 'desktop', name, size], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=self.err, text=True, env=dict(os.environ, LINOXS_WINDOW_TEST=fifo, LINOXS_WINDOW_SCALE='2'))
+        self.f = open(fifo, 'w')
+
+    def do(self, c):
+        try:
+            self.f.write(c + '\n')
+            self.f.flush()
+        except BrokenPipeError:
+            return 'gone'
+        return self.p.stdout.readline().strip()
+
+    def until(self, pattern, seconds=40):
+        end = time.time() + seconds
+        while True:
+            a = self.do('windows')
+            if re.search(pattern, a) or time.time() > end or self.p.poll() is not None:
+                return a
+            time.sleep(0.1)
+
+    def keys(self, text):
+        for ch in text:
+            self.do('key %d' % KEYS[ch])
+
+    def end(self):
+        try:
+            return self.p.wait(20)
+        except subprocess.TimeoutExpired:
+            self.p.terminate()
+            return 'still running'
+
+
+# KIND: how its terminal is started. Xfce: the terminal in its dock, as its
+# shortcuts are X11's, which labwc does not have. Plasma: KRunner (Alt-Space).
+# GNOME: the overview, open at the start, takes typing.
+HOW = {'xfce': None, 'plasma': ('key 49 alt', 'konsole'), 'gnome': (None, 'term')}
+
+kinds = [k for k in sys.argv[1:] if k in HOW] or list(HOW)
+names = run('ls').stdout.split()
+for kind in kinds:
+    name = 'desk-' + kind
+    if name not in names:
+        r = run('desktop', 'new', name, kind)
+        check(f'{kind}: made with linoxs desktop new', r.returncode == 0, r.stderr[-800:])
+    run('exec', '-u', 'root', name, 'rm', '-f', '/tmp/desk-ok')
+    d = Desk(name, '1200x780')
+    a = d.until(r'window 1200x780')
+    check(f'{kind}: its window, at the size asked for', 'window 1200x780' in a, a)
+    time.sleep(16)
+    shot = f'{tmp}/{kind}.png'
+    d.do(f'shot 0 {shot}')
+    n = colours(shot) if os.path.exists(shot) else 0
+    check(f'{kind}: a desktop is drawn', n > 40, f'{n} colours')
+    if kind == 'xfce':
+        d.do('move 0 528 753')		# the second in its dock, once it has seen the pointer
+        time.sleep(0.5)
+        for c in ('move 0 529 754', 'down', 'up'):
+            d.do(c)
+    else:
+        if HOW[kind][0]:
+            d.do(HOW[kind][0])
+            time.sleep(3)
+        d.keys(HOW[kind][1])
+        time.sleep(4)
+        d.keys('\n')
+    time.sleep(8)
+    d.keys('touch /tmp/desk.ok\n')
+    time.sleep(2)
+    ok = run('exec', name, 'sh', '-c', 'ls /tmp/desk.ok 2>/dev/null; rm -f /tmp/desk.ok').stdout.strip()
+    if ok != '/tmp/desk.ok':
+        d.do(f'shot 0 {tmp}/{kind}-term.png')
+    check(f'{kind}: a terminal started from the desktop, and a command typed in it', ok == '/tmp/desk.ok',
+          f'nothing ran; see {tmp}/{kind}-term.png')
+    d.do('close 0')
+    check(f'{kind}: closing the window ends it', d.end() == 0, d.p.returncode)
+print('PASS' if not bad else 'FAIL')
+sys.exit(1 if bad else 0)

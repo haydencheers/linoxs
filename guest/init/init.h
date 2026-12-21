@@ -75,4 +75,6 @@ char **login(char **env, uid_t uid, const char *kind);
 void mount_volume(const char *dev, const char *dst, int ro, int nocopy);
 void volumes_down(void);
 
+void x_dir_is_roots(void);	/* windows.c */
+
 #endif

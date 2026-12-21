@@ -30,7 +30,7 @@ SLIRP   ?= $(firstword $(wildcard /opt/homebrew/opt/libslirp /usr/local/opt/libs
 GLIB    ?= $(firstword $(wildcard /opt/homebrew/opt/glib /usr/local/opt/glib))
 NET     := $(if $(SLIRP),$(OUT)/linoxs-net)
 
-all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-window $(OUT)/linoxs-gpu $(NET) $(TESTS)
+all: $(OBJS) $(OUT)/linoxs-vm $(OUT)/linoxs $(OUT)/linoxs-image $(OUT)/linoxs-desktop $(OUT)/linoxs-window $(OUT)/linoxs-gpu $(NET) $(TESTS)
 
 # The program: host objects plus main.c. It loads the kernel image at run
 # time (decision 0003), so it does not depend on the kernel build.
@@ -48,6 +48,11 @@ $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/se
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 	@mkdir -p $(dir $@)
 	swiftc -O -parse-as-library -swift-version 5 $< -o $@
+
+# Whole desktops in one window: a shell script
+$(OUT)/linoxs-desktop: $(ROOT)/cli/linoxs-desktop.sh
+	@mkdir -p $(dir $@)
+	install -m 755 $< $@
 
 # Linux windows as the Mac's (decision 0013): a separate program, system
 # frameworks only. Metal compiles its few shaders when it starts.

@@ -1072,10 +1072,41 @@ static void x_resources(char **env, char *path, size_t size)
 	fclose(f);
 }
 
+/* X servers (also those of a nested desktop: labwc's Xwayland) want it
+ * root's, as it is everywhere; one left by a user's X server is not. As root,
+ * before a session with windows becomes its user. */
+void x_dir_is_roots(void)
+{
+	struct stat xd;
+
+	if (!lstat("/tmp/.X11-unix", &xd) && S_ISDIR(xd.st_mode) && xd.st_uid != 0 && !lchown("/tmp/.X11-unix", 0, 0))
+		chmod("/tmp/.X11-unix", 01777);
+}
+
+/* LINOXS_WINDOW_SIZE of process PID, "WxH", or nothing */
+static void wanted_size(pid_t pid, char *to, size_t n)
+{
+	char path[64], env[16384];
+	unsigned w, h;
+
+	snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	ssize_t got = fd < 0 ? -1 : read(fd, env, sizeof(env) - 1);
+	if (fd >= 0)
+		close(fd);
+	for (ssize_t i = 0; i < got; i += (ssize_t)strlen(env + i) + 1) {
+		env[got] = 0;
+		if (!strncmp(env + i, "LINOXS_WINDOW_SIZE=", 19) &&
+		    sscanf(env + i + 19, "%ux%u", &w, &h) == 2 && w >= 100 && h >= 100 && w <= 8192 && h <= 8192) {
+			snprintf(to, n, "%ux%u", w, h);
+			return;
+		}
+	}
+}
+
 static char **start_x(char **env)
 {
 	char path[128];
-
 	for (char **v = env; *v; v++)
 		if (!strncmp(*v, "DISPLAY=", 8))
 			return env;		/* the user has one */
@@ -1523,7 +1554,13 @@ static void serve(int listener, pid_t prog)
 				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
 				clients[i].pid = who.pid;
 				any = 1;
-				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, NULL, 0);
+				/* The first size it asks for: LINOXS_WINDOW_SIZE=WxH, as
+				 * `linoxs desktop` gives a nested desktop, which takes
+				 * the size it is given and has no other way to say */
+				char want[32] = "";
+				if (!gpu)
+					wanted_size(who.pid, want, sizeof(want));
+				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, want, (uint32_t)strlen(want));
 			}
 		}
 		if (pf[0].revents) {

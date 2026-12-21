@@ -58,6 +58,8 @@ static const char *usage_text =
 	"       linoxs ssh NAME [COMMAND]     the same over SSH, for what needs it. With\n"
 	"                                linoxs ssh --config (one line in ~/.ssh/config)\n"
 	"                                editors know it as NAME.linoxs\n"
+	"       linoxs desktop new NAME xfce|plasma|gnome    a whole Linux desktop\n"
+	"                                in one window: linoxs desktop NAME opens it\n"
 	"       linoxs ls                list them\n"
 	"       linoxs start NAME        keep it running until linoxs stop\n"
 	"       linoxs stop NAME...      end its programs and shut it down\n"
@@ -909,6 +911,13 @@ int main(int argc, char **argv)
 		char *helper = xasprintf("%s/linoxs-image", exe_dir());
 		argv[0] = helper;
 		execv(helper, argv);
+		fail("%s: %s", helper, strerror(errno));
+	}
+	if (argc >= 2 && !strcmp(argv[1], "desktop")) {	/* a shell script */
+		char *helper = xasprintf("%s/linoxs-desktop", exe_dir());
+		argv[1] = helper;
+		argv[0] = "/bin/sh";
+		execv("/bin/sh", argv);
 		fail("%s: %s", helper, strerror(errno));
 	}
 	fputs(usage_text, stderr);

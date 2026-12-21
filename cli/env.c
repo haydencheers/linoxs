@@ -60,6 +60,7 @@
 
 #include "../guest/init/windows.h"
 #include "env.h"
+#include "json.h"
 
 #define DEFAULT_MEM "2G"
 
@@ -2115,13 +2116,49 @@ int env_info(const char *name, struct ses_info *out)
 	return ok;
 }
 
+/* For programs (the Mac app): one line of JSON for all */
+static int env_ls_json(void)
+{
+	struct list names = { 0 };
+	struct js *all = js_arr();
+	struct buf b = { 0 };
+
+	env_names(&names);
+	for (int i = 0; i < names.n; i++) {
+		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
+		const char *desk = read_line(file_of(n, "desktop"));
+		struct ses_info inf;
+		struct rusage_info_v4 ru;
+		struct js *e = js_obj();
+		int up = env_info(n, &inf);
+
+		js_set(e, "Name", js_str(n));
+		js_set(e, "Image", img ? js_str(img) : js_null());
+		js_set(e, "State", js_str(!up ? "stopped" : is_paused(n) ? "paused" : "running"));
+		js_set(e, "Programs", js_num(up ? inf.programs : 0));
+		js_set(e, "Memory", js_num(up && !proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) ?
+					   (long long)ru.ri_phys_footprint : 0));
+		js_set(e, "Disk", js_num(own_bytes(file_of(n, "disk.ext4"))));
+		js_set(e, "Desktop", desk ? js_str(desk) : js_null());
+		struct opts o = { 0 };
+		saved_options(n, &o);
+		js_set(e, "Systemd", js_bool(o.systemd));
+		js_add(all, e);
+	}
+	js_print(&b, all, -1);
+	put(&b, "\n", 1);
+	fwrite(b.s, 1, b.len, stdout);
+	return 0;
+}
+
 int env_ls(int argc, char **argv)
 {
 	struct list names = { 0 };
 
-	(void)argv;
+	if (argc == 2 && (!strcmp(argv[0], "--format") || !strcmp(argv[0], "-f")) && !strcmp(argv[1], "json"))
+		return env_ls_json();
 	if (argc)
-		fail("usage: linoxs ls");
+		fail("usage: linoxs ls [--format json]");
 	env_names(&names);
 	printf("%-20s %-28s %-22s %8s %8s\n", "NAME", "IMAGE", "STATUS", "MEMORY", "DISK");
 	for (int i = 0; i < names.n; i++) {

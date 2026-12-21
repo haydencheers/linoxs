@@ -373,8 +373,13 @@ static void commit(Surface *s)
 		Obj *out = [objects(s->client, OUTPUT) firstObject];
 		if (out)
 			event(r, 0, "o", out);
-		if (x->role->kind == TOPLEVEL)
-			[x configure:NSZeroSize];
+		if (x->role->kind == TOPLEVEL) {
+			/* Zero: its own choice. A nested compositor (wlroots's)
+			 * takes no size before its first picture: once more then */
+			[x configure:s->client->want];
+			x->want = s->client->want;
+			s->client->want = NSZeroSize;	/* only the first */
+		}
 		else {
 			event(x->role, 0, "iiii", (int)x->place.origin.x, (int)x->place.origin.y,
 			      (int)x->place.size.width, (int)x->place.size.height);
@@ -383,6 +388,15 @@ static void commit(Surface *s)
 	} else if (x && x->role) {
 		if (r->tex && !x->win) {
 			x->win = [[Win alloc] initWith:x];
+			if (x->want.width > 0) {
+				NSWindow *w = x->win->window;
+				NSRect f = [w contentRectForFrameRect:w.frame];
+				if (!NSEqualSizes(f.size, x->want)) {
+					f.size = x->want;
+					[w setFrame:[w frameRectForContentRect:f] display:NO];
+				}
+				x->want = NSZeroSize;
+			}
 		} else if (!r->tex && x->win) {
 			[x->win gone];
 			x->win = nil;
@@ -1309,6 +1323,10 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 		c = [Client new];
 		c->cid = f->id;
 		c->pid = f->arg;
+		unsigned ww, wh;
+		if (f->len && sscanf([[NSString alloc] initWithBytes:p length:f->len encoding:NSUTF8StringEncoding].UTF8String ?: "",
+				    "%ux%u", &ww, &wh) == 2)
+			c->want = NSMakeSize(ww, wh);
 		c->objs = [NSMutableDictionary new];
 		c->in = [NSMutableData new];
 		c->out = [NSMutableData new];

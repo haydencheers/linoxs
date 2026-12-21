@@ -36,6 +36,7 @@ depend on undocumented behaviour of macOS. Expect rough edges.
   ```sh
   linoxs create dev --image debian:13 -v ~/src:/src
   linoxs shell dev
+  linoxs update -v ~/notes.md:/home/me/notes.md dev   # files and folders, also later
   linoxs backup dev dev.tar.gz
   ```
 
@@ -58,6 +59,15 @@ depend on undocumented behaviour of macOS. Expect rough edges.
   Vulkan and GTK 4 draw on the Mac's GPU through Mesa's Venus and KosmicKrisp
   drivers ([decision 0014](docs/decisions/0014-gpu.md)). Sound from PipeWire
   plays on the Mac ([decision 0018](docs/decisions/0018-sound.md)).
+
+- **Whole desktops in one window**: Xfce, KDE Plasma or GNOME, each nested
+  in one Mac window, drawn by the processor
+  ([decision 0019](docs/decisions/0019-desktops.md)):
+
+  ```sh
+  linoxs desktop new plasma-box plasma    # a few minutes, about 2 GB
+  linoxs desktop plasma-box 1440x900
+  ```
 
 ## Requirements
 
@@ -88,7 +98,7 @@ The programs run from `build/host/`. Images and environments are kept in
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (28 of them, about 10
+`tools/test-all.sh` runs every regression set (29 of them, about 10
 minutes). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

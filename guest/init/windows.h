@@ -74,6 +74,14 @@ enum {
 
 	/* From the machine */
 	W_OPEN,		/* payload: a link that a program wants opened */
+
+	/* Both ways. From the machine: a program of its own (another .desktop
+	 * entry) has connected, and waits, held; for its own Mac app, start
+	 * `linoxs gui -e LINOXS_ADOPT=PATH NAME WORDS...`, whose relay takes
+	 * it from PATH. id: which; arg: its process; payload: PATH, then the
+	 * words of its command line, each with its 0. From the Mac: id is not
+	 * to be, keep it here. Unasked for after 20 s, it stays here too. */
+	W_SPLIT,
 };
 
 #define W_GPU_IDS 0xc0000000u

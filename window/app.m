@@ -509,3 +509,90 @@ NSString *app_failed(void)
 	NSString *s = n > 0 ? [[NSString alloc] initWithBytes:b length:(NSUInteger)n encoding:NSUTF8StringEncoding] : nil;
 	return s.length ? s : @"The program ended with an error.";
 }
+
+/*
+ * W_SPLIT: a program that another started has connected, one with its own
+ * entry; the machine holds it. Start `linoxs gui -e LINOXS_ADOPT=PATH NAME
+ * WORDS...` for it, as for this one, whose relay takes it: it is then its
+ * own Mac app, with its own name and icon in the Dock. P: PATH, then the
+ * words, each with its 0. NO: it stays with us.
+ */
+BOOL split_start(const char *p, size_t len)
+{
+	NSMutableArray<NSString *> *w = [NSMutableArray new];
+	for (size_t at = 0; at < len;) {
+		size_t n = strnlen(p + at, len - at);
+		NSString *x = [[NSString alloc] initWithBytes:p + at length:n encoding:NSUTF8StringEncoding];
+		if (!x)
+			return NO;
+		[w addObject:x];
+		at += n + 1;
+	}
+	if (w.count < 2 || ![w[0] hasPrefix:@"/tmp/.linoxs-split-"])
+		return NO;
+	NSString *linoxs = nil, *env = nil;
+	NSMutableArray<NSString *> *options = [NSMutableArray new];
+	char **a = window_argv;
+	if (a && a[1] && a[2] && a[3] && a[4] && a[5] && a[6]) {	/* from linoxs gui */
+		linoxs = @(a[6]);
+		env = @(a[5]);
+		for (char **o = a + 7; *o; o++)
+			[options addObject:@(*o) ?: @""];
+	} else if (app_info()) {					/* from the Dock */
+		linoxs = app_info()[@"LinoxsCommand"];
+		env = my_env(app_info());
+		[options addObjectsFromArray:app_info()[@"LinoxsOptions"] ?: @[]];
+	}
+	if (!linoxs || !env)
+		return NO;
+	/* Tests: the new one's commands from LINOXS_SPLIT_TEST, or none at all */
+	const char *test = getenv("LINOXS_WINDOW_TEST"), *split_test = getenv("LINOXS_SPLIT_TEST");
+	if (test && !split_test)
+		return NO;
+	NSMutableArray<NSString *> *args = [@[ linoxs, @"gui" ] mutableCopy];
+	[args addObjectsFromArray:options];
+	[args addObjectsFromArray:@[ @"-e", [@"LINOXS_ADOPT=" stringByAppendingString:w[0]], env.lastPathComponent ]];
+	[args addObjectsFromArray:[w subarrayWithRange:NSMakeRange(1, w.count - 1)]];
+
+	const char *argv[300] = { 0 };
+	for (NSUInteger i = 0; i < args.count && i < 299; i++)
+		argv[i] = args[i].fileSystemRepresentation;
+	NSString *home = env.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+	NSMutableArray<NSString *> *e = [NSMutableArray new];
+	for (char **v = environ; *v; v++)
+		if (strncmp(*v, "LINOXS_WINDOW_TEST=", 19) && strncmp(*v, "LINOXS_HOME=", 12) && strncmp(*v, "LINOXS_GUI_FDS=", 15))
+			[e addObject:@(*v)];
+	[e addObject:[@"LINOXS_HOME=" stringByAppendingString:home]];
+	if (split_test)
+		[e addObject:[@"LINOXS_WINDOW_TEST=" stringByAppendingString:@(split_test)]];
+	const char *envp[512] = { 0 };
+	for (NSUInteger i = 0; i < e.count && i < 511; i++)
+		envp[i] = e[i].UTF8String;
+
+	posix_spawn_file_actions_t f;
+	posix_spawnattr_t at;
+	pid_t pid;
+	posix_spawn_file_actions_init(&f);
+	for (int i = 0; i < 3; i++)
+		posix_spawn_file_actions_addopen(&f, i, "/dev/null", O_RDWR, 0);
+	if (split_test)		/* its answers, for the test */
+		posix_spawn_file_actions_addopen(&f, 1, [@(split_test) stringByAppendingString:@".out"].fileSystemRepresentation,
+						 O_WRONLY | O_CREAT | O_APPEND, 0600);
+	if (split_test)
+		posix_spawn_file_actions_addopen(&f, 2, [@(split_test) stringByAppendingString:@".err"].fileSystemRepresentation,
+						 O_WRONLY | O_CREAT | O_APPEND, 0600);
+	posix_spawnattr_init(&at);
+	posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID);
+	int r = posix_spawn(&pid, argv[0], &f, &at, (char **)argv, (char **)envp);
+	posix_spawn_file_actions_destroy(&f);
+	posix_spawnattr_destroy(&at);
+	if (r)
+		return NO;
+	/* nobody else waits for it */
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		int st;
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+			;
+	});
+	return YES;
+}

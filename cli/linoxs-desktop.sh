@@ -226,5 +226,5 @@ add)
 	case $(cat "$HOME_STORE/envs/$name/desktop") in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=Desktop ;; esac
 	# The title also from here: a compositor with file capabilities
 	# (KWin) does not let linoxs read it from its own variables
-	exec "$X" gui -e "W=${size%x*}" -e "H=${size#*x}" -e "LINOXS_WINDOW_TITLE=$t: $name" "$name" /usr/local/bin/linoxs-desktop ;;
+	exec "$X" gui -e "W=${size%x*}" -e "H=${size#*x}" -e LINOXS_SPLIT=0 -e "LINOXS_WINDOW_TITLE=$t: $name" "$name" /usr/local/bin/linoxs-desktop ;;
 esac

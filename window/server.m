@@ -1393,6 +1393,10 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 	case W_OPEN:
 		open_link([[NSString alloc] initWithBytes:p length:f->len encoding:NSUTF8StringEncoding]);
 		break;
+	case W_SPLIT:
+		if (!split_start((const char *)p, f->len))
+			channel_send(W_SPLIT, f->id, 0, NULL, 0);	/* keep it there */
+		break;
 	case W_BUS:
 		bus_in(p, f->len);
 		break;

@@ -110,6 +110,84 @@ static int remove_one(const char *path, const struct stat *st, int type, struct 
 	return 0;
 }
 
+/* ---- programs of their own: another Mac app (W_SPLIT) ---- */
+
+#define MAX_HELD 8
+static struct held {
+	int fd, lfd;			/* the program's connection; where the other relay asks */
+	pid_t pid;
+	uint32_t id;
+	time_t since;
+	char path[64];
+} held[MAX_HELD];
+static pid_t handed[64];		/* given away: not ours to end */
+static int n_handed, split_ok = -1;
+static int adopt_fd = -1;		/* LINOXS_ADOPT: the connection we took on, and its program */
+static pid_t adopt_pid;
+static pid_t bus_pid;			/* the session's D-Bus, if we started it */
+static int take_fd = -1;		/* held, and kept here after all */
+static pid_t take_pid;
+static char first_id[256];		/* the entry of the first program with a window */
+
+static pid_t parent_of(pid_t pid, pid_t *group)
+{
+	char path[64], b[512], *p;
+	int up = 0, pg = 0;
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+	FILE *f = fopen(path, "re");
+	if (!f)
+		return 0;
+	size_t n = fread(b, 1, sizeof(b) - 1, f);
+	fclose(f);
+	b[n] = 0;
+	p = strrchr(b, ')');
+	if (!p || sscanf(p + 2, "%*c %d %d", &up, &pg) != 2)
+		return 0;
+	if (group)
+		*group = pg;
+	return up;
+}
+
+static int is_handed(pid_t p)
+{
+	for (int depth = 0; p > 1 && depth < 64; depth++) {
+		for (int i = 0; i < n_handed; i++)
+			if (handed[i] == p)
+				return 1;
+		p = parent_of(p, NULL);
+	}
+	return 0;
+}
+
+static int handed_alive(void)
+{
+	for (int i = 0; i < n_handed; i++)
+		if (!kill(handed[i], 0) || errno == EPERM)
+			return 1;
+	return 0;
+}
+
+/* kill(0, SIGTERM), but for programs given to another relay, and theirs; and
+ * the session's D-Bus while they are there (GTK's programs end without it) */
+static void end_ours(void)
+{
+	if (!handed_alive()) {
+		kill(0, SIGTERM);
+		return;
+	}
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	pid_t me = getpid(), group = getpgrp(), pg;
+	while (d && (e = readdir(d))) {
+		pid_t pid = atoi(e->d_name);
+		if (pid > 1 && pid != me && pid != bus_pid && parent_of(pid, &pg) && pg == group && !is_handed(pid))
+			kill(pid, SIGTERM);
+	}
+	if (d)
+		closedir(d);
+}
+
 static void leave(int status) __attribute__((noreturn));
 static void leave(int status)
 {
@@ -117,7 +195,9 @@ static void leave(int status)
 
 	signal(SIGTERM, SIG_IGN);
 	signal(SIGHUP, SIG_IGN);
-	kill(0, SIGTERM);		/* our session: the program and what it started */
+	end_ours();			/* our session: the program and what it started */
+	if (adopt_pid > 0)
+		kill(adopt_pid, SIGTERM);	/* the program whose windows we took on */
 	for (int i = 0; i < 50; i++) {
 		while (waitpid(-1, NULL, WNOHANG) > 0)
 			;
@@ -126,8 +206,11 @@ static void leave(int status)
 		nanosleep(&tick, NULL);
 	}
 	/* Sockets and the like, as a login's: gone with it. Not into a file
-	 * system that something has mounted there (gvfs does). */
-	nftw(dir, remove_one, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
+	 * system that something has mounted there (gvfs does). Not while
+	 * programs given to another relay use them: they are left, as is
+	 * the D-Bus, until the environment stops. */
+	if (!handed_alive())
+		nftw(dir, remove_one, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
 	if (x_is != X_NONE) {
 		char path[64];
 		snprintf(path, sizeof(path), "/tmp/.X11-unix/X%d", x_num);
@@ -615,7 +698,8 @@ static int read_entry(const char *dir, const char *file, struct entry *e, char *
 	return -1;
 }
 
-static void find_entry(char **argv)
+/* The entry that ARGV is best of, into OUT (n 0: none) */
+static void best_entry(char **argv, struct entry *out)
 {
 	static struct entry e;
 	char path[1024];
@@ -630,9 +714,9 @@ static void find_entry(char **argv)
 				continue;
 			int bad = fits(&e, argv);
 			/* The same each time, whatever the directory's order */
-			if (bad >= 0 && (best < 0 || bad < best || (bad == best && strcmp(e.id, mine_is.id) < 0))) {
-				free_entry(&mine_is);
-				mine_is = e;
+			if (bad >= 0 && (best < 0 || bad < best || (bad == best && strcmp(e.id, out->id) < 0))) {
+				free_entry(out);
+				*out = e;
 				best = bad;
 			} else {
 				free_entry(&e);
@@ -641,6 +725,11 @@ static void find_entry(char **argv)
 		if (at)
 			closedir(at);
 	}
+}
+
+static void find_entry(char **argv)
+{
+	best_entry(argv, &mine_is);
 }
 
 static void send_entry(void)
@@ -1399,6 +1488,11 @@ static void handle(struct win_frame *f, char *p)
 	case W_RUN:
 		run_action(f->id);
 		return;
+	case W_SPLIT:
+		for (int h = 0; h < MAX_HELD; h++)
+			if (held[h].fd > 0 && held[h].id == f->id)
+				held[h].since = 0;	/* the Mac will not: keep it */
+		return;
 	case W_END:
 		leave(0);
 	case W_X11: {
@@ -1455,6 +1549,138 @@ static void on_signal(int sig)
 		told = sig;
 }
 
+/* The words of PID's command line, in B; NULL-ended in W */
+static int cmdline(pid_t pid, char *b, size_t n, char **w, int max)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+	int fd = open(path, O_RDONLY | O_CLOEXEC), k = 0;
+	ssize_t got = fd < 0 ? -1 : read(fd, b, n - 1);
+	if (fd >= 0)
+		close(fd);
+	if (got <= 0)
+		return -1;
+	b[got] = 0;
+	for (ssize_t i = 0; i < got && k < max; i += (ssize_t)strlen(b + i) + 1)
+		w[k++] = b + i;
+	w[k] = NULL;
+	return (int)got;
+}
+
+/*
+ * A program that has just connected: is it one of its own, for another Mac
+ * app? If so, it is held here, unread, and the Mac asked (W_SPLIT). Not the
+ * first, nor one of the program's own entry, nor one without an entry (a
+ * helper of the program), nor in a desktop (LINOXS_SPLIT=0).
+ */
+static int split_off(int s, pid_t pid)
+{
+	static struct entry e;
+	char b[4096], *w[33];
+	int got;
+
+	if (split_ok < 0) {
+		split_ok = 1;
+		for (char **v = run_env; v && *v; v++)
+			if (!strcmp(*v, "LINOXS_SPLIT=0"))
+				split_ok = 0;
+	}
+	if (pid <= 1 || pid == x_pid || pid == bus_pid || (got = cmdline(pid, b, sizeof(b), w, 32)) < 0)
+		return 0;
+	best_entry(w, &e);
+	int first = !*first_id;
+	if (first)
+		snprintf(first_id, sizeof(first_id), "%s", e.n ? e.id : mine_is.n ? mine_is.id : "-");
+	int own = e.n && strcmp(e.id, first_id) && !(mine_is.n && !strcmp(e.id, mine_is.id));
+	free_entry(&e);
+	if (first || !own || !split_ok)
+		return 0;
+	struct held *h = NULL;
+	for (int i = 0; i < MAX_HELD && !h; i++)
+		if (held[i].fd <= 0)
+			h = &held[i];
+	if (!h)
+		return 0;
+	static uint32_t next = 1;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	snprintf(a.sun_path, sizeof(a.sun_path), "/tmp/.linoxs-split-%d-%u-%ld", (int)getpid(), next, (long)random());
+	int l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof(a)) || listen(l, 1)) {
+		if (l >= 0)
+			close(l);
+		return 0;
+	}
+	chmod(a.sun_path, 0777);	/* its relay may be another user's */
+	*h = (struct held){ .fd = s, .lfd = l, .pid = pid, .id = next++, .since = time(NULL) };
+	snprintf(h->path, sizeof(h->path), "%s", a.sun_path);
+	/* PATH, then the words */
+	char msg[4096 + 64];
+	size_t n = (size_t)snprintf(msg, sizeof(msg), "%s", h->path) + 1;
+	if ((size_t)got + n > sizeof(msg))
+		got = (int)(sizeof(msg) - n);
+	memcpy(msg + n, b, (size_t)got);
+	frame(W_SPLIT, h->id, (uint32_t)pid, msg, n + (size_t)got);
+	return 1;
+}
+
+static void held_gone(struct held *h)
+{
+	close(h->lfd);
+	unlink(h->path);
+	h->fd = h->lfd = 0;
+}
+
+/* The other relay asks for it: the connection, and its process */
+static void hand_over(struct held *h)
+{
+	int c = accept4(h->lfd, NULL, NULL, SOCK_CLOEXEC);
+	if (c < 0)
+		return;
+	union { struct cmsghdr x; char b[CMSG_SPACE(sizeof(int))]; } u = { 0 };
+	uint32_t pid = (uint32_t)h->pid;
+	struct iovec v = { &pid, sizeof(pid) };
+	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = u.b, .msg_controllen = sizeof(u.b) };
+	struct cmsghdr *x = CMSG_FIRSTHDR(&m);
+	x->cmsg_level = SOL_SOCKET;
+	x->cmsg_type = SCM_RIGHTS;
+	x->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(x), &h->fd, sizeof(int));
+	if (sendmsg(c, &m, 0) == sizeof(pid)) {
+		close(h->fd);
+		if (n_handed < (int)(sizeof(handed) / sizeof(*handed)))
+			handed[n_handed++] = h->pid;
+		held_gone(h);
+	}
+	close(c);
+}
+
+/* LINOXS_ADOPT=PATH: take on the connection that another relay holds */
+static void adopt(char **env)
+{
+	const char *path = NULL;
+	for (char **v = env; *v; v++)
+		if (!strncmp(*v, "LINOXS_ADOPT=", 13))
+			path = *v + 13;
+	if (!path)
+		return;
+	struct sockaddr_un a = { .sun_family = AF_UNIX };
+	snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
+	int c = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	union { struct cmsghdr x; char b[CMSG_SPACE(sizeof(int))]; } u;
+	uint32_t pid = 0;
+	struct iovec v = { &pid, sizeof(pid) };
+	struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = u.b, .msg_controllen = sizeof(u.b) };
+	if (c < 0 || connect(c, (struct sockaddr *)&a, sizeof(a)) || recvmsg(c, &m, MSG_CMSG_CLOEXEC) != sizeof(pid) ||
+	    !CMSG_FIRSTHDR(&m) || CMSG_FIRSTHDR(&m)->cmsg_type != SCM_RIGHTS) {
+		fprintf(stderr, "linoxs: the program to show is not there any more\n");
+		_exit(126);
+	}
+	memcpy(&adopt_fd, CMSG_DATA(CMSG_FIRSTHDR(&m)), sizeof(int));
+	fcntl(adopt_fd, F_SETFL, fcntl(adopt_fd, F_GETFL) | O_NONBLOCK);
+	adopt_pid = (pid_t)pid;
+	close(c);
+}
+
 static void serve(int listener, pid_t prog) __attribute__((noreturn));
 static void serve(int listener, pid_t prog)
 {
@@ -1476,13 +1702,49 @@ static void serve(int listener, pid_t prog)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	while (1) {
-		struct pollfd pf[7 + MAX_CLIENTS + 64];
+		struct pollfd pf[7 + MAX_CLIENTS + 64 + MAX_HELD];
 		struct thing *at[64];
 		int n = 2, nt = 0, st;
 		pid_t p;
 
 		if (told)
 			leave(128 + told);
+		/* Held too long, or the Mac will not: it stays here after all */
+		for (int h = 0; h < MAX_HELD; h++)
+			if (held[h].fd > 0 && (held[h].since == 0 || time(NULL) - held[h].since > 20)) {
+				int fd = held[h].fd;
+				pid_t hp = held[h].pid;
+				held_gone(&held[h]);
+				fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+				take_fd = fd;
+				take_pid = hp;
+			}
+		for (int k = 0; k < 2; k++) {
+			/* the connection we took on, then one kept after all */
+			int fd = k ? take_fd : adopt_fd;
+			pid_t ap = k ? take_pid : adopt_pid;
+			if (fd < 0)
+				continue;
+			if (k)
+				take_fd = -1;
+			else
+				adopt_fd = -1;
+			int i;
+			for (i = 0; i < MAX_CLIENTS && clients[i].fd >= 0; i++)
+				;
+			if (i < MAX_CLIENTS) {
+				clients[i] = (struct client){ .id = next_client++, .fd = fd, .pid = ap };
+				n_clients++;
+				had = any = 1;
+				char want[256] = "";
+				wanted_size(ap, want, sizeof(want));
+				if (!*first_id)
+					snprintf(first_id, sizeof(first_id), "%s", mine_is.n ? mine_is.id : "-");
+				frame(W_CLIENT, clients[i].id, (uint32_t)ap, want, (uint32_t)strlen(want));
+			} else {
+				close(fd);
+			}
+		}
 		while ((p = waitpid(-1, &st, WNOHANG)) > 0)
 			if (p == prog)
 				status = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
@@ -1511,9 +1773,14 @@ static void serve(int listener, pid_t prog)
 		for (int i = 0; i < 2; i++)
 			pf[ib + 2 + i] = (struct pollfd){ .fd = x_is == X_WAITS ? x_fd[i] : -1, .events = POLLIN };
 		pf[ib + 4] = (struct pollfd){ .fd = open_fd, .events = POLLIN };
+		for (int h = 0; h < MAX_HELD; h++)
+			pf[ib + 5 + h] = (struct pollfd){ .fd = held[h].fd > 0 ? held[h].lfd : -1, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(ib + 5), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 5 + MAX_HELD), status < 0 ? 1000 : 100) < 0)
 			continue;
+		for (int h = 0; h < MAX_HELD; h++)
+			if (pf[ib + 5 + h].revents && held[h].fd > 0)
+				hand_over(&held[h]);
 		if (pf[ib + 4].revents)
 			read_links();
 		if (pf[ib + 2].revents || pf[ib + 3].revents) {
@@ -1566,12 +1833,14 @@ static void serve(int listener, pid_t prog)
 			if (s >= 0 && i == MAX_CLIENTS) {
 				close(s);
 			} else if (s >= 0) {
-				clients[i] = (struct client){ .id = next_client++, .fd = s, .gpu = gpu };
-				n_clients++;
-				had = 1;
 				struct ucred who = { 0 };
 				socklen_t wl = sizeof(who);
 				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
+				if (!gpu && split_off(s, who.pid))
+					continue;		/* held, for another Mac app */
+				clients[i] = (struct client){ .id = next_client++, .fd = s, .gpu = gpu };
+				n_clients++;
+				had = 1;
 				clients[i].pid = who.pid;
 				any = 1;
 				/* The first size it asks for: LINOXS_WINDOW_SIZE=WxH, as
@@ -1750,14 +2019,23 @@ char **start_windows(char **env, char **argv, int bus)
 		tell_bus(env);
 	run_env = env;
 	find_entry(argv);
+	adopt(env);
 	pid_t pid = fork();
 	if (pid < 0)
 		_exit(126);
+	if (!pid && adopt_pid > 0) {
+		/* Our program is the one whose windows we took on: we only
+		 * wait for its end, as for a program we started */
+		close(adopt_fd);
+		while (!kill(adopt_pid, 0) || errno == EPERM)
+			sleep(1);
+		_exit(0);
+	}
 	if (pid) {
 		/* What exec would close: above all the other end of our own
 		 * standard input, whose end tells us that the Mac has gone. */
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd)
+			if (i != s && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd && i != adopt_fd)
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

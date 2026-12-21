@@ -60,7 +60,8 @@ depend on undocumented behaviour of macOS. Expect rough edges.
 - **Linux programs as Mac windows.** A Wayland compositor drawn by Metal
   ([decision 0013](docs/decisions/0013-windows.md)), with X11 programs through
   Xwayland. The menu bar, the Dock, the clipboard and the keyboard layout are
-  the Mac's. Each program gets a small Mac app with its icon:
+  the Mac's. Each program gets a small Mac app with its icon, also one that
+  another program starts:
 
   ```sh
   linoxs run dev apt-get install -y thunar
@@ -115,7 +116,7 @@ The programs run from `build/host/`. Images and environments are kept in
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (30 of them, about 10
+`tools/test-all.sh` runs every regression set (31 of them, about 10
 minutes). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

@@ -110,6 +110,29 @@ more, but stay, as one may be in the Dock.
 - 12 programs take 0.5 s the first time (one run, the environment stopped).
   Spotlight had them about a second later.
 
+### Programs that another starts (21 Dec 2026)
+
+A program started from another's window (Mousepad from Thunar, a program
+typed in a terminal) connects to the same session, so its windows were in the
+first program's Mac process, under its icon. Now process 1's relay looks at
+each program that connects after the first: if it has a `.desktop` entry of
+its own (not the session's program's, nor the first's), its connection is
+held, unread, and the Mac asked (`W_SPLIT`). linoxs-window starts `linoxs gui
+-e LINOXS_ADOPT=PATH NAME` with the program's own command line, as it was
+started itself; that session's relay takes the connection from `PATH` (a
+socket under `/tmp`, by `SCM_RIGHTS`), so nothing of it has been read yet, and
+waits for the program's end instead of starting it. It becomes that program's
+Mac app, with its name and icon. Unasked for after 20 s, or declined, it stays.
+
+- Helpers without an entry of their own stay with their program.
+- Only Wayland programs: X11 programs all come through one Xwayland.
+- When the first ends, what was handed on is not ended with it, and neither
+  is the session's D-Bus (GTK's programs end without it) nor its directory:
+  these stay until the environment stops.
+- Not in a whole desktop (`LINOXS_SPLIT=0`, decision 0019).
+- Test: `tools/window/split-test.py` (foot, then Thunar from it; either
+  closed first).
+
 ## The menu bar
 
 Linux programs share their menus over D-Bus, in two ways, and hide their own

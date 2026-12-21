@@ -187,10 +187,13 @@ static NSMenu *menu(NSMenu *bar, NSString *title)
 	return i.submenu = [[NSMenu alloc] initWithTitle:title];
 }
 
+char **window_argv;
+
 int main(int argc, char **argv)
 {
 	pthread_t t;
 
+	window_argv = argv;
 	if (argc == 4 && !strcmp(argv[1], "--apps"))
 		@autoreleasepool { return all_apps(argv); }
 	BOOL app = app_info() != nil, launched = app && argc < 5;

@@ -243,6 +243,8 @@ NSDictionary *app_info(void);
 NSString *linoxs_dir(void);
 void app_become(const char *p, size_t len, NSData *icon, char **argv);
 void app_launch(int fd[3]);
+extern char **window_argv;		/* as linoxs gui gave them, for split_start */
+BOOL split_start(const char *p, size_t len);	/* W_SPLIT: another program, its own linoxs gui */
 /* linoxs apps: make all of LIST, (W_APP's payload, icon) each */
 int apps_make(NSArray<NSArray<NSData *> *> *list, NSString *env, NSString *linoxs);
 NSString *app_failed(void);

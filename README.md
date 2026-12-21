@@ -7,7 +7,7 @@ Linux programs run natively on the CPU, at EL0, inside a Hypervisor.framework
 VM with no kernel in it. When a program makes a system call or touches memory
 it may not, the VM exits. The kernel then handles it: an arm64 port of
 User-mode Linux (UML), running in macOS user space in the same process. See
-[the design](docs/DESIGN.md) for how and why.
+[how it works, and why](docs/architecture.md).
 
 ## Why linoxs
 
@@ -149,7 +149,8 @@ time). [Performance](docs/performance.md) compares linoxs with Apple's
 
 - [Set up and build](docs/getting-started.md), [examples](docs/examples.md),
   [compared with docker](docs/vs-docker.md)
-- [Design](docs/DESIGN.md): architecture, risks, how it was checked
+- [How it works, and why](docs/architecture.md)
+- [Design brief](docs/DESIGN.md): what it started from, risks, how it was checked
 - [Decisions](docs/decisions/): each design choice and why
 - [Plan](docs/plan.md): what was done, what is left, and status; the
   [roadmap](docs/plan.md#roadmap-after-the-first-release-owner-21-dec-2026)

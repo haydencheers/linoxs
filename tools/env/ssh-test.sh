@@ -45,7 +45,7 @@ check "Alpine" "$(cat "$tmp/d")" "$me
 $(id -u)
 /home/$me"
 check "installing says only this" "$(sed 1q "$tmp/ea") $(wc -l <"$tmp/ea" | xargs)" "linoxs: installing an SSH server in $A 3"
-check "gui in an older environment is root's as before" "$(LINOXS_WINDOW_TEST=/dev/null L gui $D sh -c 'id -un >&2' </dev/null 2>&1)" root
+check "gui in an older environment is the Mac user's too (5fbcfa5)" "$(LINOXS_WINDOW_TEST=/dev/null L gui $D sh -c 'id -un >&2' </dev/null 2>&1)" "$me"
 
 # ~/.ssh/config: only when asked, at the top, once, through a link
 mkdir -p "$tmp/home/.ssh" "$tmp/dot"; printf 'Host mine\n\tUser x\n' >"$tmp/dot/config"; ln -s ../../dot/config "$tmp/home/.ssh/config"

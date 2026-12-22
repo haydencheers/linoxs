@@ -52,7 +52,7 @@ has "a network that is not there is refused" "$(D --network=mine debian:13 true)
 has "--network host is refused" "$(D --network host debian:13 true)" "a machine of its own"
 check "--add-host, host.docker.internal" "$(D --add-host db:10.1.2.3 debian:13 sh -c 'getent hosts db host.docker.internal; grep localhost /etc/hosts' | awk '{print $1}' | tr '\n' ' ')" "10.1.2.3 10.0.2.2 127.0.0.1 ::1 "
 check "--cpus 1.5 -m 1g" "$(D --cpus 1.5 -m 1g debian:13 sh -c 'nproc; awk "/MemTotal/ {print (\$2 > 900000)}" /proc/meminfo' | tr '\n' ' ')" "2 1 "
-has "--platform linux/amd64 is refused" "$(D --platform linux/amd64 debian:13 true)" "only linux/arm64"
+has "--platform windows/amd64 is refused" "$(D --platform windows/amd64 debian:13 true)" "--platform"
 check "-d --rm gives an ID (more: container-test.sh)" "$(D -d --rm debian:13 true | grep -cE '^[0-9a-f]{64}$')" 1
 has "an unknown option is refused" "$(D --isolation=x debian:13 true)" "unknown option --isolation"
 D --help >"$tmp/h"; check "--help" "$? $(head -1 "$tmp/h" | cut -c1-17)" "0 usage: linoxs run"

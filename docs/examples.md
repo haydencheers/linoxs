@@ -18,7 +18,7 @@ everything; `linoxs COMMAND --help` too.
 - [Whole desktops](#whole-desktops)
 - [The GPU, sound, the clipboard, links](#the-gpu-sound-the-clipboard-links)
 - [Editors and SSH](#editors-and-ssh)
-- [Docker and Compose inside](#docker-and-compose-inside)
+- [Compose files that build images](#compose-files-that-build-images)
 - [Keeping, copying, moving](#keeping-copying-moving)
 - [Looking inside](#looking-inside)
 - [The Mac app](#the-mac-app)
@@ -358,18 +358,31 @@ linoxs compose exec db psql -U postgres
 linoxs compose down                  # -v: the volumes too
 ```
 
-`build:` is not taken (linoxs builds no images); for such files, Docker's own
-Compose runs in an environment (next).
+A whole application, a Python web service with PostgreSQL and Redis, is in
+[examples/compose](../examples/compose/README.md).
 
-## Docker and Compose inside
+## Compose files that build images
 
-Docker's own daemon runs in an environment, and Compose with it.
+`build:` is refused: linoxs builds no images. Build the image elsewhere
+(Docker, Apple's `container`, or BuildKit or Buildah in an environment), then
+`linoxs load` it, or push it and `pull` it, and name it with `image:` in the
+file. If the service only needs a few packages on top of a stock image, a
+`command:` that installs them into a volume on the first start does without
+an image of its own, as `examples/compose` does.
+
+As a last resort, Docker's own daemon runs unchanged in an environment, and
+Docker Compose with it, `build:` included:
 
 ```sh
-linoxs create shop --image docker:dind -m 4G -p 8080:8080 -v "$PWD/examples/compose:/app:ro"
-linoxs run shop /app/up              # app, PostgreSQL and Redis: examples/compose
-linoxs run shop docker ps
+linoxs create builder --image docker:dind -m 4G -p 8080:8080 -v "$PWD:/app"
+linoxs start builder
+linoxs exec -d builder dockerd
+linoxs exec builder sh -c 'until docker info >/dev/null 2>&1; do sleep 0.2; done'
+linoxs exec -it builder sh -c 'cd /app && docker compose up --build'
 ```
+
+This keeps a second container runtime inside the machine, with its own
+images and disk, so prefer `linoxs compose` whenever the file allows it.
 
 ## Keeping, copying, moving
 

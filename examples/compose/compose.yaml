@@ -1,20 +1,28 @@
-# A web application with a database and a cache, as docker compose runs it.
+# A web application with a database and a cache: linoxs compose up
 services:
   web:
-    build: web
-    ports: ["8080:8080"]
+    image: python:3.14-alpine
+    ports: ["${PORT:-8080}:8080"]   # PORT=9090 linoxs compose up -d: another port on the Mac
     environment:
       DATABASE: postgresql://app:secret@db/app
       CACHE: redis://cache
+      PYTHONPATH: /packages
+    volumes:
+      - ./web:/app:ro           # the application, from this folder on the Mac
+      - packages:/packages      # its Python packages, installed once
+    command: ["sh", "-c", "[ -d /packages/redis ] || pip install -q --root-user-action=ignore --disable-pip-version-check --target /packages redis 'psycopg[binary]'; exec python3 /app/app.py"]
     depends_on:
       db: {condition: service_healthy}
       cache: {condition: service_started}
+    restart: on-failure
   db:
     image: postgres:17-alpine
     environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: secret}
     volumes: ["data:/var/lib/postgresql/data"]
     healthcheck: {test: "pg_isready -U app", interval: 1s, retries: 60}
+    stop_grace_period: 30s
   cache:
     image: redis:8-alpine
 volumes:
   data:
+  packages:

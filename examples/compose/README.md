@@ -1,15 +1,36 @@
-# A web application, PostgreSQL and Redis with Docker Compose
+# A web application, PostgreSQL and Redis with `linoxs compose`
 
-`compose.yaml` is an ordinary one; docker runs inside a linoxs environment.
+`compose.yaml` is an ordinary Compose file, and linoxs runs it itself: one
+machine for the project, each service in namespaces of its own inside it,
+reaching the others by name ([decision 0021](../../docs/decisions/0021-compose.md)).
+No Docker is involved.
 
 ```sh
-build/host/linoxs create shop --image docker:dind -m 4G -p 8080:8080 -v "$PWD/examples/compose:/app:ro"
-build/host/linoxs run shop /app/up
+cd examples/compose
+linoxs compose up -d
 ```
 
-Then http://localhost:8080/ counts visits in both. Ctrl-C stops all of it; the
-next `up` finds the images and the data again, which are on the environment's
-disk. `linoxs shell shop` gives a shell for `docker ps`, `docker logs` and so on.
+Then http://localhost:8080/ counts visits in both the database and the cache.
+The first `up` pulls three images and installs two Python packages into the
+volume `packages`; later ones find them there.
 
-Publish each port of the application with `-p` when the environment is
-created. The services' `-p` in `compose.yaml` only reaches the environment.
+```sh
+linoxs compose ps               # db: running (healthy)
+linoxs compose logs -f web
+linoxs compose exec db psql -U app
+linoxs compose stop             # each service with its own stop signal and grace
+linoxs compose up -d            # the visits are still counted: the volume data kept them
+linoxs compose down -v          # everything, the volumes too
+```
+
+The application is `web/app.py`, mounted from this folder, so a change to it
+needs only `linoxs compose restart web`. Instead of building an image for its
+two packages (`build:` is not supported: linoxs builds no images), the stock
+`python` image installs them into a volume on its first start.
+
+## Files that build images
+
+For a Compose file that needs `build:`, build the image elsewhere (with
+Docker, Apple's `container` or BuildKit) and name it with `image:`, or, as a
+last resort, run Docker's own Compose inside an environment made from
+`docker:dind`; see [docs/examples.md](../../docs/examples.md#compose-files-that-build-images).

@@ -62,4 +62,4 @@ could still be read later and turned into the same settings.
 
 - A project that is moved or renamed on the Mac gets a new environment; the old one
   stays until `linoxs rm`.
-- Several services: Compose in an environment (plan D.4).
+- Several services: `linoxs compose` (decision 0021).

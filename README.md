@@ -93,7 +93,7 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   new ones.
 
 **[Examples of every feature](docs/examples.md)** ·
-**[Set up and build](docs/getting-started.md)** ·
+**[Build](BUILDING.md)** ·
 **[Compared with docker](docs/vs-docker.md)**
 
 ## How fast
@@ -141,7 +141,9 @@ edges.
 
 ## Building
 
-[docs/getting-started.md](docs/getting-started.md) has every step. In short:
+[BUILDING.md](BUILDING.md) has every step, in one file, including the
+one-time setup (libraries, and the kernel source on a case-sensitive disk).
+Once that is done:
 
 ```sh
 make -s -j8 -C host                # the Mac programs, in build/host/
@@ -161,7 +163,7 @@ time). [Performance](docs/performance.md) compares linoxs with Apple's
 
 ## Documents
 
-- [Set up and build](docs/getting-started.md), [examples](docs/examples.md),
+- [Build](BUILDING.md), [examples](docs/examples.md),
   [compared with docker](docs/vs-docker.md)
 - [How it works, and why](docs/architecture.md)
 - [Design brief](docs/DESIGN.md): what it started from, risks, how it was checked
@@ -174,7 +176,7 @@ time). [Performance](docs/performance.md) compares linoxs with Apple's
 - [Reliability](docs/reliability.md), [system call speed](docs/syscall-queue.md)
 - [Host-function inventory](docs/host-inventory.md): what UML needs from its
   host, and the macOS equivalent
-- [Machine setup](docs/dev-setup.md)
+- [Machine setup during development](docs/dev-setup.md) (history; to build, see BUILDING.md)
 
 ## Licence
 

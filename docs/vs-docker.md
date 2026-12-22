@@ -37,8 +37,8 @@ command lines with real docker and with linoxs and compares their output.
 - Compose files: `linoxs compose` runs them without Docker, one machine for
   the whole project ([decision 0021](decisions/0021-compose.md)), health
   checks and `depends_on` conditions included; no `build:`.
-- Docker itself and Compose run inside linoxs, unchanged
-  ([example](../examples/compose/README.md)), for files that need them.
+  [Example](../examples/compose/README.md). For files that build images,
+  Docker's own Compose can run inside an environment as a last resort.
 
 ## Different
 
@@ -72,7 +72,7 @@ command lines with real docker and with linoxs and compares their output.
 |---|---|
 | Building images: `build`, `buildx`, `commit`, `bake` | Out of scope. Build with BuildKit or Buildah inside a linoxs environment, or with docker or Apple's `container`; then `load` or `pull` |
 | x86-64 (`linux/amd64`) images | Only `linux/arm64`. No emulation |
-| `--ip`, `--link`, `--network host` | Containers reach each other by name on networks of `linoxs network create` (decision 0020); Compose works inside an environment with Docker |
+| `--ip`, `--link`, `--network host` | Containers reach each other by name on networks of `linoxs network create` (decision 0020); and `linoxs compose` gives a project's services one network |
 | Swarm, `service`, `stack`, `secret`, `config`, `node` | No |
 | `events`, `context`, `plugin`, `checkpoint`, `search`, `manifest` | No daemon to ask; no CRIU |
 | Mac devices: `--device`, `--gpus` | No. Programs with windows get the GPU through `linoxs gui` |
@@ -91,5 +91,5 @@ alias docker=linoxs     # for one shell, to try scripts unchanged
 ```
 
 Images built for docker run unchanged if they are `linux/arm64`, as nearly all
-official images are. Compose files run with `linoxs compose`, or with Docker inside an
-environment (`examples/compose`) when they build images.
+official images are. Compose files run with `linoxs compose`; only those that build images need
+the image built first, or Docker inside an environment.

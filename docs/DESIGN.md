@@ -369,7 +369,7 @@ docs/DESIGN.md          this file
 docs/decisions/         one short record per decision
 docs/host-inventory.md  UML host calls and macOS equivalents (M0)
 docs/workloads.md       M0 candidate workloads and results
-docs/dev-setup.md       machine setup
+docs/dev-setup.md       machine setup (history; BUILDING.md to build)
 tools/hvf-check/        confirms HVF + ad-hoc signing on this machine
 spikes/hvf-trap/        M1, disposable; s1pt (stage-1 tables) and the shim are meant to move to host/ and shim/
 tools/minild/           tiny static ELF linker for tests/guest (no ld.lld on macOS)

@@ -13,6 +13,6 @@ at=/Volumes/linoxs-cs
 case ${1:-$at} in $at|$at/*) ;; *) exit 0 ;; esac
 mount | grep -q " on $at (" && exit 0
 image=$(cd "$(dirname "$0")/.." && pwd)/build/linoxs-cs.sparsebundle
-[ -d "$image" ] || { echo "$image is missing: see docs/dev-setup.md" >&2; exit 1; }
+[ -d "$image" ] || { echo "$image is missing: see BUILDING.md, step 5a" >&2; exit 1; }
 hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$at" "$image" ||
 	mount | grep -q " on $at ("	# another script was quicker

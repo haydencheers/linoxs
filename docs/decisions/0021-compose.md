@@ -95,5 +95,7 @@ made: 2 s (`tools/compose/compose-test.py`, 23 checks).
   reason.
 - `build:` is refused: linoxs does not build images (decision: dropped).
 - IPv4 only; one network for the project (`networks:` gives aliases only).
-- No `docker compose` API: Docker's own Compose in an environment with
-  Docker (`examples/compose`, D.4) remains for files this does not take.
+- No `docker compose` API. For files this does not take (`build:`),
+  Docker's own Compose in an environment remains a last resort
+  (`tools/m6/compose-test.sh`, D.4); `examples/compose` is the same
+  application for `linoxs compose`.

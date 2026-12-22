@@ -1,7 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# Several services with Docker Compose in an environment (plan D.4): the
-# example in examples/compose. Needs the network (Docker Hub, PyPI).
+# Several services with Docker's own Compose in an environment (plan D.4),
+# the way for Compose files that build images: tools/m6/compose-dind, a
+# file with build:. (examples/compose is the same application for
+# linoxs compose; tools/compose/example-test.sh.) Needs the network.
 # Prints PASS/FAIL per check, then PASS or FAIL.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root" || exit 1
@@ -22,7 +24,7 @@ up() {	# in the background, as from a terminal's one command
 	echo "no answer"; tail -20 "$tmp/log"
 }
 trap '"$B" stop $E >/dev/null 2>&1; "$B" rm $E >/dev/null 2>&1; rm -r "$tmp"' EXIT
-"$B" create $E --image docker:dind -m 4G -p $p:8080 -v "$root/examples/compose:/app:ro" 2>/dev/null
+"$B" create $E --image docker:dind -m 4G -p $p:8080 -v "$root/tools/m6/compose-dind:/app:ro" 2>/dev/null
 t=$SECONDS
 check "one command: images pulled, one built, three services up" "$(up)" "visits: 1 in the database, 1 in the cache"
 echo "      in $((SECONDS - t)) s"

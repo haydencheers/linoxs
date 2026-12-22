@@ -874,6 +874,11 @@ static void mac_files(const char *home)
 		if (mount("none", dst, "hostfs", MS_NOSUID | MS_NODEV, at[i]))
 			say("the Mac's %s: %s", at[i], strerror(errno));
 	}
+	/* ~/Mac for root too: desktops made before decision 0008's person run
+	 * as root. Only if nothing of that name is there. */
+	struct stat st;
+	if (!stat("/newroot/root", &st) && S_ISDIR(st.st_mode) && lstat("/newroot/root/Mac", &st))
+		(void)!symlink(home, "/newroot/root/Mac");
 }
 
 void become(char **argv, char **env, const char *user, const char *cwd)

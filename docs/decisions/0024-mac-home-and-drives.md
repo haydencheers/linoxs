@@ -21,8 +21,9 @@ machine's next start. When it is on, init mounts (`mac_files`,
 `linoxs-init.c`):
 
 - the Mac user's home folder at its own path, `/Users/you`, and links
-  `~/Mac` to it in the person's Linux home (`person.c`; not if something of
-  that name is there). The Linux home stays `/home/you`: dot-files of Linux
+  `~/Mac` to it in the person's Linux home (`person.c`) and in root's (older
+  desktops, made before the person, run as root); not if something of that
+  name is there. The Linux home stays `/home/you`: dot-files of Linux
   programs do not mix with the Mac's.
 - `/Volumes`, the drives. `linoxs-vm` shows in it only what the Finder
   shows: no hidden names, no symbolic links (the startup disk's own name is

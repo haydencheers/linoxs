@@ -1,6 +1,8 @@
 # R.4 spike: x86-64 programs with FEX-Emu
 
-Date: 22 Dec 2026. Status: stopped at a known wall, 4 KiB pages (M5).
+Date: 22 Dec 2026. Status: stopped at a known wall, 4 KiB pages (M5). The
+owner chose not to build a 4 KiB kernel for this; QEMU's user mode works
+instead (end of this page).
 
 ## Method
 
@@ -51,3 +53,20 @@ step of this spike.
 ## Left behind
 
 Nothing: the environment and its downloads were removed after the spike.
+
+## QEMU's user mode instead
+
+The owner's choice, 22 Dec 2026: no 4 KiB kernel for x86-64. QEMU's user
+mode emulates one program at a time and does not mind 16 KiB pages. In a
+Debian 13 environment, with Debian's `qemu-user-binfmt` (QEMU 10.0) and
+`dpkg --add-architecture amd64`:
+
+- `qemu-x86_64 /bin/busybox uname -m` (busybox-static:amd64): `x86_64`.
+- `qemu-x86_64 -L / /usr/bin/hello` (hello:amd64, dynamic, glibc): runs.
+- With binfmt_misc mounted and QEMU's entry registered, `/usr/bin/hello`
+  runs as if it were native.
+- Speed (M4 Pro, macOS 26.7.3): a busybox shell loop of 300,000 rounds,
+  three runs each: 2.52 s for amd64 under QEMU, 0.19 s native arm64, about
+  13 times slower.
+
+Nothing of this is built into linoxs yet.

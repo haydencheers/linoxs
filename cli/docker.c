@@ -5,12 +5,14 @@
  * -p8080:80), and what -v, --mount, --tmpfs and -p may say.
  */
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,6 +26,7 @@ enum {
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
 	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH, O_EXPOSE,
 	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS, O_NET_ALIAS,
+	O_IP, O_LINK, O_MAC_ADDRESS, O_LOG_DRIVER, O_LOG_OPT, O_ATTACH, O_NO_V6,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL, O_MAC_FILES, O_NO_MAC_FILES,
@@ -45,6 +48,9 @@ static const struct {
 	{ "net", 0, O_NETWORK }, { "hostname", 'h', O_HOSTNAME },
 	{ "network-alias", 0, O_NET_ALIAS }, { "net-alias", 0, O_NET_ALIAS },
 	{ "add-host", 0, O_ADD_HOST }, { "platform", 0, O_PLATFORM },
+	{ "ip", 0, O_IP }, { "link", 0, O_LINK }, { "mac-address", 0, O_MAC_ADDRESS },
+	{ "ip6", 0, O_NO_V6 }, { "link-local-ip", 0, O_NO_V6 },
+	{ "log-driver", 0, O_LOG_DRIVER }, { "log-opt", 0, O_LOG_OPT }, { "attach", 'a', O_ATTACH },
 	{ "pull", 0, O_PULL }, { "restart", 0, O_RESTART },
 	{ "no-net", 0, O_NO_NET }, { "no-cwd", 0, O_NO_CWD },
 	{ "rm", 0, O_RM }, { "debug", 0, O_DEBUG }, { "help", 0, O_HELP },
@@ -127,6 +133,55 @@ static void set(struct opts *o, int k, const char *v)
 	case O_NET_ALIAS:
 		add(&o->net_aliases, v);
 		break;
+	case O_IP: {
+		unsigned a, b, c, d;
+		char end;
+		if (sscanf(v, "%u.%u.%u.%u%c", &a, &b, &c, &d, &end) != 4 || a > 255 || b > 255 || c > 255 || d > 255)
+			fail("--ip %s: want an IPv4 address", v);
+		o->ip = v;
+		break;
+	}
+	case O_NO_V6:
+		fail("--%s: networks here are IPv4 only (decision 0020)", table[k].name);
+	case O_LINK:
+		if (!*v || *v == ':')
+			fail("--link %s: want NAME or NAME:ALIAS", v);
+		add(&o->links, v);
+		break;
+	case O_MAC_ADDRESS: {
+		unsigned m[6];
+		char end;
+		if (sscanf(v, "%2x:%2x:%2x:%2x:%2x:%2x%c", m, m + 1, m + 2, m + 3, m + 4, m + 5, &end) != 6)
+			fail("--mac-address %s: want six bytes, 02:42:ac:11:00:02", v);
+		if (m[0] & 1)
+			fail("--mac-address %s: that is a group address, not one machine's", v);
+		o->mac_address = v;
+		break;
+	}
+	case O_LOG_DRIVER:
+		if (strcmp(v, "json-file") && strcmp(v, "local") && strcmp(v, "none"))
+			fail("--log-driver %s: output is kept in a file of linoxs's own (json-file, local) or not at all (none)", v);
+		o->log_driver = v;
+		break;
+	case O_LOG_OPT:
+		if (strncmp(v, "max-size=", 9) && strncmp(v, "max-file=", 9) && strncmp(v, "compress=", 9))
+			fail("--log-opt %s: max-size and max-file are what linoxs keeps to", v);
+		if (!strncmp(v, "max-size=", 9) && log_size(v + 9) <= 0)
+			fail("--log-opt %s: want a size, such as 10m", v);
+		if (!strncmp(v, "max-file=", 9) && atoi(v + 9) < 1)
+			fail("--log-opt %s: want 1 or more", v);
+		add(&o->log_opts, v);
+		break;
+	case O_ATTACH:
+		if (!strcasecmp(v, "stdin"))
+			o->attach |= 1;
+		else if (!strcasecmp(v, "stdout"))
+			o->attach |= 2;
+		else if (!strcasecmp(v, "stderr"))
+			o->attach |= 4;
+		else
+			fail("--attach %s: want stdin, stdout or stderr", v);
+		break;
 	case O_PLATFORM:
 		if (strcmp(v, "linux/arm64") && strcmp(v, "linux/arm64/v8") && strcmp(v, "linux"))
 			fail("--platform %s: only linux/arm64 programs run here", v);
@@ -158,6 +213,26 @@ static void set(struct opts *o, int k, const char *v)
 	case O_STOP_TIMEOUT: stop_seconds(v); o->stop_timeout = v; break;
 	case O_HELP: usage(); exit(0);
 	}
+}
+
+/* Docker's sizes for --log-opt max-size: 100, 10k, 10m, 1g; -1 if not one */
+long long log_size(const char *s)
+{
+	char *end;
+	double v = strtod(s, &end);
+
+	if (end == s || v <= 0)
+		return -1;
+	switch (tolower((unsigned char)*end)) {
+	case 0: return (long long)v;
+	case 'k': v *= 1024; break;
+	case 'm': v *= 1 << 20; break;
+	case 'g': v *= 1 << 30; break;
+	default: return -1;
+	}
+	if (end[1] && !((end[1] == 'b' || end[1] == 'B') && !end[2]))
+		return -1;
+	return (long long)v;
 }
 
 /* Parse options from V; returns the index of the first other word. */

@@ -390,9 +390,12 @@ int container_create(struct opts *o, int argc, char **argv)
 int container_run(struct opts *o, int argc, char **argv)
 {
 	/* As for a one-off run: a terminal if we have one, and our input. */
-	if (!o->detach && isatty(0) && isatty(1))
+	if (o->attach && o->detach)
+		fail("Conflicting options: -a and -d");
+	if (!o->detach && isatty(0) && isatty(1) && (!o->attach || (o->attach & 1)))
 		o->tty = 1;
 	const char *name = make(o, argc, argv);
+	attach_mask = o->attach;
 	if (!o->detach)
 		return start_attached(name, 1, 1);
 
@@ -1119,6 +1122,7 @@ static int port(int argc, char **argv)
 struct reader {
 	int fd;
 	long long skip;		/* lines not to show */
+	long long seen;		/* lines so far, in all its files */
 	long long since, until;	/* ms; 0: any time */
 	int details;
 	int times, inside[3], shown[3];
@@ -1146,7 +1150,8 @@ static long long read_output(struct reader *r, int show)
 
 			if (!r->inside[h.stream]) {
 				r->inside[h.stream] = 1;
-				r->shown[h.stream] = (lines++ >= r->skip || show > 1) &&
+				lines++;
+				r->shown[h.stream] = (r->seen++ >= r->skip || show > 1) &&
 					h.ms >= r->since && (!r->until || h.ms <= r->until);
 				if (show && r->shown[h.stream] && r->times) {
 					time_t t = h.ms / 1000;
@@ -1237,20 +1242,53 @@ static int logs(int argc, char **argv)
 	const char *name = must_find(w.v[0]);
 	if (!is_container(name))
 		fail("%s is an environment: its programs' output went to whoever started them", name);
+	struct opts o = { 0 };
+	int none, files;
+	long long max;
+	saved_options(name, &o);
+	log_config(&o, &none, &max, &files);
+	if (none)
+		fail("%s: its --log-driver is none, so nothing was kept", name);
 	struct reader r = { .times = times, .details = details };
 	r.since = since && *since ? point_in_time(since, "since") : 0;
 	r.until = until && *until ? point_in_time(until, "until") : 0;
+	char *path = file_of(name, "output");
+	/* --log-opt max-file: the older files first, oldest first */
+	int old[64], nold = 0;
+	for (int i = files - 1 < 64 ? files - 1 : 64; i >= 1; i--) {
+		int fd = open(xasprintf("%s.%d", path, i), O_RDONLY);
+		if (fd >= 0)
+			old[nold++] = fd;
+	}
 	/* Exists from the start, so that it can be followed */
-	r.fd = open(file_of(name, "output"), O_RDONLY | (follow ? O_CREAT : 0), 0600);
-	if (r.fd < 0)
+	r.fd = open(path, O_RDONLY | (follow ? O_CREAT : 0), 0600);
+	if (r.fd < 0 && !nold)
 		return 0;
 	if (tail && strcmp(tail, "all") && atoll(tail) >= 0) {
-		struct reader count = { .fd = r.fd };
-		long long all = read_output(&count, 0);
+		struct reader count = { .fd = -1 };
+		long long all = 0;
 
-		lseek(r.fd, 0, SEEK_SET);
+		for (int i = 0; i < nold; i++) {
+			count.fd = old[i];
+			all += read_output(&count, 0);
+			lseek(old[i], 0, SEEK_SET);
+		}
+		count.fd = r.fd;
+		if (r.fd >= 0)
+			all += read_output(&count, 0);
+		if (r.fd >= 0)
+			lseek(r.fd, 0, SEEK_SET);
 		r.skip = all > atoll(tail) ? all - atoll(tail) : 0;
 	}
+	int here = r.fd;
+	for (int i = 0; i < nold; i++) {
+		r.fd = old[i];
+		read_output(&r, 1);
+		close(old[i]);
+	}
+	r.fd = here;
+	if (r.fd < 0)
+		return 0;
 	/* Whether it runs, before the last look at what it wrote. A container
 	 * that has been deleted keeps our file. */
 	int l = watch_end(name), kq = kqueue();
@@ -1263,6 +1301,19 @@ static int logs(int argc, char **argv)
 		if (follow && !up && l >= 0)
 			flock(l, LOCK_UN);
 		read_output(&r, first ? 1 : 2);
+		struct stat now, was;
+		if (follow && !fstat(r.fd, &was) && !stat(path, &now) && now.st_ino != was.st_ino) {
+			/* it was full and moved away: on with the new one */
+			read_output(&r, 2);
+			int fd = open(path, O_RDONLY);
+			if (fd >= 0) {
+				close(r.fd);
+				r.fd = fd;
+				EV_SET(&ev, r.fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE | NOTE_EXTEND | NOTE_DELETE, 0, NULL);
+				kevent(kq, &ev, 1, NULL, 0, NULL);
+				continue;
+			}
+		}
 		if (!up || (r.until && wall_ms() > r.until))
 			return 0;
 		struct timespec wait = { 0, 250000000 };

@@ -104,8 +104,9 @@ const char *net_address(const char *net, const char *name)
 	return NULL;
 }
 
-/* NAME joins NET (if not in it already) with ALIASES; its address */
-const char *net_join(const char *net, const char *name, const struct list *aliases)
+/* NAME joins NET (if not in it already) with ALIASES, at IP if given; its
+ * address */
+const char *net_join(const char *net, const char *name, const struct list *aliases, const char *ip)
 {
 	if (!net_exists(net))
 		fail("network %s not found", net);
@@ -118,6 +119,20 @@ const char *net_join(const char *net, const char *name, const struct list *alias
 	struct list m = { 0 };
 	members(net, &m);
 	char *base = subnet_base(net);
+	if (ip) {	/* docker's --ip: one of the subnet's, free */
+		size_t n = strlen(base);
+		int h = atoi(ip + n + 1);
+		if (strncmp(ip, base, n) || ip[n] != '.' || h < 2 || h > 254) {
+			close(l);
+			fail("--ip %s: not in network %s (%s.2 to %s.254)", ip, net, base, base);
+		}
+		for (int i = 0; i < m.n; i++)
+			if (!strncmp(m.v[i], ip, strlen(ip)) && m.v[i][strlen(ip)] == ' ') {
+				close(l);
+				fail("--ip %s: in use in network %s", ip, net);
+			}
+		a = xasprintf("%s.%d", base, h);
+	}
 	for (int h = 2; h < 255 && !a; h++) {
 		char *try = xasprintf("%s.%d", base, h);
 		int used = 0;
@@ -201,7 +216,7 @@ void net_start_words(const char *name, const struct opts *o, struct buf *cmd)
 	if (!name)
 		name = temp = xasprintf("run-%d-%ld", (int)getpid(), (long)time(NULL));
 	for (int i = 0; i < o->networks.n; i++) {
-		const char *a = net_join(o->networks.v[i], name, &o->net_aliases);
+		const char *a = net_join(o->networks.v[i], name, &o->net_aliases, o->ip);
 		puts_(&ips, xasprintf("%s%s", ips.len ? "," : "", a));
 		puts_(&join, xasprintf("%s%s:%s%s", join.len ? "\n" : "", net_dir(o->networks.v[i]), a, temp ? ":drop" : ""));
 	}
@@ -209,9 +224,36 @@ void net_start_words(const char *name, const struct opts *o, struct buf *cmd)
 	setenv("LINOXS_NET_JOIN", join.s, 1);
 }
 
+/*
+ * --link NAME[:ALIAS], docker's older way: names for another container's
+ * address. Here a container is a machine of its own, so it is found on a
+ * network both are on; into HOSTS as --add-host entries.
+ */
+void net_links(const struct opts *o, struct list *hosts)
+{
+	for (int i = 0; i < o->links.n; i++) {
+		const char *l = o->links.v[i], *colon = strchr(l, ':');
+		char *who = colon ? strndup(l, (size_t)(colon - l)) : strdup(l);
+		const char *a = NULL;
+
+		if (!env_exists(who))
+			fail("--link %s: no such container: %s", l, who);
+		for (int k = 0; k < o->networks.n && !a; k++)
+			a = net_address(o->networks.v[k], who);
+		if (!a)
+			fail("--link %s: %s is on no network of this one's; put both on one "
+			     "(linoxs network create NET, then --network NET), where they also find each other by name", l, who);
+		add(hosts, xasprintf("%s:%s", who, a));
+		if (colon && colon[1])
+			add(hosts, xasprintf("%s:%s", colon + 1, a));
+	}
+}
+
 /* Checked at create and run: every network there */
 void net_check(const struct opts *o)
 {
+	if (o->ip && o->networks.n != 1)
+		fail("--ip %s: with one --network NAME, whose address it is", o->ip);
 	for (int i = 0; i < o->networks.n; i++)
 		if (!net_exists(o->networks.v[i]))
 			fail("network %s not found", o->networks.v[i]);
@@ -415,9 +457,12 @@ static int connect_(int argc, char **argv, int join)
 {
 	struct list aliases = { 0 };
 	int force = 0;
-	const struct word_opt t[] = { { "alias", 0, 0, 0, &aliases }, { "force", 'f', &force, 0, 0 }, { 0 } };
-	const char *use = join ? "network connect [--alias NAME] NETWORK CONTAINER" : "network disconnect NETWORK CONTAINER";
-	struct list w = word_options(argc, argv, join ? t : t + 1, use);
+	const char *ip = NULL;
+	const struct word_opt t[] = { { "alias", 0, 0, 0, &aliases }, { "ip", 0, 0, &ip, 0 },
+		{ "force", 'f', &force, 0, 0 }, { 0 } };
+	const char *use = join ? "network connect [--alias NAME] [--ip ADDRESS] NETWORK CONTAINER" :
+				 "network disconnect NETWORK CONTAINER";
+	struct list w = word_options(argc, argv, join ? t : t + 2, use);
 
 	if (w.n != 2)
 		fail("usage: linoxs %s", use);
@@ -434,7 +479,7 @@ static int connect_(int argc, char **argv, int join)
 	if (join) {
 		if (o.no_net)
 			fail("%s has no network (--network none)", name);
-		net_join(net, name, &aliases);
+		net_join(net, name, &aliases, ip);
 		if (!has) {
 			FILE *f = fopen(file_of(name, "options"), "a");
 			if (!f || fprintf(f, "--network\n%s\n", net) < 0 || fclose(f))

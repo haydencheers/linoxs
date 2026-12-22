@@ -43,7 +43,6 @@ A row covers all options of its command, unless a section below lists them.
 | `stats` | differs | Below. Environments too. CPU is what its whole machine takes from the Mac, with its kernel; memory is what is not available inside (about 50 MB with nothing running), of all that machine has. `--format` takes only fields |
 | `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
-| `share` | linoxs's own | `share [--ro] NAME DIR`: a Mac folder in a running machine, at the same path, until it stops. Files opened from the Dock or with Open With come in this way (decision 0023) |
 | `rename` | differs | Only while it is stopped |
 | `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. Environments too. Also `-v` and `--volume-rm GUEST`, linoxs's own: shared folders, files and volumes added or taken away; and `--mac-files`/`--no-mac-files` for environments |
 | `export` | same | Environments too. `/etc/hosts` and `/etc/resolv.conf` have what linoxs wrote there; docker's are empty. What is stopped is started for it without its program, as for `cp` |
@@ -70,7 +69,7 @@ A row covers all options of its command, unless a section below lists them.
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | differs | Bridge networks, IPv4 /24 (decision 0020); `connect` and `disconnect` count from the next start; `create` takes `--subnet` and `--driver bridge` |
-| `compose` | yes, most of it | `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021), with `healthcheck` and `depends_on` conditions; no `build:`. Docker's own runs in an environment: `examples/compose` (D.4) |
+| `compose` | differs | Most of it: `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021), with `healthcheck` and `depends_on` conditions; no `build:`. Docker's own runs in an environment: `examples/compose` (D.4) |
 | `import` | differs | Needs a name: linoxs keeps no unnamed images. Not from a URL. `--change` takes `ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`; `LABEL`, `EXPOSE`, `VOLUME` and `ONBUILD` are accepted and have no effect here |
 | `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
 | `manifest` | out | Images for several kinds of CPU |
@@ -78,6 +77,11 @@ A row covers all options of its command, unless a section below lists them.
 | `context` | no | There is no daemon to choose |
 | `plugin` | no | |
 | `config`, `node`, `secret`, `service`, `stack`, `swarm` | no | Swarm: clusters of machines |
+
+linoxs's own commands, which docker has not, are in `linoxs help`. One is
+about Mac files: `share [--ro] NAME DIR`, a Mac folder in a running machine,
+at the same path, until it stops; files opened from the Dock or with Open
+With come in this way (decision 0023).
 
 ## Options of `run`
 
@@ -87,7 +91,7 @@ A row covers all options of its command, unless a section below lists them.
 |---|---|---|
 | `--add-host` | same | |
 | `--annotation` | no | Metadata for docker's runtimes |
-| `--attach` | to do | Standard input, output and error are always attached |
+| `--attach` | same | Streams not attached are dropped on the Mac, and kept in a container's log; not with `--detach` |
 | `--blkio-weight`, `--blkio-weight-device` | no | Shares of a disk between containers; each run has its own |
 | `--cap-add` | same | Programs have all capabilities, in a machine of their own, so it matters only after `--cap-drop ALL` |
 | `--cap-drop` | same | |
@@ -116,11 +120,14 @@ A row covers all options of its command, unless a section below lists them.
 | `--init` | differs | Ignored: always so. `--init systemd` is linoxs's own, for environments (decision 0016) |
 | `--interactive` | differs | Input is always passed on; with `--detach` as docker's |
 | `--network-alias` | same | Per container, for each of its networks (decision 0020) |
-| `--ip`, `--ip6`, `--link-local-ip`, `--mac-address`, `--link` | to do | Docker itself calls `--link` old |
+| `--ip` | same | With one `--network` of `linoxs network create`, an address in its subnet; kept from then on (decision 0020) |
+| `--ip6`, `--link-local-ip` | no | Networks here are IPv4 only |
+| `--link` | differs | `NAME[:ALIAS]` in `/etc/hosts`, with NAME's address on a network both are on, which it needs: each container is a machine of its own. Not docker's variables (`DB_PORT`...); docker itself calls `--link` old |
+| `--mac-address` | same | eth0's |
 | `--ipc`, `--pid`, `--userns`, `--uts` | no | Nothing to share them with |
 | `--label` | same | Seen by `inspect` and `ps --filter label=` |
 | `--label-file` | same | |
-| `--log-driver`, `--log-opt` | to do | Output is kept in one file without a limit, as docker's default |
+| `--log-driver`, `--log-opt` | differs | `json-file` (the default) and `local` keep output in a file of linoxs's own, `none` keeps nothing; `--log-opt max-size` and `max-file` as docker's (`local`: 20 MB and 5 files unless given), and `logs` reads the older files too. Other drivers are refused |
 | `--memory` | differs | The machine's memory; docker's is a limit. Default 512 MB (environments 2 GB), not all there is |
 | `--memory-reservation`, `--memory-swap`, `--memory-swappiness` | no | No swap |
 | `--mount` | differs | `bind`, `volume`, `tmpfs`; not their less common options, which are refused |

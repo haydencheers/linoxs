@@ -36,7 +36,8 @@ static const char *xpath(const char *dir, const char *name)
 	return p;
 }
 
-static const uint8_t guest_mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };	/* os-linoxs/net.c */
+/* os-linoxs/net.c's, until the guest's own frames say otherwise (--mac-address) */
+static uint8_t guest_mac[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
 static const uint8_t peers_mac[6] = { 0x52, 0x54, 0x00, 0x6c, 0x6e, 0x78 };	/* "lnx": every member */
 
 static struct net {
@@ -148,6 +149,7 @@ static int arp_answer(const uint8_t *f, size_t len)
 	/* Ethernet 14, then ARP for IPv4 over Ethernet: 28 */
 	if (len < 42 || f[12] != 0x08 || f[13] != 0x06 || f[20] != 0 || f[21] != 1)
 		return 0;
+	memcpy(guest_mac, f + 6, 6);	/* who asks is the guest */
 	struct in_addr target;
 	memcpy(&target, f + 38, 4);
 	struct net *n = net_of(target);
@@ -175,6 +177,7 @@ static int to_peer(const uint8_t *f, size_t len)
 {
 	if (len < 34 || f[12] != 0x08 || f[13] != 0x00)
 		return 0;
+	memcpy(guest_mac, f + 6, 6);
 	struct in_addr dst;
 	memcpy(&dst, f + 30, 4);
 	struct net *n = net_of(dst);

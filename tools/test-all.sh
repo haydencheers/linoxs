@@ -48,6 +48,7 @@ t auto-ports env LINOXS_HOME="$S" python3 tools/net/auto-ports-test.py
 t restart env LINOXS_HOME="$S" python3 tools/restart-test.py
 t osc52 env LINOXS_HOME="$S" python3 tools/osc52-test.py
 t networks env LINOXS_HOME="$S" python3 tools/net/network-test.py
+t options env LINOXS_HOME="$S" tools/m6/options-test.sh
 # heavy, and watch counts what is reported within 0.3 s: one after the other
 t systemd sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec tools/env/systemd-test.sh' - $L/watch.status "$S"
 t systemd-window sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec python3 tools/window/window-test.py --systemd' - $L/window.status "$S"

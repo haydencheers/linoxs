@@ -17,6 +17,7 @@
  *   LINOXS_ROOTDEV block device with an ext4 filesystem to use as / the
  *                same way (a container image, decision 0007)
  *   LINOXS_CWD   working directory inside
+ *   LINOXS_HWADDR eth0's hardware address (--mac-address)
  *   LINOXS_MAC   the Mac's home folder: it, and /Volumes, at their own paths
  *                (--mac-files, decision 0024)
  *   LINOXS_USER  USER[:GROUP] to run the program as, names or ids, looked
@@ -52,6 +53,7 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <net/if.h>
+#include <net/if_arp.h>
 #include <net/route.h>
 #include <netinet/in.h>
 #include <sys/ioctl.h>
@@ -587,6 +589,16 @@ static void network_up(void)
 	if (s < 0)
 		return;
 	strcpy(ifr.ifr_name, "eth0");
+	const char *hw = getenv("LINOXS_HWADDR");	/* before it is up */
+	unsigned m[6];
+	if (hw && sscanf(hw, "%2x:%2x:%2x:%2x:%2x:%2x", m, m + 1, m + 2, m + 3, m + 4, m + 5) == 6) {
+		ifr.ifr_hwaddr.sa_family = ARPHRD_ETHER;
+		for (int i = 0; i < 6; i++)
+			ifr.ifr_hwaddr.sa_data[i] = (char)m[i];
+		if (ioctl(s, SIOCSIFHWADDR, &ifr))
+			say("eth0 hardware address %s: %s", hw, strerror(errno));
+		memset(&ifr.ifr_hwaddr, 0, sizeof(ifr.ifr_hwaddr));
+	}
 	set_addr(&ifr.ifr_addr, "10.0.2.15");
 	if (ioctl(s, SIOCSIFADDR, &ifr))
 		say("eth0 address: %s", strerror(errno));

@@ -610,6 +610,14 @@ void boot(struct buf *cmd, const struct opts *o, int keeper)
 	for (char *w = strtok(cmd->s, " "); w; w = strtok(NULL, " "))
 		add(&vargv, w);
 	add(&vargv, NULL);
+	/* --attach: what is not attached is nothing to the program */
+	for (int fd = 0; fd < 3 && o->attach && !keeper; fd++) {
+		int null = (o->attach >> fd) & 1 ? -1 : open("/dev/null", fd ? O_WRONLY : O_RDONLY);
+		if (null >= 0 && null != fd) {
+			dup2(null, fd);
+			close(null);
+		}
+	}
 	execv(vm, (char *const *)vargv.v);
 	fail("%s: %s", vm, strerror(errno));
 }
@@ -836,7 +844,11 @@ static int run(int argc, char **argv)
 	struct locks locks;	/* open until linoxs-vm, which we become, ends */
 	attach_volumes(&vabs, &cmd, &locks);
 	put_list(&cmd, "LINOXS_VOL", &vabs);
+	net_check(&o);
+	net_links(&o, &o.hosts);		/* --link */
 	put_list(&cmd, "LINOXS_HOSTS", &o.hosts);
+	if (o.mac_address)
+		puts_(&cmd, xasprintf(" LINOXS_HWADDR=%s", o.mac_address));
 	put_settings(&cmd, &o);
 	net_start_words(NULL, &o, &cmd);	/* joins for this run only */
 	if (o.hostname) {

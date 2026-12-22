@@ -33,10 +33,17 @@ struct opts {
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
 	int mac_files;		/* --mac-files 1, --no-mac-files -1 (decision 0024) */
+	const char *ip;		/* --ip: its address on its one --network */
+	struct list links;	/* --link NAME[:ALIAS], through a shared network */
+	const char *mac_address;	/* --mac-address: eth0's */
+	const char *log_driver;	/* --log-driver json-file, local or none */
+	struct list log_opts;	/* --log-opt max-size=, max-file= */
+	int attach;		/* --attach: bits 1 stdin, 2 stdout, 4 stderr; 0: as usual */
 	const char *restart;	/* --restart (restart.c) */
 	struct list networks;	/* --network NAME (network.c) */
 	struct list net_aliases;	/* --network-alias */
 };
+extern int attach_mask;		/* env.c: which streams attend() shows (--attach) */
 
 extern int fail_status;		/* what fail() exits with: 125 */
 void fail(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -118,6 +125,7 @@ int good_name(const char *name);
 const char *size_text(long long n);
 long long own_bytes(const char *path);
 long long size_option(const char *s, long long min);	/* "100G" */
+long long log_size(const char *s);	/* --log-opt max-size: "10m" */
 /* Run linoxs-unpack MODE in a guest on the disk file DISK. */
 void prepare_disk(const char *mode, const char *disk);
 /* The environments whose saved options name this volume: "a, b", or "" */
@@ -172,7 +180,8 @@ int network_cmd(int argc, char **argv);
 int compose_cmd(int argc, char **argv);	/* compose.c */
 int net_exists(const char *net);
 const char *net_address(const char *net, const char *name);
-const char *net_join(const char *net, const char *name, const struct list *aliases);
+const char *net_join(const char *net, const char *name, const struct list *aliases, const char *ip);
+void net_links(const struct opts *o, struct list *hosts);
 void net_forget(const char *name);
 void net_renamed(const char *name, const char *to);
 void net_start_words(const char *name, const struct opts *o, struct buf *cmd);

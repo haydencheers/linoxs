@@ -152,7 +152,7 @@ build/host/linoxs run -it alpine:3 sh
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (38 of them, at the same
+`tools/test-all.sh` runs every regression set (39 of them, at the same
 time). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

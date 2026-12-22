@@ -118,6 +118,7 @@ struct state get_state(const char *name);
 int is_up(const char *name);		/* does something hold its lock? */
 
 /* The output file: after each of these, LEN bytes */
+void log_config(const struct opts *o, int *none, long long *max, int *files);
 struct out_head {
 	int64_t ms;
 	uint32_t stream, len;

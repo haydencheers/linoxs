@@ -43,6 +43,9 @@ other by name, and `network ls`, `inspect`, `connect`, `disconnect`, `rm`,
 - `network connect` and `disconnect` on a running container count from its
   next start (docker's happen at once).
 - `--dns` replaces 10.0.2.3, and with it the names of the network.
-- No `--ip`, `--link`, `--internal`, other drivers, or `host` networking:
-  each container is a machine of its own.
+- No `--internal`, other drivers, or `host` networking: each container is a
+  machine of its own. `--ip` (22 Dec 2026) picks a member's address;
+  `--link NAME:ALIAS` puts NAME's address on a shared network into
+  `/etc/hosts`. `linoxs-net` learns its guest's MAC from what it sends, for
+  `--mac-address` (`tools/m6/options-test.sh`).
 - Compose files still need Docker inside an environment, or R.8.

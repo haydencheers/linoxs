@@ -21,7 +21,8 @@
  *   id           64 hex digits, then when it was made; says that it is one
  *   stopsignal   the image's
  *   state        when the main program started and ended, its exit status
- *   output       what it wrote (struct out_head)
+ *   output       what it wrote (struct out_head); output.1, .2...: older,
+ *                with --log-opt max-size and max-file
  *   ports        where its published ports are on the Mac, while it runs
  *
  * Every program is a client of the environment's keeper: a process that
@@ -333,6 +334,43 @@ static struct {
 	size_t nfirst;
 } mainp = { .output = -1 };
 
+/* --log-driver and --log-opt of the container the keeper is for */
+static struct { int none, files; long long max; } logc;
+
+void log_config(const struct opts *o, int *none, long long *max, int *files)
+{
+	*none = o->log_driver && !strcmp(o->log_driver, "none");
+	/* docker's local driver keeps 5 of 20 MB unless told otherwise */
+	int local = o->log_driver && !strcmp(o->log_driver, "local");
+	*max = local ? 20LL << 20 : 0;
+	*files = local ? 5 : 1;
+	for (int i = 0; i < o->log_opts.n; i++) {
+		const char *v = o->log_opts.v[i];
+		if (!strncmp(v, "max-size=", 9))
+			*max = log_size(v + 9);
+		else if (!strncmp(v, "max-file=", 9))
+			*files = atoi(v + 9);
+	}
+}
+
+/* output is full: older ones move up, the oldest goes. With max-file 1, it
+ * begins again. */
+static void rotate_output(const char *name)
+{
+	char *path = file_of(name, "output");
+
+	close(mainp.output);
+	mainp.output = -1;
+	if (logc.files <= 1) {
+		(void)!truncate(path, 0);
+		return;
+	}
+	unlink(xasprintf("%s.%d", path, logc.files - 1));
+	for (int i = logc.files - 2; i >= 1; i--)
+		rename(xasprintf("%s.%d", path, i), xasprintf("%s.%d", path, i + 1));
+	rename(path, xasprintf("%s.1", path));
+}
+
 static void main_output(const char *name, uint32_t stream, const char *p, uint32_t len)
 {
 	struct out_head h = { wall_ms(), stream, len };
@@ -343,6 +381,8 @@ static void main_output(const char *name, uint32_t stream, const char *p, uint32
 		k = len;
 	memcpy(mainp.first + mainp.nfirst, p, k);
 	mainp.nfirst += k;
+	if (logc.none)
+		return;
 	if (mainp.output < 0)
 		mainp.output = open(file_of(name, "output"),
 				    O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
@@ -352,6 +392,8 @@ static void main_output(const char *name, uint32_t stream, const char *p, uint32
 	off_t end = lseek(mainp.output, 0, SEEK_END);
 	if (writev(mainp.output, v, 2) != (ssize_t)(sizeof(h) + len))
 		(void)!ftruncate(mainp.output, end);
+	else if (logc.max > 0 && end + (off_t)(sizeof(h) + len) >= logc.max)
+		rotate_output(name);
 }
 
 /* What the program wrote has been used. */
@@ -491,6 +533,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
+	log_config(o, &logc.none, &logc.max, &logc.files);
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, to) || socketpair(AF_UNIX, SOCK_STREAM, 0, from))
 		fail("socketpair: %s", strerror(errno));
 	for (int i = 0; i < 2; i++) {
@@ -976,7 +1019,13 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	}
 	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
-	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
+	struct list hosts = { 0 };
+	for (int i = 0; i < o->hosts.n; i++)
+		add(&hosts, o->hosts.v[i]);
+	net_links(o, &hosts);		/* --link */
+	put_list(cmd, "LINOXS_HOSTS", &hosts);
+	if (o->mac_address)
+		puts_(cmd, xasprintf(" LINOXS_HWADDR=%s", o->mac_address));
 	put_settings(cmd, o);
 }
 
@@ -1272,8 +1321,13 @@ static void open_link(const char *p, size_t len)
  * INPUT: our stdin is for it. -1: it was not started, as the environment was
  * just stopping.
  */
+int attach_mask;	/* --attach: which of stdin, out and err (bits 1, 2, 4); 0: all */
+
 int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int input)
 {
+	int shown = attach_mask ? attach_mask : 7;
+	if (!(shown & 1))
+		input = 0;
 	int tty = !!(flags & SES_TTY), in_open = input, status = -1, begun = 0, leave = 0;
 	uint32_t credit = SES_WINDOW;
 	struct buf out = { 0 }, in = { 0 };
@@ -1359,7 +1413,8 @@ int attend(int s, const struct buf *request, uint32_t type, uint32_t flags, int 
 				if (f.type == S_DATA && (f.arg == 1 || f.arg == 2)) {
 					if (tty)
 						osc52_scan(p, f.len);	/* copying, in the Mac's Terminal */
-					write_out((int)f.arg, p, f.len);
+					if (shown & (1 << f.arg))
+						write_out((int)f.arg, p, f.len);
 					put_frame(&out, 0, S_WINDOW, f.arg, &n, sizeof(n));
 				} else if (f.type == S_LINK && (flags & SES_LINKS)) {
 					open_link(p, f.len);
@@ -1539,9 +1594,10 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 {
 	struct opts o = { 0 };
 	struct buf req = { 0 };
-	int started, tty = isatty(0) && isatty(1);
+	int started, tty = isatty(0) && isatty(1) && (!given->attach || (given->attach & 1));
 
 	need(name);
+	attach_mask = given->attach;
 	if (given->rm)
 		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
 	saved_options(name, &o);
@@ -2094,6 +2150,14 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		save(f, "--restart", o->restart);
 	for (int i = 0; i < o->networks.n; i++)
 		save(f, "--network", o->networks.v[i]);
+	for (int i = 0; i < o->links.n; i++)
+		save(f, "--link", o->links.v[i]);
+	if (o->mac_address)
+		save(f, "--mac-address", o->mac_address);
+	if (o->log_driver)
+		save(f, "--log-driver", o->log_driver);
+	for (int i = 0; i < o->log_opts.n; i++)
+		save(f, "--log-opt", o->log_opts.v[i]);
 	for (int i = 0; i < o->set.n; i++) {
 		char *opt = xasprintf("--%s", o->set.v[i]), *v = strchr(opt, '=');
 
@@ -2138,7 +2202,7 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		hold_signals(1);
 	env_named(tmp, name);
 	for (int i = 0; i < o->networks.n; i++)	/* its address from now on */
-		net_join(o->networks.v[i], name, &o->net_aliases);
+		net_join(o->networks.v[i], name, &o->net_aliases, o->ip);
 }
 
 /* create NAME --image IMAGE, or docker's create [OPTIONS] IMAGE [PROGRAM] */

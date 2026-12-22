@@ -437,6 +437,17 @@ static struct js *container(const char *w)
 	js_set(x, "MaximumRetryCount", js_num(max));
 	js_set(h, "RestartPolicy", x);
 	js_set(h, "AutoRemove", js_bool(o.rm));
+	x = js_obj();
+	js_set(x, "Type", js_str(o.log_driver ? o.log_driver : "json-file"));
+	struct js *lc = js_obj();
+	for (int i = 0; i < o.log_opts.n; i++) {
+		const char *v = o.log_opts.v[i], *eq = strchr(v, '=');
+		if (eq)
+			js_set(lc, strndup(v, (size_t)(eq - v)), js_str(eq + 1));
+	}
+	js_set(x, "Config", lc);
+	js_set(h, "LogConfig", x);
+	js_set(h, "Links", js_list(&o.links));
 	js_set(h, "CapAdd", settings(&o, "cap-add"));
 	js_set(h, "CapDrop", settings(&o, "cap-drop"));
 	js_set(h, "Dns", settings(&o, "dns"));
@@ -515,6 +526,7 @@ static struct js *container(const char *w)
 	js_set(x, "Gateway", js_str(on ? "10.0.2.2" : ""));
 	js_set(x, "IPAddress", js_str(on ? "10.0.2.15" : ""));
 	js_set(x, "IPPrefixLen", js_num(on ? 24 : 0));
+	js_set(x, "MacAddress", js_str(o.mac_address ? o.mac_address : ""));
 	js_set(nets, o.no_net ? "none" : "bridge", x);
 	for (int i = 0; i < o.networks.n; i++) {	/* user-defined (network.c) */
 		const char *a = net_address(o.networks.v[i], name);

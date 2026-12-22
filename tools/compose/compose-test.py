@@ -167,17 +167,24 @@ def main():
     r = compose('stop')
     check('stop', r.returncode == 0 and 'stopped' in compose('ps').stdout and get(2).startswith('error'), r.stderr)
     r = compose('up', '-d')
-    v = compose('exec', '-T', 'cache', 'redis-cli', 'get', 'k').stdout.strip()
+    for _ in range(30):	# up -d returns once started, not once ready (as compose)
+        v = compose('exec', '-T', 'cache', 'redis-cli', 'get', 'k').stdout.strip()
+        if v == 'kept':
+            break
+        time.sleep(0.5)
     check('up again: the named volume kept its data', r.returncode == 0 and v == 'kept', r.stderr + v)
     check('and the page is there again', get().strip() == '<p>from the Mac</p>')
 
     # a change in the file: up again changes it
     open(D + '/compose.yaml', 'w').write(FILE.replace('${PORT}:80', '${PORT}:80", "%d:80' % (PORT + 1)))
     r = compose('up', '-d')
-    try:
-        two = urllib.request.urlopen('http://127.0.0.1:%d/' % (PORT + 1), timeout=5).read().decode().strip()
-    except Exception as e:
-        two = str(e)
+    for _ in range(30):
+        try:
+            two = urllib.request.urlopen('http://127.0.0.1:%d/' % (PORT + 1), timeout=5).read().decode().strip()
+            break
+        except Exception as e:
+            two = str(e)
+            time.sleep(0.5)
     check('a changed file: up brings it about', r.returncode == 0 and two == '<p>from the Mac</p>', r.stderr + two)
 
     r = compose('down', '-v')

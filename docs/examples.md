@@ -444,8 +444,8 @@ linoxs system df                     # what takes room on the Mac
 ## The Mac app
 
 `build/host/Linoxs.app`: environments in a window. Start and stop them, open a
-shell in Terminal or a desktop, make their apps, share a folder or file, delete
-them; make new environments and desktops, with what the command prints as it
+shell in Terminal or a desktop, make their apps, share a folder or file, set
+their memory and CPUs, give one that is stopped a larger disk, delete them; make new environments and desktops, with what the command prints as it
 works.
 
 While it runs, its icon in the menu bar (filled when something runs) lists the

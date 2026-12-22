@@ -129,6 +129,7 @@ const char *home(void);		/* LINOXS_HOME or ~/.linoxs */
 int good_name(const char *name);
 const char *size_text(long long n);
 long long own_bytes(const char *path);
+long long mem_bytes(const char *s);		/* inspect.c: "2G", as -m takes it; NULL: 0 */
 long long size_option(const char *s, long long min);	/* "100G" */
 long long log_size(const char *s);	/* --log-opt max-size: "10m" */
 /* Run linoxs-unpack MODE in a guest on the disk file DISK. */

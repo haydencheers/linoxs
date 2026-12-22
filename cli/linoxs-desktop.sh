@@ -23,7 +23,7 @@ export LINOXS_APPS_FOLLOW=0
 usage() {
 	echo "usage: linoxs desktop new NAME xfce|plasma|gnome [--size SIZE] [--no-mac-files]" >&2
 	echo "       linoxs desktop add NAME xfce|plasma|gnome" >&2
-	echo "       linoxs desktop NAME [WIDTHxHEIGHT]" >&2
+	echo "       linoxs desktop [-e NAME[=VALUE]] [--env-file FILE] NAME [WIDTHxHEIGHT]" >&2
 	exit 2
 }
 fail() { echo "linoxs: $*" >&2; exit 1; }
@@ -56,13 +56,23 @@ export LANG="${LANG:-C.UTF-8}"	# GNOME's Terminal will not start without UTF-8
 # The Mac's clipboard and the desktop's: the compositors nested here keep
 # their own. It ends with the desktop, which is this process after exec
 /usr/local/bin/linoxs-clipboard "$kind" "$WAYLAND_DISPLAY" $$ </dev/null >/dev/null 2>&1 &
+# What linoxs desktop -e gave: also for what D-Bus and systemd start (GNOME's
+# Terminal, KRunner), which are not the session's children
+given() {
+	[ -n "$LINOXS_DESKTOP_ENV" ] || return 0
+	# shellcheck disable=SC2086
+	dbus-update-activation-environment --systemd $LINOXS_DESKTOP_ENV 2>/dev/null ||
+		dbus-update-activation-environment $LINOXS_DESKTOP_ENV 2>/dev/null || true
+}
 case $kind in
 xfce)
 	export WLR_RENDERER=pixman WLR_BACKENDS=wayland XDG_CURRENT_DESKTOP=XFCE
+	given
 	exec startxfce4 --wayland ;;
 plasma)
 	export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_MENU_PREFIX=plasma-
 	export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LANG=${LANG:-C.UTF-8}
+	given
 	exec kwin_wayland --wayland-display "$WAYLAND_DISPLAY" --socket wayland-kde --width "$W" --height "$H" \
 		--xwayland --exit-with-session /usr/local/bin/linoxs-plasma-inner ;;
 gnome)
@@ -82,7 +92,8 @@ gnome)
 	# a session bus of its own: what it starts (Terminal) then finds GNOME,
 	# not the Mac's windows. Beside it, what its session manager would do:
 	# Log Out, and following the window's size
-	exec cage -- dbus-run-session -- sh -c '/usr/local/bin/linoxs-gnome-session &
+	exec cage -- dbus-run-session -- sh -c '[ -z "$LINOXS_DESKTOP_ENV" ] || dbus-update-activation-environment $LINOXS_DESKTOP_ENV 2>/dev/null
+		/usr/local/bin/linoxs-gnome-session &
 		MUTTER_DEBUG_DUMMY_MODE_SPECS=$(cat "${XDG_RUNTIME_DIR:-/tmp}/linoxs-gnome-modes") exec gnome-shell --nested --wayland' ;;
 esac
 echo "linoxs desktop: no desktop here" >&2
@@ -390,16 +401,16 @@ install_into() {	# NAME KIND
 	no_lock | "$X" run -u root -i "$1" sh
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
-	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v5"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v6"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
 # Desktops made before there was an entry (for the name and icon), a title in
-# the session script, GNOME's Log Out and size, no screen lock: once (desktop-v5)
+# the session script, GNOME's Log Out and size, no screen lock, linoxs desktop -e for D-Bus: once (desktop-v6)
 up_to_date() {	# NAME
 	name=$1
-	[ ! -f "$HOME_STORE/envs/$name/desktop-v5" ] || return 0
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v6" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
 	echo "linoxs: bringing $name's desktop up to date" >&2
 	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
@@ -410,7 +421,7 @@ up_to_date() {	# NAME
 	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
 	plasma_inner | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
 	no_lock | "$X" run -u root -i "$name" sh &&
-	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v5"
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v6"
 }
 
 [ $# -ge 1 ] || usage
@@ -440,7 +451,36 @@ refresh)	# linoxs apps: a desktop's entry, if it has a desktop
 -h|--help|help)
 	usage ;;
 *)
-	name=$1 size=${2:-1280x800}
+	# -e and --env-file go to linoxs gui, before or after NAME; their names
+	# also to the session, which gives them to what D-Bus starts (decision 0019)
+	name="" size="" names="" n=$#
+	while [ "$n" -gt 0 ]; do
+		a=$1; shift; n=$((n - 1))
+		case $a in
+		-e|--env|--env-file)
+			[ "$n" -gt 0 ] || usage
+			v=$1; shift; n=$((n - 1)) ;;
+		-e?*) v=${a#-e} a=-e ;;
+		--env=*) v=${a#--env=} a=-e ;;
+		--env-file=*) v=${a#--env-file=} a=--env-file ;;
+		-*) usage ;;
+		*)
+			if [ -z "$name" ]; then name=$a
+			elif [ -z "$size" ]; then size=$a
+			else usage
+			fi
+			continue ;;
+		esac
+		set -- "$@" "$a" "$v"
+		if [ "$a" = --env-file ]; then
+			[ -r "$v" ] || fail "$v: cannot read it"
+			names="$names $(sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$v" | tr '\n' ' ')"
+		else
+			names="$names ${v%%=*}"
+		fi
+	done
+	[ -n "$name" ] || usage
+	size=${size:-1280x800}
 	case "$size" in *x*) ;; *) usage ;; esac
 	[ -f "$HOME_STORE/envs/$name/desktop" ] ||
 		fail "$name has no desktop; linoxs desktop add $name xfce|plasma|gnome"
@@ -448,5 +488,6 @@ refresh)	# linoxs apps: a desktop's entry, if it has a desktop
 	case $(cat "$HOME_STORE/envs/$name/desktop") in xfce) t=Xfce ;; plasma) t="KDE Plasma" ;; gnome) t=GNOME ;; *) t=Desktop ;; esac
 	# The title also from here: a compositor with file capabilities
 	# (KWin) does not let linoxs read it from its own variables
-	exec "$X" gui -e "W=${size%x*}" -e "H=${size#*x}" -e LINOXS_SPLIT=0 -e "LINOXS_WINDOW_TITLE=$t: $name" "$name" /usr/local/bin/linoxs-desktop ;;
+	exec "$X" gui "$@" -e "LINOXS_DESKTOP_ENV=${names# }" -e "W=${size%x*}" -e "H=${size#*x}" -e LINOXS_SPLIT=0 \
+		-e "LINOXS_WINDOW_TITLE=$t: $name" "$name" /usr/local/bin/linoxs-desktop ;;
 esac

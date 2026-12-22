@@ -288,7 +288,7 @@ int env_apps(int argc, char **argv)
  * its Mac app and the Dock open it with that, not with linoxs desktop */
 void desktop_refresh(const char *name)
 {
-	if (access(file_of(name, "desktop"), F_OK) || !access(file_of(name, "desktop-v5"), F_OK))
+	if (access(file_of(name, "desktop"), F_OK) || !access(file_of(name, "desktop-v6"), F_OK))
 		return;
 	char *argv2[] = { "/bin/sh", xasprintf("%s/linoxs-desktop", exe_dir()), "refresh", (char *)name, NULL };
 	pid_t pid;

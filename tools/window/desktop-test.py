@@ -9,7 +9,8 @@ windows hidden: its window comes at the size asked for, and draws a desktop
 started from the desktop's own search, with the keyboard, and a command typed
 in it runs. The window and its app have the desktop's name; text copied on
 the Mac is in the desktop's own clipboard, and the other way. GNOME's screen
-follows its window's size. Logging out of the desktop ends it, and closes the
+follows its window's size. A variable given with `linoxs desktop -e` is in
+the terminal's environment. Logging out of the desktop ends it, and closes the
 window. Run from the repository; LINOXS_HOME
 is the store. Needs Docker Hub and Debian's mirrors the first time."""
 import os, re, subprocess, sys, tempfile, time, zlib, struct
@@ -67,7 +68,8 @@ class Desk:
         fifo = f'{tmp}/{name}'
         os.mkfifo(fifo)
         self.err = open(fifo + '.err', 'w+')
-        self.p = subprocess.Popen([X, 'desktop', name, size], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        # -e after the name, as a variable for the desktop's programs
+        self.p = subprocess.Popen([X, 'desktop', name, size, '-e', 'LINOXS_DESK_TEST=given-' + name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=self.err, text=True, env=dict(os.environ, LINOXS_WINDOW_TEST=fifo, LINOXS_WINDOW_SCALE='2'))
         self.f = open(fifo, 'w')
 
@@ -140,6 +142,11 @@ for kind in kinds:
         d.do(f'shot 0 {tmp}/{kind}-term.png')
     check(f'{kind}: a terminal started from the desktop, and a command typed in it', ok == '/tmp/desk.ok',
           f'nothing ran; see {tmp}/{kind}-term.png')
+    # linoxs desktop -e: also in a terminal the desktop started (GNOME's through D-Bus)
+    term = {'xfce': 'xfce4-terminal', 'plasma': 'konsole', 'gnome': 'gnome-terminal-server'}[kind]
+    got = run('exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
+              '</proc/$p/environ | sed -n "s/^LINOXS_DESK_TEST=//p"; done').stdout.split()
+    check(f'{kind}: linoxs desktop -e reaches its terminal', got == ['given-' + name], got)
     title = {'xfce': 'Xfce', 'plasma': 'KDE Plasma', 'gnome': 'GNOME'}[kind]
     a = d.do('windows')
     check(f'{kind}: the window is called "{title}: {name}"', a.endswith(f'{title}: {name}'), a)

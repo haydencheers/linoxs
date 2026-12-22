@@ -284,6 +284,7 @@ linoxs desktop new xf xfce
 linoxs desktop new kde plasma
 linoxs desktop new gn gnome          # with systemd, which GNOME needs
 linoxs desktop kde 1440x900          # open it; the window is "KDE Plasma: kde"
+linoxs desktop -e EDITOR=vim kde     # a variable for all its programs (also --env-file)
 linoxs desktop add dev xfce          # a desktop in an environment that exists
 linoxs apps kde                      # "KDE Plasma (kde)" in ~/Applications/Linux
 ```

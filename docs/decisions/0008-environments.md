@@ -63,7 +63,9 @@ refuses them when the environment is already running.
 
 **An ordinary user** (20 Dec 2026, part of plan S.4). Desktop programs do not want
 to be root. So `create` notes a user in the file `person`, and `gui` and `apps`
-use it unless `-u`, or the image, says another.
+(and with them desktops) use it unless `-u` says another. Since 22 Dec 2026
+(the owner: a desktop and the apps in it should be the same user), also when
+the image names a user of its own.
 
 - It is called as on the Mac, and **has the same number** (501 for the Mac's
   first user). Shared folders show the Mac's numbers, so the usual 1000 could
@@ -73,8 +75,11 @@ use it unless `-u`, or the image, says another.
   rule for `sudo` without password. So `create` takes no longer, and images
   without `useradd` (Alpine) have it too. `sudo` itself is for the owner to
   install. It is no barrier: whoever may run `linoxs` is root inside anyway.
-- `run` and `shell` stay root's, as with Docker. Containers and environments
-  made earlier have no such user, and nothing changes for them.
+- `run` and `shell` stay the image's user, as with Docker. Containers have
+  no such user. An environment made earlier gets one at its first window
+  (22 Dec 2026): its desktop then starts in the new home, so what root's held
+  has to be copied over by hand (`.config`, `.local`, and paths in them that
+  name `/root`); done so for the owner's `dev`.
 
 Each guest can also look up its own host name now (a line in `/etc/hosts`, as
 Docker's): `sudo` complained, and Java asks for it. A copy or a renamed

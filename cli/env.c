@@ -373,8 +373,6 @@ static void rotate_output(const char *name)
 
 static void main_output(const char *name, uint32_t stream, const char *p, uint32_t len)
 {
-	struct out_head h = { wall_ms(), stream, len };
-	struct iovec v[2] = { { &h, sizeof(h) }, { (void *)p, len } };
 	size_t k = sizeof(mainp.first) - mainp.nfirst;
 
 	if (k > len)
@@ -383,17 +381,37 @@ static void main_output(const char *name, uint32_t stream, const char *p, uint32
 	mainp.nfirst += k;
 	if (logc.none)
 		return;
-	if (mainp.output < 0)
-		mainp.output = open(file_of(name, "output"),
-				    O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-	if (mainp.output < 0)
-		return;
-	/* All or nothing: logs could not read on after half of one. */
-	off_t end = lseek(mainp.output, 0, SEEK_END);
-	if (writev(mainp.output, v, 2) != (ssize_t)(sizeof(h) + len))
-		(void)!ftruncate(mainp.output, end);
-	else if (logc.max > 0 && end + (off_t)(sizeof(h) + len) >= logc.max)
-		rotate_output(name);
+	while (len) {
+		if (mainp.output < 0)
+			mainp.output = open(file_of(name, "output"),
+					    O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+		if (mainp.output < 0)
+			return;
+		off_t end = lseek(mainp.output, 0, SEEK_END);
+		uint32_t n = len;
+		/* --log-opt max-size: no file larger. A full one is moved away
+		 * first; what is larger than a file goes into several. */
+		if (logc.max > 0) {
+			long long room = logc.max - (long long)end - (long long)sizeof(struct out_head);
+			if (room < (long long)(n < 64 ? n : 64) && end > 0) {
+				rotate_output(name);
+				continue;
+			}
+			if (room < 64)
+				room = 64;
+			if ((long long)n > room)
+				n = (uint32_t)room;
+		}
+		struct out_head h = { wall_ms(), stream, n };
+		struct iovec v[2] = { { &h, sizeof(h) }, { (void *)p, n } };
+		/* All or nothing: logs could not read on after half of one. */
+		if (writev(mainp.output, v, 2) != (ssize_t)(sizeof(h) + n)) {
+			(void)!ftruncate(mainp.output, end);
+			return;
+		}
+		p += n;
+		len -= n;
+	}
 }
 
 /* What the program wrote has been used. */
@@ -1567,11 +1585,22 @@ void build_request(const char *name, const struct opts *o, int tty, int argc, ch
 	/* an image that says nothing: in an environment, the user's home */
 	if ((!dir || !*dir) && is_container(name))
 		dir = "/";
+	if (!person && o->desktop && !is_container(name)) {
+		/* An environment made before it had one (decision 0008): its
+		 * windows are the Mac user's from now on, as a new one's are */
+		person = person_here();
+		FILE *f = person ? fopen(file_of(name, "person"), "wx") : NULL;
+		if (f && (fprintf(f, "%s\n", person) < 0 || fclose(f)))
+			unlink(file_of(name, "person"));
+	}
 	if (!person && o->with_person)
 		person = person_here();
 	if (person) {
 		char *who = strndup(person, strcspn(person, ":"));
-		if (o->desktop && !o->user && (!user || !*user || !strcmp(user, "root") || !strcmp(user, "0"))) {
+		/* Windows (gui, desktops, apps from the Dock) are the Mac user's,
+		 * whatever user the image names; only -u says otherwise. run and
+		 * shell keep the image's (the owner, 21 Dec 2026). */
+		if (o->desktop && !o->user) {
 			user = who;
 			if (dir && !o->workdir && !strcmp(dir, "/"))	/* an image that says nothing */
 				dir = "";		/* their home */

@@ -322,6 +322,8 @@ static void watch(void)
 }
 
 /* Starts the watcher; its pipe, to read "+PORT" and "-PORT" lines from */
+pid_t ports_pid;	/* the watcher, which shut_down ends (sessions.c) */
+
 int ports_start(void)
 {
 	int p[2];
@@ -343,6 +345,7 @@ int ports_start(void)
 		_exit(0);
 	}
 	close(p[1]);
+	ports_pid = pid;
 	fcntl(p[0], F_SETFL, O_NONBLOCK);
 	return p[0];
 }

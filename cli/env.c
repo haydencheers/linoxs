@@ -1014,7 +1014,9 @@ int served(const char *name)
  * none (O NULL: return -1 then). *STARTED says which it was. */
 int reach(const char *name, const struct opts *o, int *started)
 {
-	long long until = now_ms() + 30000;
+	/* Its keeper may be shutting down: that takes up to SES_SYSTEMD_STOP
+	 * with systemd, then the disk */
+	long long until = now_ms() + (SES_SYSTEMD_STOP + 15) * 1000LL;
 
 	*started = 0;
 	while (1) {

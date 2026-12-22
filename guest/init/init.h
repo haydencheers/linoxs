@@ -79,5 +79,6 @@ void x_dir_is_roots(void);	/* windows.c */
 
 /* ports.c: watches TCP ports for the Mac's localhost; its pipe */
 int ports_start(void);
+extern pid_t ports_pid;	/* its process, or 0 */
 
 #endif

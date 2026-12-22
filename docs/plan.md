@@ -19,7 +19,11 @@ pass in the run of all of them, with these to note: `net`, `memory` and
 `bench/perf/image/build.sh`; then they pass, `watch` when not under the load
 of the other sets); `flags` and `images` had checks older than R.3 and R.5
 (brought up to date; they pass); `desktops` and `systemd` were cut off by the
-run's 50 minutes, GNOME's install not answering. `app` was not checked: it
+run's 50 minutes, GNOME's install not answering. The cause, found and
+fixed: under systemd, init's shutdown did not end the port watcher of R.2,
+and waited the full 60 s for it; the next command gave up after 30 s. Now a
+stop takes 1 s, and a command waits as long as a shutdown may take;
+`desktops` passes again (28 checks). `app` was not checked: it
 takes a picture of its window, which needs the Mac's display awake, and the
 display was asleep.
 

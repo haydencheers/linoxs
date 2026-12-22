@@ -710,6 +710,8 @@ static void shut_down(uint32_t arg)
 		/* It ends its services in order, and then all else inside; to
 		 * our programs we say it ourselves. */
 		kill(sysd.pid, SIGRTMIN + 4);
+		if (ports_pid > 0)	/* ours, not systemd's: it waits for nothing */
+			kill(ports_pid, SIGTERM);
 		for (int i = 0; i < MAX_SESSIONS; i++)
 			if (ses[i] && !ses[i]->exited) {
 				kill(-ses[i]->pid, SIGTERM);

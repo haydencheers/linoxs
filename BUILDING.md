@@ -13,7 +13,7 @@ linoxs has three parts, each built on its own:
 | Part | Built with | Output |
 |---|---|---|
 | The Mac programs (`linoxs`, `linoxs-vm`, the app...) | `make`, on the Mac | `build/host/` |
-| The Linux side (each machine's init, the image unpacker, X11 support) | scripts, in Linux containers | `build/guest/` |
+| The Linux side (each machine's init, the image unpacker, QEMU for amd64 images, X11 support) | scripts, in Linux containers | `build/guest/` |
 | The Linux kernel (User-mode Linux, arm64) | a script, in a Linux container | `build/uml-linoxs/linux.elf` |
 
 `linoxs` finds the other two from where it is, so you build everything inside
@@ -92,10 +92,14 @@ Each script runs a Linux container with Apple `container` and writes into
 `build/guest/`:
 
 ```sh
-tools/guest/build.sh              # required: each machine's init, and linoxs-compose
+tools/guest/build.sh              # required: each machine's init, linoxs-compose, and QEMU for amd64 images
 tools/guest/build-unpack.sh       # required: turns image layers into disks
 tools/guest/x11.sh                # optional: X11-only programs in linoxs gui (Fedora 43)
 ```
+
+The first `build.sh` also builds QEMU's x86-64 user mode from Debian's
+source (`tools/guest/qemu.sh`, a few minutes), which amd64 images run under;
+later runs reuse it until its patch changes.
 
 If `build.sh` fails at once, the container service is usually not running
 (`container system start`). Its log is kept in `build/guest/build.log`.

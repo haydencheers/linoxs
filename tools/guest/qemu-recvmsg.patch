@@ -1,0 +1,17 @@
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -3388,8 +3388,12 @@
+                      target_vec, count, send);
+     if (vec == NULL) {
+         ret = -host_to_target_errno(errno);
+-        /* allow sending packet without any iov, e.g. with MSG_MORE flag */
+-        if (!send || ret) {
++        /*
++         * allow sending packet without any iov, e.g. with MSG_MORE flag;
++         * linoxs: and receiving one, to take only its control message
++         * (systemd's namespace descriptors), which was answered 0 here.
++         */
++        if (ret) {
+             goto out2;
+         }
+     }

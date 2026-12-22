@@ -28,6 +28,8 @@
  *                uses the slirp addresses: guest 10.0.2.15/24, gateway
  *                10.0.2.2, DNS 10.0.2.3)
  *   LINOXS_DEBUG 1: say what init does, on stderr
+ *   LINOXS_ARCH  amd64: x86-64 programs run under QEMU's user mode, from the
+ *                second archive of initramfs-amd64.cpio (decision 0022)
  *
  * An environment (decision 0008) has no LINOXS_ARGV, ENV, USER or CWD, but:
  *
@@ -989,6 +991,35 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 	give_up(e == ENOENT || e == ENOTDIR ? 127 : 126);
 }
 
+/*
+ * x86-64 programs through QEMU's user mode (decision 0022), registered as
+ * Docker's binfmt images do. F: the kernel opens QEMU now, from the
+ * initramfs, so it serves every root and namespace after (containers,
+ * systemd's, Compose services). P with QEMU's -binfmt-P name: argv[0] as the
+ * program gave it. O and C: setuid programs (sudo) keep their rights.
+ */
+static void amd64(void)
+{
+	static const char rule[] =
+		":qemu-x86_64:M::"
+		"\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:"
+		"\\xff\\xff\\xff\\xff\\xff\\xfe\\xfe\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:"
+		"/qemu/x86_64-binfmt-P:POCF";
+	const char *at = "/newroot/proc/sys/fs/binfmt_misc";
+
+	if (access("/qemu/x86_64-binfmt-P", X_OK))
+		die("amd64: QEMU is not in this initramfs (initramfs-amd64.cpio: tools/guest/build.sh)");
+	must_mount("binfmt_misc", at, "binfmt_misc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+	char reg[128];
+	snprintf(reg, sizeof(reg), "%s/register", at);
+	int fd = open(reg, O_WRONLY | O_CLOEXEC);
+	if (fd < 0 || write(fd, rule, sizeof(rule) - 1) != (ssize_t)(sizeof(rule) - 1))
+		die("amd64: registering QEMU: %s", strerror(errno));
+	close(fd);
+	if (debug)
+		say("x86-64 programs run under QEMU");
+}
+
 int main(void)
 {
 	char **argv, **env, **vols;
@@ -1058,6 +1089,8 @@ int main(void)
 	mkdir("/newroot/dev/shm", 01777);
 	must_mount("tmpfs", "/newroot/dev/shm", "tmpfs", MS_NOSUID | MS_NODEV, shm);
 	must_mount("proc", "/newroot/proc", "proc", 0, NULL);
+	if (getenv("LINOXS_ARCH") && !strcmp(getenv("LINOXS_ARCH"), "amd64"))
+		amd64();
 	must_mount("sysfs", "/newroot/sys", "sysfs", 0, NULL);
 	/* container runtimes (runc, dockerd) and systemd expect cgroup v2 here */
 	must_mount("none", "/newroot/sys/fs/cgroup", "cgroup2",

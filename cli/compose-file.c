@@ -446,6 +446,14 @@ static void read_service(struct service *s, const yaml_node_t *m)
 				     (unsigned long)kn->start_mark.line + 1, what);
 		} else if (!strcmp(k, "init"))
 			s->init = truth(v, what);
+		else if (!strcmp(k, "platform")) {
+			const char *pf = text(v, what);
+			if (!strcmp(pf, "linux/amd64") || !strcmp(pf, "linux/x86_64"))
+				s->platform = "linux/amd64";
+			else if (strcmp(pf, "linux/arm64") && strcmp(pf, "linux/arm64/v8") && strcmp(pf, "linux"))
+				fail("compose: %s:%lu: platform %s: linux/arm64, or linux/amd64 under emulation", file_name,
+				     (unsigned long)kn->start_mark.line + 1, pf);
+		}
 		else if (!strcmp(k, "networks")) {
 			if (is_map(v)) {
 				EACH_PAIR(v, nk, nv) {
@@ -463,7 +471,7 @@ static void read_service(struct service *s, const yaml_node_t *m)
 			EACH_ITEM(v, p)
 				add(&s->profiles, text(p, what));
 		} else if (!strcmp(k, "stdin_open") || !strcmp(k, "expose") || !strcmp(k, "container_name") ||
-			   !strcmp(k, "labels") || !strcmp(k, "logging") || !strcmp(k, "platform") ||
+			   !strcmp(k, "labels") || !strcmp(k, "logging") ||
 			   !strcmp(k, "pull_policy") || !strcmp(k, "privileged") || !strcmp(k, "deploy")) {
 			/* nothing to do here: a machine's processes have all rights,
 			 * output is kept in a file, and there is no swarm */

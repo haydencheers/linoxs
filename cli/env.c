@@ -1016,7 +1016,7 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	struct list vabs = { 0 }, host = { 0 };
 
 	volumes(&o->vols, &vabs);
-	kernel_words(cmd, o->mem ? o->mem : DEFAULT_MEM, o->cpus);
+	kernel_words(cmd, o->mem ? o->mem : DEFAULT_MEM, o->cpus, o->emulate);
 	puts_(cmd, " con=null ssl=null con0=null,null LINOXS_HOSTFD=0,1,2 LINOXS_SESSIONS=1");
 	puts_(cmd, o->debug ? " LINOXS_DEBUG=1" : " quiet console=tty1");
 	/* d: plain data, not a UML copy-on-write file. Without c, the kernel
@@ -2105,7 +2105,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		env_file(&envv, o->env_files.v[i]);
 	for (int i = 0; i < o->env.n; i++)
 		env_set(&envv, o->env.v[i], "--env");
-	char *img = image_dir(o->image);
+	char *img = image_dir(o->image, o->platform);
+	image_platform(o, img);
 
 	char *tmp = env_new_dir();
 	static const char *const conf[] = { "env", "workdir", "user", "entrypoint", "cmd" };
@@ -2167,6 +2168,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		fputs("--init=systemd\n", f);
 	if (o->mac_files)
 		fputs(o->mac_files > 0 ? "--mac-files\n" : "--no-mac-files\n", f);
+	if (o->emulate)
+		save(f, "--emulate", o->emulate);
 	if (o->interactive)
 		fputs("-i\n", f);
 	if (o->tty)

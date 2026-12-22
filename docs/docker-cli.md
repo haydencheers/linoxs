@@ -135,7 +135,7 @@ With come in this way (decision 0023).
 | `--network` | differs | `none`, `bridge`, `default`, or a network of `linoxs network create` (decision 0020); `host` and `container:` are refused: each container is a machine of its own |
 | `--oom-kill-disable`, `--oom-score-adj` | no | |
 | `--pids-limit` | same | |
-| `--platform` | same | `linux/arm64` only; others are refused |
+| `--platform` | differs | `linux/arm64` (the default), or `linux/amd64`, which runs under QEMU's user mode, for compatibility only and several times slower (decision 0022). Unlike docker, the name keeps both: without `--platform`, `run` takes the arm64 image |
 | `--privileged` | differs | Ignored: always so, within the run's own machine, which reaches only the Mac folders it was given (decision 0023) |
 | `--publish` | same | |
 | `--publish-all` | differs | `-P`. TCP only: a UDP port needs `-p`, with the port on the Mac |
@@ -170,7 +170,7 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | Command | same | to do | no |
 |---|---|---|---|
 | `images` | `--all`, `--format` (only fields), `--no-trunc`, `--quiet` | `--digests`, `--filter` (only `reference`, `dangling`), `--tree` | |
-| `pull` | `--quiet` | `--platform` | `--all-tags` |
+| `pull` | `--quiet`, `--platform` (linux/amd64: under emulation) | | `--all-tags` |
 | `load` | | `--input`, `--quiet` | `--platform` |
 | `rmi` | `--force` | `--no-prune` | `--platform` |
 | `history` | `--format` (only fields), `--no-trunc`, `--quiet` | `--human`, `--platform` | |

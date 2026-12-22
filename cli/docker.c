@@ -26,7 +26,7 @@ enum {
 	O_RESTART, O_SETTING, O_IGNORED_VALUE, O_NAME, O_CIDFILE,
 	O_STOP_SIGNAL, O_STOP_TIMEOUT, O_LABEL, O_HEALTH, O_EXPOSE,
 	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS, O_NET_ALIAS,
-	O_IP, O_LINK, O_MAC_ADDRESS, O_LOG_DRIVER, O_LOG_OPT, O_ATTACH, O_NO_V6,
+	O_IP, O_LINK, O_MAC_ADDRESS, O_EMULATE, O_LOG_DRIVER, O_LOG_OPT, O_ATTACH, O_NO_V6,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
 	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL, O_MAC_FILES, O_NO_MAC_FILES,
@@ -48,7 +48,7 @@ static const struct {
 	{ "net", 0, O_NETWORK }, { "hostname", 'h', O_HOSTNAME },
 	{ "network-alias", 0, O_NET_ALIAS }, { "net-alias", 0, O_NET_ALIAS },
 	{ "add-host", 0, O_ADD_HOST }, { "platform", 0, O_PLATFORM },
-	{ "ip", 0, O_IP }, { "link", 0, O_LINK }, { "mac-address", 0, O_MAC_ADDRESS },
+	{ "ip", 0, O_IP }, { "link", 0, O_LINK }, { "mac-address", 0, O_MAC_ADDRESS }, { "emulate", 0, O_EMULATE },
 	{ "ip6", 0, O_NO_V6 }, { "link-local-ip", 0, O_NO_V6 },
 	{ "log-driver", 0, O_LOG_DRIVER }, { "log-opt", 0, O_LOG_OPT }, { "attach", 'a', O_ATTACH },
 	{ "pull", 0, O_PULL }, { "restart", 0, O_RESTART },
@@ -183,8 +183,19 @@ static void set(struct opts *o, int k, const char *v)
 			fail("--attach %s: want stdin, stdout or stderr", v);
 		break;
 	case O_PLATFORM:
-		if (strcmp(v, "linux/arm64") && strcmp(v, "linux/arm64/v8") && strcmp(v, "linux"))
-			fail("--platform %s: only linux/arm64 programs run here", v);
+		if (!strcmp(v, "linux/amd64") || !strcmp(v, "linux/x86_64") || !strcmp(v, "linux/amd64/v1") ||
+		    !strcmp(v, "linux/amd64/v2"))
+			o->platform = "linux/amd64";	/* under QEMU, for compatibility (decision 0022) */
+		else if (strcmp(v, "linux/arm64") && strcmp(v, "linux/arm64/v8") && strcmp(v, "linux/aarch64") &&
+			 strcmp(v, "linux"))
+			fail("--platform %s: linux/arm64, or linux/amd64 under emulation", v);
+		else
+			o->platform = NULL;
+		break;
+	case O_EMULATE:
+		if (strcmp(v, "amd64"))
+			fail("--emulate %s: only amd64", v);
+		o->emulate = "amd64";
 		break;
 	case O_PULL:
 		if (strcmp(v, "missing"))

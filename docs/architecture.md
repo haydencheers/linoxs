@@ -223,7 +223,8 @@ The features would carry over to a conventional VM.
 - **Translate system calls** without a Linux kernel (Carrick, WSL 1): fast to
   start, but every Linux feature has to be written again, and many never are.
 - **Build images:** BuildKit or Buildah do that, in an environment.
-- **x86-64 programs:** for now, arm64 only.
+- **x86-64 programs at speed:** amd64 images run under QEMU's user mode, for
+  compatibility only ([0022](decisions/0022-amd64.md)).
 - **Intel Macs and macOS before 26:** this is a research project.
 
 ## Where the code is

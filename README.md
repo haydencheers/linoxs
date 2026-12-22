@@ -64,6 +64,11 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   linoxs network create app           # containers that find each other by name
   ```
 
+  Images are arm64, as nearly all official ones are. An image with only an
+  x86-64 version runs with `--platform linux/amd64`, under QEMU: for
+  compatibility only, several times slower
+  ([decision 0022](docs/decisions/0022-amd64.md)).
+
 - **Environments** that keep their changes, with systemd if wanted:
 
   ```sh

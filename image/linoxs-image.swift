@@ -38,6 +38,27 @@ struct Failure: Error { let text: String }
 func fail(_ text: String) -> Failure { Failure(text: text) }
 func note(_ text: String) { FileHandle.standardError.write(Data("linoxs: \(text)\n".utf8)) }
 
+/// The architecture to pull: arm64, or amd64 with --platform linux/amd64
+/// (decision 0022: run under QEMU, for compatibility only).
+var wanted = "arm64"
+
+/// An image directory's architecture; images from before this was kept are arm64.
+func arch(of dir: URL) -> String {
+    (try? String(contentsOf: dir.appending(path: "arch"), encoding: .utf8))?
+        .trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? "arm64"
+}
+
+extension String { var nonEmpty: String? { isEmpty ? nil : self } }
+
+/// --platform: linux/arm64 (also linux/arm64/v8, linux) or linux/amd64.
+func platform(_ v: String) throws -> String {
+    switch v {
+    case "linux/arm64", "linux/arm64/v8", "linux/aarch64", "linux": return "arm64"
+    case "linux/amd64", "linux/x86_64", "linux/amd64/v1", "linux/amd64/v2": return "amd64"
+    default: throw fail("--platform \(v): linux/arm64, or linux/amd64 under emulation")
+    }
+}
+
 // MARK: - Digests and names
 
 /// A checked "sha256:HEX" digest. Everything used as a file name comes
@@ -497,14 +518,18 @@ struct Store {
         if root.path.contains(where: { " ,:".contains($0) }) {
             throw fail("\(root.path): the image store's path must not contain spaces, commas or colons (set LINOXS_HOME)")
         }
-        for d in ["blobs/sha256", "refs", "images", "tmp"] {
+        for d in ["blobs/sha256", "refs", "refs-amd64", "images", "tmp"] {
             try fm.createDirectory(at: root.appending(path: d), withIntermediateDirectories: true)
         }
     }
 
     func blobFile(_ d: Digest) -> URL { root.appending(path: "blobs/sha256/\(d.hex)") }
     func imageDir(_ id: String) -> URL { root.appending(path: "images/\(id)") }
-    func refFile(_ r: Reference) -> URL { root.appending(path: "refs/\(r.fileName)") }
+    /// A name's arm64 image is in refs/, its amd64 one in refs-amd64/ (decision
+    /// 0022): one name holds both, and a plain run never picks amd64.
+    func refFile(_ r: Reference, arch: String = wanted) -> URL {
+        root.appending(path: (arch == "amd64" ? "refs-amd64/" : "refs/") + r.fileName)
+    }
 
     func lookup(_ r: Reference) -> URL? {
         guard let s = try? String(contentsOf: refFile(r), encoding: .utf8),
@@ -525,7 +550,7 @@ struct Store {
         return file
     }
 
-    /// Follow indexes to the linux/arm64 manifest, checking every digest.
+    /// Follow indexes to the manifest for linux/`wanted`, checking every digest.
     func manifest(from src: Source, at pinned: Digest?, name: String) async throws -> Manifest {
         var want = pinned
         for _ in 0..<4 {
@@ -533,9 +558,11 @@ struct Store {
             if let w = want, Digest(of: data).hex != w.hex { throw fail("\(name): the manifest does not match its digest") }
             let m = try decode(Manifest.self, data, "\(name): manifest")
             guard let list = m.manifests else { return m }
-            let arm = list.first { $0.platform?.os == "linux" && $0.platform?.architecture == "arm64" }
+            let arm = list.first { $0.platform?.os == "linux" && $0.platform?.architecture == wanted }
             guard let pick = arm ?? (list.count == 1 && list[0].platform == nil ? list[0] : nil) else {
-                throw fail("\(name): no linux/arm64 version of this image")
+                let amd = list.contains { $0.platform?.os == "linux" && $0.platform?.architecture == "amd64" }
+                throw fail("\(name): no linux/\(wanted) version of this image" + (wanted == "arm64" && amd ?
+                    "; it has linux/amd64, which --platform linux/amd64 runs under emulation, slowly" : ""))
             }
             want = try Digest(pick.digest)
         }
@@ -547,8 +574,9 @@ struct Store {
         guard let cfg = m.config, let layers = m.layers else { throw fail("\(ref.short): not a container image") }
         let config = try Data(contentsOf: try await fetch(cfg, from: src))
         let c = try decode(ImageConfig.self, config, "\(ref.short): config")
-        guard c.os == "linux", c.architecture == "arm64" else {
-            throw fail("\(ref.short): is for \(c.os)/\(c.architecture), not linux/arm64")
+        guard c.os == "linux", c.architecture == wanted else {
+            throw fail("\(ref.short): is for \(c.os)/\(c.architecture), not linux/\(wanted)" +
+                       (c.os == "linux" && c.architecture == "amd64" ? "; --platform linux/amd64 runs it under emulation" : ""))
         }
         let id = try Digest(cfg.digest).hex, dir = imageDir(id)
         if !fm.fileExists(atPath: dir.appending(path: "rootfs.ext4").path) {
@@ -562,7 +590,7 @@ struct Store {
                 }
                 try await g.waitForAll()
             }
-            try build(dir, layers: layers.map { try Digest($0.digest) }, bytes: bytes, run: c.config)
+            try build(dir, layers: layers.map { try Digest($0.digest) }, bytes: bytes, run: c.config, arch: c.architecture)
         }
         let used = [cfg.digest] + layers.map { $0.digest }
         try Data(used.map { $0 + "\n" }.joined().utf8).write(to: refFile(ref), options: .atomic)
@@ -579,7 +607,7 @@ struct Store {
     }
 
     /// Unpack the layers into DIR/rootfs.ext4 in a linoxs guest.
-    func build(_ dir: URL, layers: [Digest], bytes: Int64, run: ImageConfig.Run?) throws {
+    func build(_ dir: URL, layers: [Digest], bytes: Int64, run: ImageConfig.Run?, arch: String = "arm64") throws {
         let me = URL(filePath: Bundle.main.executablePath!).resolvingSymlinksInPath().deletingLastPathComponent()
         let unpack = me.appending(path: "../guest/unpack-root").standardizedFileURL
         guard fm.fileExists(atPath: unpack.path) else { throw fail("\(unpack.path) not found (run tools/guest/build-unpack.sh)") }
@@ -627,6 +655,7 @@ struct Store {
         if let c = run?.Cmd, !c.isEmpty { try put("cmd", c.map { $0 + "\0" }.joined()) }
         try put("stopsignal", (run?.StopSignal ?? "") + "\n")
         try put("layers", layers.map { $0.hex + "\n" }.joined())	// for diff
+        try put("arch", arch + "\n")
         if rename(tmp.path, dir.path) != 0 && !fm.fileExists(atPath: dir.appending(path: "rootfs.ext4").path) {
             throw fail("\(dir.path): \(String(cString: strerror(errno)))")
         }
@@ -793,12 +822,13 @@ struct Store {
     func remove(_ names: [String]) throws {
         for n in names {
             let r = try Reference(n)
-            guard fm.fileExists(atPath: refFile(r).path) else { throw fail("\(r.short): not in the store") }
-            try fm.removeItem(at: refFile(r))
+            let have = ["arm64", "amd64"].map { refFile(r, arch: $0) }.filter { fm.fileExists(atPath: $0.path) }
+            guard !have.isEmpty else { throw fail("\(r.short): not in the store") }
+            for f in have { try fm.removeItem(at: f) }
             note("removed \(r.short)")
         }
         var used = Set<String>()
-        for f in try fm.contentsOfDirectory(at: root.appending(path: "refs"), includingPropertiesForKeys: nil) {
+        for f in try ["refs", "refs-amd64"].flatMap({ try fm.contentsOfDirectory(at: root.appending(path: $0), includingPropertiesForKeys: nil) }) {
             for l in try String(contentsOf: f, encoding: .utf8).split(separator: "\n") {
                 if let d = try? Digest(String(l)) { used.insert(d.hex) }
             }
@@ -841,19 +871,25 @@ struct Store {
 @main
 struct Main {
     static func main() async {
-        let a = Array(CommandLine.arguments.dropFirst())
+        var a = Array(CommandLine.arguments.dropFirst())
+        var platformGiven = false
         do {
             if a.first == "login" { return try await Logins.command(a) }
             if a.first == "logout" && a.count <= 2 {
                 let reg = try Logins.registry(a.count == 2 ? a[1] : "docker.io")
                 return note(try Logins.remove(reg) ? "logged out of \(reg)" : "not logged in to \(reg)")
             }
+            if a.first == "resolve" || a.first == "pull", let i = a.firstIndex(of: "--platform"), i + 1 < a.count {
+                wanted = try platform(a[i + 1])
+                platformGiven = true
+                a.removeSubrange(i...(i + 1))
+            }
             let store = try Store()
             try store.lock(exclusive: a.first == "rm" || a.first == "gc")
             switch (a.first, a.count) {
             case ("resolve", 2):
                 let r = try Reference(a[1])
-                if let d = store.lookup(r) {
+                if let d = store.lookup(r), !platformGiven || arch(of: d) == wanted {
                     store.addStopSignal(d)
                     print(d.path)
                 } else {

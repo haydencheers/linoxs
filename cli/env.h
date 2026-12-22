@@ -68,7 +68,7 @@ char *fill_in(const char *format, const char *const (*heads)[2],
 	      const char *(*value)(const void *of, size_t field, int full), const void *of, int full);
 void columns(const struct list *lines);
 /* images.c */
-struct image { const char *ref, *id; long long size; int used; };
+struct image { const char *ref, *id; long long size; int used, amd64; };
 /* Every name in the store, what it is, and whether a container was made of it */
 struct image *images(int *n);
 int image_helper(const char *word, const struct list *names, int quiet);

@@ -270,7 +270,7 @@ struct plan {
 
 static void plan(struct project *p, struct plan *pl)
 {
-	int ord[MAX_SERVICES], disks = 0, binds = 0;
+	int ord[MAX_SERVICES], disks = 0, binds = 0, amd64 = 0;
 	struct list named = { 0 };
 
 	order(p, ord);
@@ -288,7 +288,12 @@ static void plan(struct project *p, struct plan *pl)
 	for (int o = 0; o < p->n; o++) {
 		int i = ord[o];
 		struct service *s = &p->s[i];
-		char *img = image_dir(s->image);
+		char *img = image_dir(s->image, s->platform);
+		if (!strcmp(image_arch(img), "amd64") && !amd64) {	/* the machine runs QEMU for it */
+			amd64 = 1;
+			add(&pl->options, "--emulate");
+			add(&pl->options, "amd64");
+		}
 		struct list ep = { 0 }, cmd = { 0 }, env = { 0 };
 
 		field(&pl->spec, "service", s->name);

@@ -565,6 +565,131 @@ no longer counted any for `hostport`.
 
 ---
 
+## 23. QEMU's user mode passes 4 KiB `madvise` calls to a 16 KiB host
+
+**Project:** QEMU 10.0 (Debian 13's `1:10.0.13+ds-0+deb13u1`),
+`linux-user/mmap.c`, `target_madvise`. **Found:** 22 Dec 2026, running
+`node` from an amd64 image (plan R.9). **Confirmed upstream:** in Debian's
+unchanged QEMU, not in QEMU's own release.
+
+**What goes wrong.** An x86-64 program works in 4 KiB pages; the Mac's, and so
+linoxs's, are 16 KiB. When a program says it no longer needs some memory
+(`madvise(MADV_DONTNEED)`), QEMU hands the call straight to the kernel if the
+memory is ordinary memory. A 4 KiB range that does not start on a 16 KiB
+boundary is not a valid range for the kernel, which answers "invalid argument".
+
+**Why it matters.** Node.js (V8) gives up on that answer: every `node` from an
+amd64 image ended at once with "Check failed: 0 == ret".
+
+**Our fix.** linoxs builds its own QEMU (`tools/guest/qemu.sh`) with
+`tools/guest/qemu-madvise.patch`: QEMU passes on only the whole 16 KiB pages in
+the range and empties the 4 KiB pages at either edge itself, as the call would
+have.
+
+**How to see it.** `linoxs run --platform linux/amd64 node:22-slim node -e 1`
+with Debian's own `qemu-x86_64`.
+
+---
+
+## 24. arm64 UML port: signal frames lack the fault's syndrome
+
+**Project:** the third-party arm64 UML port, `arch/arm64/um/signal.c`.
+**Found:** 22 Dec 2026, with Node 22 and `javac` under amd64 emulation (plan
+R.9). **Confirmed upstream:** the port's code has no such record; not run there.
+
+**What goes wrong.** When arm64 Linux sends a program a signal for a memory
+fault, the signal's frame says what the fault was (the "ESR": among other
+things, whether it was a write). The port left that record out.
+
+**Why it matters.** QEMU's user mode protects pages it has translated code
+from, and when a write to one of them faults, it lets the write through after
+noting the change. It reads that record to know the fault was a write; without
+it, it guesses from the instruction, and it takes an atomic one (`CASAL`) for a
+read. The program then got the fault as a crash: Node 22 at every exit, and
+`javac`.
+
+**Our fix.** The frame of a `SIGSEGV` or `SIGBUS` carries the record, as on
+arm64 Linux (our kernel branch, `um: arm64: an esr_context in fault signal
+frames`).
+
+**How to see it.** `linoxs run --platform linux/amd64 node:22-alpine node -e 1`
+with the kernel before that commit: it prints, then ends with a segmentation
+fault.
+
+---
+
+## 25. QEMU's user mode writes into a page past the end of a file
+
+**Project:** QEMU 10.0, `linux-user/mmap.c`, `mmap_frag`. **Found:** 22 Dec
+2026, starting systemd from an amd64 image. **Confirmed upstream:** QEMU's own
+comment describes it ("Here be dragons", with a FIXME); seen with Debian's QEMU.
+
+**What goes wrong.** When a mapping covers only part of a host page, QEMU fills
+its part of that page itself, by reading the file into it. If the host page is
+still mapped from a file and lies past that file's end, the read cannot write
+there, and the mapping fails with "Bad address".
+
+**Why it matters.** On a 4 KiB host this needs an unusual library; on 16 KiB
+pages any library whose data starts at another offset modulo 16 KiB than in the
+file does it. systemd 252 could not load `libaudit.so.1` ("failed to map segment
+from shared object"), so it could not start.
+
+**Our fix.** `tools/guest/qemu-frag.patch`: when the read reports "Bad address",
+QEMU makes that host page ordinary memory, keeps what its other pages held, and
+reads again.
+
+**How to see it.** `linoxs run --platform linux/amd64 jrei/systemd-debian:12
+/usr/lib/systemd/systemd --version` without the patch.
+
+---
+
+## 26. QEMU's user mode refuses a fork into new namespaces
+
+**Project:** QEMU 10.0, `linux-user/syscall.c`, `do_fork`. **Found:** 22 Dec 2026,
+with systemd in an amd64 environment. **Confirmed upstream:** a deliberate
+limit, written in QEMU's source.
+
+**What goes wrong.** `clone` without shared memory but with `CLONE_NEWNS`,
+`CLONE_NEWNET`, `CLONE_NEWPID` and the like (a fork whose child gets its own
+mounts, network or process numbers) is answered "invalid argument".
+
+**Why it matters.** systemd starts services that way when they have their own
+`/tmp`, network or credentials. Two of systemd's own units failed at every
+start, and any unit with such settings failed.
+
+**Our fix.** `tools/guest/qemu-clone-ns.patch`: QEMU forks, and the child makes
+the namespaces with `unshare`; a new PID namespace the parent makes before the
+fork and then leaves again. A failure is still reported as the clone's.
+User namespaces (`PrivateUsers=`, `unshare -U`) still fail: Linux makes them only
+for a process with one thread, and QEMU always has a second one.
+
+**How to see it.** In an amd64 systemd environment without the patch:
+`systemctl --failed` lists `systemd-tmpfiles-setup.service`.
+
+---
+
+## 27. QEMU's user mode receives nothing when there is no data buffer
+
+**Project:** QEMU 10.0, `linux-user/syscall.c`, `do_sendrecvmsg_locked`.
+**Found:** 22 Dec 2026, with systemd's `PrivateNetwork=` under amd64 emulation.
+**Confirmed upstream:** in QEMU's source: sending without a buffer was allowed
+by an earlier change, receiving was not.
+
+**What goes wrong.** `recvmsg` with no data buffer, only room for a control
+message (how a program takes a descriptor another one sent), returns 0 at once
+without asking the kernel: no descriptor, and no "nothing there yet".
+
+**Why it matters.** systemd keeps a service's network namespace in a socket in
+just that way, and took the 0 for an error: every service with
+`PrivateNetwork=yes` failed ("Input/output error").
+
+**Our fix.** `tools/guest/qemu-recvmsg.patch`: such a call goes to the kernel.
+
+**How to see it.** `systemd-run --wait -p PrivateNetwork=yes true` in an amd64
+systemd environment without the patch: exit status 225.
+
+---
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

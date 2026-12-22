@@ -71,7 +71,7 @@ command lines with real docker and with linoxs and compares their output.
 | | |
 |---|---|
 | Building images: `build`, `buildx`, `commit`, `bake` | Out of scope. Build with BuildKit or Buildah inside a linoxs environment, or with docker or Apple's `container`; then `load` or `pull` |
-| x86-64 (`linux/amd64`) images | Only `linux/arm64`. No emulation |
+| x86-64 (`linux/amd64`) images, at speed | `--platform linux/amd64` runs them under QEMU, for compatibility only: several times slower (decision 0022) |
 | `--ip`, `--link`, `--network host` | Containers reach each other by name on networks of `linoxs network create` (decision 0020); and `linoxs compose` gives a project's services one network |
 | Swarm, `service`, `stack`, `secret`, `config`, `node` | No |
 | `events`, `context`, `plugin`, `checkpoint`, `search`, `manifest` | No daemon to ask; no CRIU |

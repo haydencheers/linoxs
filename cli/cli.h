@@ -36,6 +36,8 @@ struct opts {
 	const char *ip;		/* --ip: its address on its one --network */
 	struct list links;	/* --link NAME[:ALIAS], through a shared network */
 	const char *mac_address;	/* --mac-address: eth0's */
+	const char *platform;	/* --platform linux/amd64: the image's (decision 0022) */
+	const char *emulate;	/* amd64: the machine runs x86-64 programs under QEMU */
 	const char *log_driver;	/* --log-driver json-file, local or none */
 	struct list log_opts;	/* --log-opt max-size=, max-file= */
 	int attach;		/* --attach: bits 1 stdin, 2 stdout, 4 stderr; 0: as usual */
@@ -58,7 +60,9 @@ void env_file(struct list *l, const char *path);
 char *read_line(const char *path);
 void read_args(const char *path, struct list *l);
 const char *exe_dir(void);
-char *image_dir(const char *image);
+char *image_dir(const char *image, const char *platform);
+const char *image_arch(const char *dir);	/* arm64 or amd64 */
+void image_platform(struct opts *o, const char *dir);	/* amd64: o->emulate, docker's warning */
 extern const char *detach_with;	/* --detach-keys (env.c) */
 void sound_play(unsigned stream, const char *p, size_t n);	/* sound.c */
 void sound_mic(int on);
@@ -79,7 +83,7 @@ void publish(const struct list *specs, struct list *udp, struct port *tcp, int *
 extern const char *ports_file;
 void usage(void);
 /* The start of every kernel command line: memory and initramfs. */
-void kernel_words(struct buf *cmd, const char *mem, const char *cpus);
+void kernel_words(struct buf *cmd, const char *mem, const char *cpus, const char *emulate);
 /* Start the network helper, then become linoxs-vm. KEEPER: our fds 0 and 1
  * are a keeper's channel, which the helper must not hold. */
 void boot(struct buf *cmd, const struct opts *o, int keeper) __attribute__((noreturn));

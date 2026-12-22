@@ -61,34 +61,52 @@ static int by_ref(const void *a, const void *b)
 	return strcmp(((const struct image *)a)->ref, ((const struct image *)b)->ref);
 }
 
+/* One name may have an arm64 image (refs/) and an amd64 one (refs-amd64/,
+ * decision 0022); each is a row of its own. */
+static void images_in(const char *dir, int amd64, struct image **all, int *n, const struct list *envs)
+{
+	struct dirent *e;
+	DIR *d = opendir(xasprintf("%s/%s", home(), dir));
+
+	while (d && (e = readdir(d))) {
+		struct image x = { .amd64 = amd64 };
+		struct stat st;
+
+		if (*e->d_name == '.')
+			continue;
+		if (amd64) {
+			char *line = read_line(xasprintf("%s/%s/%s", home(), dir, e->d_name));
+			if (!line || strncmp(line, "sha256:", 7))
+				continue;
+			x.id = line + 7;
+			image_named(e->d_name, &x.ref);
+		} else if (!(x.id = image_named(e->d_name, &x.ref))) {
+			continue;
+		}
+		if (!stat(xasprintf("%s/images/%s/rootfs.ext4", home(), x.id), &st))
+			x.size = (long long)st.st_blocks * 512;
+		for (int i = 0; i < envs->n; i++) {
+			const char *id = env_image(envs->v[i]);
+			x.used |= id && !strcmp(id, x.id);
+		}
+		*all = realloc(*all, (size_t)(*n + 1) * sizeof(**all));
+		if (!*all)
+			fail("out of memory");
+		(*all)[(*n)++] = x;
+	}
+	if (d)
+		closedir(d);
+}
+
 struct image *images(int *n)
 {
 	struct image *all = NULL;
 	struct list envs = { 0 };
-	struct dirent *e;
-	DIR *d = opendir(xasprintf("%s/refs", home()));
 
 	*n = 0;
 	env_names(&envs);
-	while (d && (e = readdir(d))) {
-		struct image x = { 0 };
-		struct stat st;
-
-		if (*e->d_name == '.' || !(x.id = image_named(e->d_name, &x.ref)))
-			continue;
-		if (!stat(xasprintf("%s/images/%s/rootfs.ext4", home(), x.id), &st))
-			x.size = (long long)st.st_blocks * 512;
-		for (int i = 0; i < envs.n; i++) {
-			const char *id = env_image(envs.v[i]);
-			x.used |= id && !strcmp(id, x.id);
-		}
-		all = realloc(all, (size_t)(*n + 1) * sizeof(*all));
-		if (!all)
-			fail("out of memory");
-		all[(*n)++] = x;
-	}
-	if (d)
-		closedir(d);
+	images_in("refs", 0, &all, n, &envs);
+	images_in("refs-amd64", 1, &all, n, &envs);
 	if (*n)
 		qsort(all, (size_t)*n, sizeof(*all), by_ref);
 	return all;
@@ -125,7 +143,8 @@ static size_t name_len(const char *ref)
 }
 
 static const char *const image_fields[][2] = { { "ID", "IMAGE ID" }, { "Repository", "REPOSITORY" }, { "Tag", "TAG" },
-	{ "CreatedSince", "CREATED" }, { "CreatedAt", "CREATED AT" }, { "Size", "SIZE" }, { 0 } };
+	{ "CreatedSince", "CREATED" }, { "CreatedAt", "CREATED AT" }, { "Size", "SIZE" },
+	{ "Platform", "PLATFORM" }, { 0 } };
 
 static const char *image_field(const void *of, size_t f, int full)
 {
@@ -137,6 +156,7 @@ static const char *image_field(const void *of, size_t f, int full)
 		return moment(at ? at->s : NULL, f == 3);
 	}
 	switch (f) {
+	case 6: return x->amd64 ? "linux/amd64" : "linux/arm64";
 	case 0: return full ? xasprintf("sha256:%s", x->id) : xasprintf("%.12s", x->id);
 	case 1: return strndup(x->ref, n);
 	case 2: return x->ref[n] == ':' ? x->ref + n + 1 : "<none>";
@@ -168,12 +188,17 @@ int images_cmd(int argc, char **argv)
 	if (w.n > 1)
 		fail("usage: linoxs %s", use);
 	const char *f = quiet ? "{{.ID}}" : format ? format : "{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}";
+	struct image *x = images(&n);
+	for (int i = 0; i < n && !quiet && !format; i++)	/* amd64 ones there: say which is which */
+		if (x[i].amd64) {
+			f = "{{.Repository}}:{{.Tag}}\t{{.ID}}\t{{.Size}}\t{{.Platform}}";
+			break;
+		}
 	int table = !strncmp(f, "table ", 6);
 	if (table) {
 		f += 6;
 		add(&lines, fill_in(f, image_fields, image_field, NULL, 0));
 	}
-	struct image *x = images(&n);
 	for (int i = 0; i < n; i++) {
 		int ok = !w.n || meant(&x[i], w.v[0]), asked = 0, like = 0;
 
@@ -308,12 +333,19 @@ int image_rm(int argc, char **argv)
 int image_pull(int argc, char **argv)
 {
 	int quiet = 0;
-	const struct word_opt t[] = { { "quiet", 'q', &quiet, 0, 0 }, { 0 } };
-	struct list w = word_options(argc, argv, t, "pull [-q] IMAGE");
+	const char *platform = NULL;
+	const struct word_opt t[] = { { "quiet", 'q', &quiet, 0, 0 }, { "platform", 0, 0, &platform, 0 }, { 0 } };
+	struct list w = word_options(argc, argv, t, "pull [-q] [--platform linux/amd64] IMAGE");
 
 	if (w.n != 1)
-		fail("usage: linoxs pull [-q] IMAGE");
-	int st = image_helper("pull", &w, quiet);
+		fail("usage: linoxs pull [-q] [--platform linux/amd64] IMAGE");
+	struct list a = { 0 };
+	if (platform) {		/* linux/amd64: under emulation (decision 0022) */
+		add(&a, "--platform");
+		add(&a, platform);
+	}
+	add(&a, w.v[0]);
+	int st = image_helper("pull", &a, quiet);
 	if (!st && quiet)
 		puts(image_full(w.v[0]));
 	return st;

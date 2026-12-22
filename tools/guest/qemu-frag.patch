@@ -1,0 +1,91 @@
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -18,6 +18,7 @@
+  */
+ #include "qemu/osdep.h"
+ #include <sys/shm.h>
++#include <sys/uio.h>
+ #include "trace.h"
+ #include "exec/log.h"
+ #include "exec/page-protection.h"
+@@ -329,7 +330,61 @@
+  * trying to write a portion of this page.
+  *
+  * FIXME: Work around this with a temporary signal handler and longjmp.
++ *
++ * linoxs: on 16 KiB host pages this is common (ld.so maps a library's whole
++ * span from the file first, so the host page after the file's end is file
++ * mapped when the data segment goes over it). The fragment is filled with
++ * pread, which says EFAULT there rather than raising SIGBUS; then the host
++ * page becomes anonymous, keeping what the other target pages hold.
+  */
++static bool frag_fill(abi_ulong start, abi_ulong last, int flags, int fd,
++                      off_t offset)
++{
++    if (flags & MAP_ANONYMOUS) {
++        int z = open("/dev/zero", O_RDONLY | O_CLOEXEC);
++        bool ok;
++
++        if (z < 0) {
++            memset(g2h_untagged(start), 0, last - start + 1);
++            return true;
++        }
++        ok = mmap_pread(z, g2h_untagged(start), last - start + 1, 0, false);
++        close(z);
++        return ok;
++    }
++    return mmap_pread(fd, g2h_untagged(start), last - start + 1, offset, true);
++}
++
++static bool frag_make_anon(abi_ulong real_start, abi_ulong start,
++                           abi_ulong last, int host_page_size)
++{
++    void *host_start = g2h_untagged(real_start);
++    uint8_t *keep = g_malloc0(host_page_size);
++    struct iovec mine, theirs;
++    void *p;
++
++    mprotect(host_start, host_page_size, PROT_READ | PROT_WRITE);
++    for (abi_ulong a = real_start; a < real_start + host_page_size;
++         a += TARGET_PAGE_SIZE) {
++        if ((a >= start && a <= last) || !(page_get_flags(a) & PAGE_VALID)) {
++            continue;
++        }
++        /* A page past the file's end fails here and stays zero. */
++        mine.iov_base = keep + (a - real_start);
++        mine.iov_len = TARGET_PAGE_SIZE;
++        theirs.iov_base = g2h_untagged(a);
++        theirs.iov_len = TARGET_PAGE_SIZE;
++        process_vm_readv(getpid(), &mine, 1, &theirs, 1, 0);
++    }
++    p = mmap(host_start, host_page_size, PROT_READ | PROT_WRITE,
++             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++    if (p != MAP_FAILED) {
++        memcpy(host_start, keep, host_page_size);
++    }
++    g_free(keep);
++    return p != MAP_FAILED;
++}
++
+ static bool mmap_frag(abi_ulong real_start, abi_ulong start, abi_ulong last,
+                       int prot, int flags, int fd, off_t offset)
+ {
+@@ -392,11 +447,13 @@
+     }
+ 
+     /* Read or zero the new guest pages. */
+-    if (flags & MAP_ANONYMOUS) {
+-        memset(g2h_untagged(start), 0, last - start + 1);
+-    } else if (!mmap_pread(fd, g2h_untagged(start), last - start + 1,
+-                           offset, true)) {
+-        return false;
++    if (!frag_fill(start, last, flags, fd, offset)) {
++        if (errno != EFAULT
++            || !frag_make_anon(real_start, start, last, host_page_size)
++            || !frag_fill(start, last, flags, fd, offset)) {
++            return false;
++        }
++        host_prot_old = PROT_READ | PROT_WRITE;
+     }
+ 
+     /* Put final protection */

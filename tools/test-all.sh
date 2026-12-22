@@ -10,7 +10,7 @@ S=${LINOXS_HOME:-$PWD/build/m6/store2}
 # Each set takes its ports from a range of its own:
 # flags 20000, images 24000, systemd 28000, env 32000, ssh 34000, m4 37000,
 # net 40000, compose 46000, image-words 21000, auto-ports 18080,
-# compose-machine 18181, compose-example 47000.
+# compose-machine 18181, compose-example 47000, amd64 49100.
 t() { local n=$1; shift; { "$@" >$L/$n 2>&1; echo $? >$L/$n.status; } & }
 t m2 tools/m2/boot-test.sh
 t m3 env NCPUS=4 tools/m3/exit-test.sh
@@ -30,6 +30,7 @@ t login tools/m6/login-test.sh
 t compose env LINOXS_HOME="$S" tools/m6/compose-test.sh
 t compose-machine env LINOXS_HOME="$S" python3 tools/compose/compose-test.py
 t compose-example env LINOXS_HOME="$S" tools/compose/example-test.sh
+t amd64 env LINOXS_HOME="$S" python3 tools/amd64/amd64-test.py
 t images env LINOXS_HOME="$S" tools/m6/doc-commands.sh
 t image-words env LINOXS_HOME="$S" tools/m6/image-words-test.sh
 t volume env LINOXS_HOME="$S" tools/env/volume-test.sh

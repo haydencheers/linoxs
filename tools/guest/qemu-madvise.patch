@@ -1,0 +1,55 @@
+--- a/linux-user/mmap.c
++++ b/linux-user/mmap.c
+@@ -1308,14 +1308,49 @@
+     case MADV_WIPEONFORK:
+     case MADV_KEEPONFORK:
+         ret = -EINVAL;
+-        /* fall through */
+-    case MADV_DONTNEED:
+         if (page_check_range(start, len, PAGE_PASSTHROUGH)) {
+             ret = get_errno(madvise(g2h_untagged(start), len, advice));
+-            if ((advice == MADV_DONTNEED) && (ret == 0)) {
++        }
++        break;
++    case MADV_DONTNEED:
++        if (page_check_range(start, len, PAGE_PASSTHROUGH)) {
++            /*
++             * linoxs: the host's pages may be larger than the target's (16
++             * KiB on Apple Silicon, 4 KiB for x86-64), and the host refuses
++             * a range that does not start and end on its own pages: V8
++             * (Node) gives up on that EINVAL. So pass through only the whole
++             * host pages, and empty the target pages at either edge
++             * ourselves, as MADV_DONTNEED does to private anonymous memory:
++             * those that the host page lets us write; the others keep their
++             * content, as when passthrough is not possible at all.
++             */
++            abi_ulong hps = qemu_real_host_page_size();
++            abi_ulong end = start + len;
++            abi_ulong in_start = ROUND_UP(start, hps);
++            abi_ulong in_end = ROUND_DOWN(end, hps);
++            if (in_start < in_end) {
++                ret = get_errno(madvise(g2h_untagged(in_start), in_end - in_start, advice));
++            } else {
++                in_start = in_end = end;
++            }
++            if (ret == 0) {
++                for (abi_ulong a = start; a < end; a += TARGET_PAGE_SIZE) {
++                    if (a >= in_start && a < in_end) {
++                        continue;
++                    }
++                    abi_ulong h = ROUND_DOWN(a, hps);
++                    int prot = 0;
++                    for (abi_ulong b = h; b < h + hps; b += TARGET_PAGE_SIZE) {
++                        prot |= page_get_flags(b);
++                    }
++                    if (prot & PAGE_WRITE) {
++                        memset(g2h_untagged(a), 0, TARGET_PAGE_SIZE);
++                    }
++                }
+                 page_reset_target_data(start, start + len - 1);
+             }
+         }
++        break;
+     }
+     mmap_unlock();
+ 

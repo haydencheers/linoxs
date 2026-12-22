@@ -9,6 +9,7 @@ otherwise. These parts come from other projects:
 | `host/main.c`, `host/os-darwin/file.c`, `irq.c`, `mem.c`, `process.c`, `signal.c`, `smp.c`, `time.c`, `hostfs.c` | Ports of User-mode Linux's `arch/um/os-Linux/` and `fs/hostfs/hostfs_user.c` (Jeff Dike, Anton Ivanov, Thomas Meyer, PathScale, Cisco Systems and others) | GPL-2.0; the copyright lines are kept in each file |
 | `gpu/virglrenderer/` | [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer) 1.1.0, the parts that its Vulkan renderer (Venus) needs, with Mesa's utility code | MIT (`gpu/virglrenderer/COPYING` and each file) |
 | `gpu/virglrenderer/include/vk_video/`, `venus-protocol/vulkan_core.h` | Khronos Group | Apache-2.0 or MIT, as each file says |
+| `tools/guest/qemu-*.patch`, and the QEMU built with them into `build/guest/initramfs-amd64.cpio` | Changes to [QEMU](https://www.qemu.org) 10.0, built from Debian 13's source package with Debian's patches (`tools/guest/qemu.sh`) | GPL-2.0, as QEMU's `COPYING` says |
 | `tools/guest/xwayland-satellite.patch` | Changes to [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) | MPL-2.0, as xwayland-satellite |
 
 Used, not included: libslirp (BSD-3-Clause, linked by `linoxs-net`, a program

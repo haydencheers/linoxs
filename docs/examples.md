@@ -99,9 +99,23 @@ linoxs export -o files.tar web                   # all files of a container
 linoxs import -c 'CMD ["/bin/sh"]' files.tar my/files:1
 ```
 
-Only `linux/arm64` images run. Building images (`docker build`) is not part of
-linoxs: build them with docker or Apple's `container`, then `linoxs load`, or
-push and pull.
+Images are `linux/arm64`, as nearly all official ones have. Building images
+(`docker build`) is not part of linoxs: build them with docker or Apple's
+`container`, then `linoxs load`, or push and pull.
+
+**amd64 images, for compatibility only.** An image that has no arm64 version
+runs under QEMU's user mode with `--platform linux/amd64`, as on Docker
+Desktop. Every program is translated, several times slower, so use this only
+when there is no arm64 image ([decision 0022](decisions/0022-amd64.md)):
+
+```sh
+linoxs run --rm --platform linux/amd64 alpine:3.21 uname -m      # x86_64
+linoxs run --rm alpine:3.21 uname -m                             # aarch64: the name keeps both
+linoxs create old --platform linux/amd64 --image debian:13       # an environment, amd64 throughout
+```
+
+In a compose file, `platform: linux/amd64` on a service does the same; the
+project's other services stay arm64.
 
 ## Files and folders of the Mac
 

@@ -100,21 +100,24 @@ static char *find_image(const char *w, struct list *tags)
 	int is_hex = strlen(hex) >= 4 && strspn(hex, "0123456789abcdef") == strlen(hex);
 	struct dirent *e;
 
-	for (int pass = 0; pass < 3; pass++) {		/* a name counts before an ID */
-		DIR *d = opendir(xasprintf("%s/refs", home()));
+	/* a name counts before an ID; a name's arm64 image before its amd64 one
+	 * (refs-amd64, decision 0022) */
+	for (int pass = 0; pass < 6; pass++) {
+		const char *dir = pass % 2 ? "refs-amd64" : "refs";
+		DIR *d = opendir(xasprintf("%s/%s", home(), dir));
 		while (d && (e = readdir(d))) {
 			char *line = *e->d_name == '.' ? NULL :
-				read_line(xasprintf("%s/refs/%s", home(), e->d_name));
+				read_line(xasprintf("%s/%s/%s", home(), dir, e->d_name));
 			if (!line || strncmp(line, "sha256:", 7))
 				continue;
 			line += 7;
 			line[strcspn(line, " \n")] = 0;
 			char *name = decoded(e->d_name);
-			if (pass == 0 && !strcmp(name, want))
+			if (pass / 2 == 0 && !id && !strcmp(name, want))
 				id = line;
-			else if (pass == 1 && !id && is_hex && !strncmp(line, hex, strlen(hex)))
+			else if (pass / 2 == 1 && !id && is_hex && !strncmp(line, hex, strlen(hex)))
 				id = line;
-			else if (pass == 2 && id && tags && !strcmp(line, id))
+			else if (pass / 2 == 2 && id && tags && !strcmp(line, id))
 				add(tags, short_name(name));
 		}
 		if (d)

@@ -104,7 +104,7 @@ static const char *usage_text =
 	"                                reach each other by name\n"
 	"\n"
 	"Images\n"
-	"       linoxs pull IMAGE        fetch an image again\n"
+	"       linoxs pull [--platform linux/amd64] IMAGE   fetch an image (again)\n"
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
 	"       linoxs rmi IMAGE...      remove images from the store\n"
@@ -186,6 +186,9 @@ static const char *usage_text =
 	"                                environment)\n"
 	"      --cpus N                  number of CPUs (default: as many as the\n"
 	"                                Mac has performance cores)\n"
+	"      --platform linux/amd64    the image's x86-64 version, under QEMU: for\n"
+	"                                compatibility only, several times slower\n"
+	"                                (also for pull and create)\n"
 	"      --debug                   show kernel and init messages\n"
 	"\n"
 	"As in docker run, the image's entrypoint runs with ARGS, or with the\n"
@@ -422,7 +425,7 @@ void read_args(const char *path, struct list *l)
 }
 
 /* Ask linoxs-image for IMAGE's directory; it pulls the image if needed. */
-char *image_dir(const char *image)
+char *image_dir(const char *image, const char *platform)
 {
 	char *helper = xasprintf("%s/linoxs-image", exe_dir());
 	int p[2], st;
@@ -438,7 +441,10 @@ char *image_dir(const char *image)
 		dup2(p[1], 1);
 		close(p[0]);
 		close(p[1]);
-		execl(helper, helper, "resolve", image, (char *)NULL);
+		if (platform)
+			execl(helper, helper, "resolve", "--platform", platform, image, (char *)NULL);
+		else
+			execl(helper, helper, "resolve", image, (char *)NULL);
 		fprintf(stderr, "linoxs: %s: %s\n", helper, strerror(errno));
 		_exit(125);
 	}
@@ -478,9 +484,30 @@ int cpu_count(const char *s)
 	return n;
 }
 
-void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
+const char *image_arch(const char *dir)
 {
-	char *initrd = find_file("LINOXS_INITRD", "../guest/initramfs.cpio");
+	char *a = read_line(xasprintf("%s/arch", dir));
+	return a && *a ? a : "arm64";
+}
+
+/* An amd64 image runs under QEMU (decision 0022); docker's warning when it
+ * was not asked for, as an image that has only amd64 is not pulled without
+ * --platform, but one tagged here may be. */
+void image_platform(struct opts *o, const char *dir)
+{
+	if (strcmp(image_arch(dir), "amd64"))
+		return;
+	o->emulate = "amd64";
+	if (!o->platform)
+		fprintf(stderr, "WARNING: The requested image's platform (linux/amd64) does not match the detected "
+			"host platform (linux/arm64/v8) and no specific platform was requested\n");
+}
+
+void kernel_words(struct buf *cmd, const char *mem, const char *cpus, const char *emulate)
+{
+	int amd64 = emulate && !strcmp(emulate, "amd64");
+	char *initrd = amd64 ? find_file("LINOXS_INITRD_AMD64", "../guest/initramfs-amd64.cpio")
+			     : find_file("LINOXS_INITRD", "../guest/initramfs.cpio");
 
 	if (strchr(initrd, ' '))
 		fail("%s: the initramfs path must not contain spaces", initrd);
@@ -493,6 +520,8 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus)
 	puts_(cmd, " rcupdate.rcu_expedited=1");
 	puts_(cmd, " initrd=");
 	puts_(cmd, initrd);
+	if (amd64)
+		puts_(cmd, " LINOXS_ARCH=amd64");
 }
 
 /*
@@ -725,7 +754,8 @@ static int run(int argc, char **argv)
 	if (image) {
 		if (root || disk)
 			fail("--image cannot be used with --root or --disk");
-		conf = image_dir(image);
+		conf = image_dir(image, o.platform);
+		image_platform(&o, conf);
 		ports_of_image(&o, conf);
 		no_cwd = 1;
 	}
@@ -825,7 +855,7 @@ static int run(int argc, char **argv)
 
 	/* The kernel command line */
 	struct buf cmd = { 0 };
-	kernel_words(&cmd, o.mem ? o.mem : "512M", o.cpus);
+	kernel_words(&cmd, o.mem ? o.mem : "512M", o.cpus, o.emulate);
 	/*
 	 * Terminals go through the console tty (con0, /dev/console: line
 	 * editing, ^C, job control); anything else (pipes, files, /dev/null)

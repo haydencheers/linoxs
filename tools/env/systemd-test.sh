@@ -98,7 +98,8 @@ P
 	check "also if what is installed is asked for only now" "$(R --init systemd $E cat /proc/1/comm 2>&1 | tail -1 | grep -c 'stop')" 1
 	# what runs until it is down ends with it, so ask until it is there again
 	R $E touch /run/before; R $E systemctl reboot
-	for _ in $(seq 200); do t=$(R $E sh -c 'systemctl is-system-running; ls /run/before 2>/dev/null' 2>/dev/null); [ "$t" = running ] && break; sleep 0.05; done
+	end=$(( $(now) + 60000 ))	# one minute in all, not 200 tries of R's own limit
+	for _ in $(seq 200); do t=$(R $E sh -c 'systemctl is-system-running; ls /run/before 2>/dev/null' 2>/dev/null); [ "$t" = running ] || [ "$(now)" -gt $end ] && break; sleep 0.05; done
 	check "systemctl reboot" "$t" running
 	R $E systemctl poweroff; for _ in $(seq 200); do [ -z "$(vm $E)" ] && break; sleep 0.05; done
 	check "systemctl poweroff stops the environment" "$(vm $E)$(L ls | awk -v e=$E '$1 == e' | grep -c running)" 0

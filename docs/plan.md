@@ -23,7 +23,11 @@ run's 50 minutes, GNOME's install not answering. The cause, found and
 fixed: under systemd, init's shutdown did not end the port watcher of R.2,
 and waited the full 60 s for it; the next command gave up after 30 s. Now a
 stop takes 1 s, and a command waits as long as a shutdown may take;
-`desktops` passes again (28 checks). `app` was not checked: it
+`desktops` passes again (28 checks). The same watcher also kept init's
+descriptors, among them the socket where systemd says it is ready, so after
+`systemctl reboot` the new systemd could not say so and nothing answered;
+it now keeps none of them, and `systemd` passes again (all checks, Debian,
+Ubuntu, Fedora, Alpine). `app` was not checked: it
 takes a picture of its window, which needs the Mac's display awake, and the
 display was asleep.
 

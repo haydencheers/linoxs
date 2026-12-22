@@ -337,7 +337,14 @@ int ports_start(void)
 		return -1;
 	}
 	if (!pid) {
-		close(p[0]);
+		/* None of init's: it never execs, and one of them is the socket
+		 * where systemd says it is ready, which a reboot binds again */
+		int null = open("/dev/null", O_RDWR);
+		dup2(null, 0);
+		dup2(null, 1);
+		for (int fd = 3; fd < 1024; fd++)
+			if (fd != p[1])
+				close(fd);
 		out_fd = p[1];
 		for (int i = 0; i < MAX_CONNS; i++)
 			conns[i].fd[0] = conns[i].fd[1] = -1;

@@ -94,10 +94,10 @@ static const char *usage_text =
 	"       linoxs diff NAME         files changed, added or deleted since its image\n"
 	"\n"
 	"Compose and networks\n"
-	"       linoxs compose [-f FILE] [-p NAME] up [-d] | down [-v] | ps | logs [-f] [SERVICE]\n"
-	"              | exec SERVICE PROGRAM [ARGS...] | stop | start | restart | config\n"
+	"       linoxs compose [-f FILE] [-p NAME] up [-d] [--build] | down [-v] | ps | logs [-f] [SERVICE]\n"
+	"              | exec SERVICE PROGRAM [ARGS...] | stop | start | restart | build | config\n"
 	"                                a compose.yaml's services, in one machine for\n"
-	"                                the project (no build:)\n"
+	"                                the project; build: with linoxs build\n"
 	"       linoxs network create [--subnet A.B.C.0/24] NAME | ls | inspect NAME |\n"
 	"              connect [--alias NAME] [--ip ADDRESS] NET NAME | disconnect NET NAME |\n"
 	"              rm NAME | prune\n"
@@ -105,6 +105,8 @@ static const char *usage_text =
 	"                                reach each other by name\n"
 	"\n"
 	"Images\n"
+	"       linoxs build [-t NAME] [-f Dockerfile] [OPTIONS] DIR|-    build an image from\n"
+	"                                a Dockerfile, with BuildKit (linoxs build --help)\n"
 	"       linoxs pull [--platform linux/amd64] IMAGE   fetch an image (again)\n"
 	"       linoxs load FILE IMAGE   add an OCI image archive to the store\n"
 	"       linoxs images            list the store (~/.linoxs, or LINOXS_HOME)\n"
@@ -931,6 +933,12 @@ int main(int argc, char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "run"))
 		return run(argc - 2, argv + 2);
+	if (argc >= 3 && !strcmp(argv[2], "build") && (!strcmp(argv[1], "image") || !strcmp(argv[1], "buildx"))) {
+		argv++;		/* docker image build, docker buildx build */
+		argc--;
+	}
+	if (argc >= 2 && !strcmp(argv[1], "build"))	/* with a help of its own */
+		return build_cmd(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
 		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },

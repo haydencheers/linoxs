@@ -16,7 +16,10 @@ Used, not included: libslirp (BSD-3-Clause, linked by `linoxs-net`, a program
 of its own), libyaml (MIT, linked into `linoxs`, whose binary must then carry
 its licence text), Mesa (MIT, loaded by `linoxs-gpu` when it runs), and the Linux
 programs and libraries that the build scripts install into Debian and Fedora
-containers. Container images that linoxs fetches are under their own licences.
+containers. Container images that linoxs fetches are under their own licences;
+among them `moby/buildkit` (Apache-2.0), which `linoxs build` fetches from
+Docker Hub and runs in a container of its own: linoxs neither includes nor
+links it (decision 0026).
 
 Anyone who distributes built programs, rather than this source, should check
 what that takes for each part above, in particular the kernel's GPL-2.0.

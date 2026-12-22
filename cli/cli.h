@@ -182,6 +182,7 @@ int volume_cmd(int argc, char **argv);
 /* network.c: user-defined networks */
 int network_cmd(int argc, char **argv);
 int compose_cmd(int argc, char **argv);	/* compose.c */
+int build_cmd(int argc, char **argv);	/* build.c */
 int net_exists(const char *net);
 const char *net_address(const char *net, const char *name);
 const char *net_join(const char *net, const char *name, const struct list *aliases, const char *ip);

@@ -222,7 +222,8 @@ The features would carry over to a conventional VM.
   what everyone else does, and it loses every reason above.
 - **Translate system calls** without a Linux kernel (Carrick, WSL 1): fast to
   start, but every Linux feature has to be written again, and many never are.
-- **Build images:** BuildKit or Buildah do that, in an environment.
+- **A builder of our own:** `linoxs build` runs BuildKit, docker's own
+  builder, in a container for each build ([0026](decisions/0026-build.md)).
 - **x86-64 programs at speed:** amd64 images run under QEMU's user mode, for
   compatibility only ([0022](decisions/0022-amd64.md)).
 - **Intel Macs and macOS before 26:** this is a research project.

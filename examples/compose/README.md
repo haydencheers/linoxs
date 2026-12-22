@@ -25,12 +25,11 @@ linoxs compose down -v          # everything, the volumes too
 
 The application is `web/app.py`, mounted from this folder, so a change to it
 needs only `linoxs compose restart web`. Instead of building an image for its
-two packages (`build:` is not supported: linoxs builds no images), the stock
-`python` image installs them into a volume on its first start.
+two packages, the stock `python` image installs them into a volume on its
+first start: it starts without a build.
 
 ## Files that build images
 
-For a Compose file that needs `build:`, build the image elsewhere (with
-Docker, Apple's `container` or BuildKit) and name it with `image:`, or, as a
-last resort, run Docker's own Compose inside an environment made from
-`docker:dind`; see [docs/examples.md](../../docs/examples.md#compose-files-that-build-images).
+`build:` works too: `linoxs compose up` builds the image with `linoxs build`
+(BuildKit) the first time, and `up --build` again; see
+[docs/examples.md](../../docs/examples.md#compose-files-that-build-images).

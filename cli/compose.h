@@ -10,6 +10,10 @@
 struct service {
 	const char *name, *image, *workdir, *user, *restart, *hostname, *stop_signal;
 	const char *platform;		/* linux/amd64: under QEMU (decision 0022) */
+	/* build: (decision 0026): its context, Dockerfile, target, args as NAME=VALUE */
+	const char *build_ctx, *build_file, *build_target;
+	struct list build_args;
+	int has_build;
 	struct list command, entrypoint;	/* has_*: given, even empty */
 	int has_command, has_entrypoint, tty, init;
 	long long stop_grace;		/* stop_grace_period in ns, -1 if not given */

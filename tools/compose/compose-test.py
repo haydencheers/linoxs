@@ -4,8 +4,8 @@
 
   LINOXS_HOME=STORE tools/compose/compose-test.py
 
-Uses nginx:alpine, redis:8-alpine and alpine:3.21 (docker.io), the machine
-compose-lxtest, and port 18181. Everything is removed at the end.
+Uses nginx:alpine, redis:8-alpine, alpine:3.21 and moby/buildkit (docker.io),
+the machine compose-lxtest, and port 18181. Everything is removed at the end.
 """
 import os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
@@ -254,9 +254,36 @@ services:
     check('init: true passes SIGTERM to a program that has no handler', state.get('inited') == 'exited (143)', ps)
     compose('down', '-v')
 
-    open(D + '/compose.yaml', 'w').write('services:\n  a: {image: alpine:3.21, build: .}\n')
+    # build: with linoxs build (decision 0026): a service's own image
+    os.makedirs(D + '/app')
+    open(D + '/app/Dockerfile', 'w').write('FROM alpine:3.21\nARG MSG=none\nRUN echo "$MSG" >/msg\n'
+                                           'CMD ["sh", "-c", "cat /msg; sleep 600"]\n')
+    open(D + '/app/Other.file', 'w').write('FROM alpine:3.21\nRUN echo other >/msg\nCMD ["sleep", "600"]\n')
+    open(D + '/compose.yaml', 'w').write(
+        'services:\n'
+        '  app:\n    build:\n      context: ./app\n      args:\n        MSG: built-by-compose\n'
+        '  named:\n    image: lxtest-named:1\n    build: {context: app, dockerfile: Other.file}\n')
     r = compose('up', '-d')
-    check('build: is refused with a reason', r.returncode != 0 and 'does not build' in r.stderr, r.stderr)
+    msg = compose('exec', 'app', 'cat', '/msg').stdout.strip()
+    other = compose('exec', 'named', 'cat', '/msg').stdout.strip()
+    check('build: builds the images, with args and dockerfile, then runs them',
+          r.returncode == 0 and msg == 'built-by-compose' and other == 'other', (r.stderr[-400:], msg, other))
+    imgs = subprocess.run([LINOXS, 'images'], capture_output=True, text=True).stdout
+    check('named PROJECT-SERVICE, or as image: says', 'lxtest-app:latest' in imgs and 'lxtest-named:1' in imgs, imgs[-300:])
+    r = compose('up', '-d')
+    check('up again: not built again', r.returncode == 0 and 'Building' not in r.stderr, r.stderr[-300:])
+    open(D + '/app/Dockerfile', 'w').write('FROM alpine:3.21\nRUN echo changed >/msg\nCMD ["sh", "-c", "cat /msg; sleep 600"]\n')
+    r = compose('up', '-d', '--build')
+    msg = compose('exec', 'app', 'cat', '/msg').stdout.strip()
+    check('up --build: built again, and the service has the new image', r.returncode == 0 and 'Building' in r.stderr and
+          msg == 'changed', (r.stderr[-300:], msg))
+    r = compose('build')
+    check('compose build builds them all', r.returncode == 0 and r.stderr.count('Built') == 2, r.stderr[-300:])
+    compose('down', '-v')
+    subprocess.run([LINOXS, 'rmi', 'lxtest-app', 'lxtest-named:1'], capture_output=True)
+    open(D + '/compose.yaml', 'w').write('services:\n  a: {build: ./missing}\n')
+    r = compose('up', '-d')
+    check('a build that fails stops up, with the reason', r.returncode != 0 and 'did not build' in r.stderr, r.stderr[-300:])
     shutil.rmtree(D)
     print('%d failed' % failed)
     return failed != 0

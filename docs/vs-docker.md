@@ -36,9 +36,10 @@ command lines with real docker and with linoxs and compares their output.
   comparison tests reach.
 - Compose files: `linoxs compose` runs them without Docker, one machine for
   the whole project ([decision 0021](decisions/0021-compose.md)), health
-  checks and `depends_on` conditions included; no `build:`.
-  [Example](../examples/compose/README.md). For files that build images,
-  Docker's own Compose can run inside an environment as a last resort.
+  checks, `depends_on` conditions and `build:` included.
+  [Example](../examples/compose/README.md).
+- Building images: `linoxs build`, with BuildKit, docker's own builder, in a
+  container for each build ([decision 0026](decisions/0026-build.md)).
 
 ## Different
 
@@ -70,7 +71,7 @@ command lines with real docker and with linoxs and compares their output.
 
 | | |
 |---|---|
-| Building images: `build`, `buildx`, `commit`, `bake` | Out of scope. Build with BuildKit or Buildah inside a linoxs environment, or with docker or Apple's `container`; then `load` or `pull` |
+| Building images: `commit`, `bake`, `--platform linux/amd64` builds | Not done: `linoxs build` builds Dockerfiles for arm64 (decision 0026) |
 | x86-64 (`linux/amd64`) images, at speed | `--platform linux/amd64` runs them under QEMU, for compatibility only: several times slower (decision 0022) |
 | `--ip`, `--link`, `--network host` | Containers reach each other by name on networks of `linoxs network create` (decision 0020); and `linoxs compose` gives a project's services one network |
 | Swarm, `service`, `stack`, `secret`, `config`, `node` | No |

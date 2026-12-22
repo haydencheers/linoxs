@@ -9,7 +9,8 @@ missing, and that `linoxs run` accepts or refuses each option as said here.
 - **differs**: accepted, with another effect, given in the notes
 - **no**: refused with an error; does not fit linoxs, or has no use here
 - **to do**: refused today; useful, planned
-- **out**: out of scope (building images; the owner, 19 Dec 2026)
+- **out**: out of scope (the owner, 19 Dec 2026; building images came back on
+  23 Dec 2026, decision 0026)
 
 No option is ignored without a note here. What docker calls a container is
 an environment in linoxs if it has a name or runs detached, and otherwise a
@@ -69,9 +70,10 @@ A row covers all options of its command, unless a section below lists them.
 | `events`, `system events` | no | No daemon that sees everything |
 | `search` | no | Docker Hub's website does it |
 | `network connect`, `network create`, `network disconnect`, `network inspect`, `network ls`, `network prune`, `network rm` | differs | Bridge networks, IPv4 /24 (decision 0020); `connect` and `disconnect` count from the next start; `create` takes `--subnet` and `--driver bridge` |
-| `compose` | differs | Most of it: `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021), with `healthcheck` and `depends_on` conditions; no `build:` (build elsewhere, or Docker's own Compose in an environment as a last resort). Example: `examples/compose` |
+| `compose` | differs | Most of it: `linoxs compose up/down/ps/logs/exec/stop/start/restart/config`, one machine for each project (decision 0021), with `healthcheck` and `depends_on` conditions, and `build:` (`up --build`, `compose build`). Example: `examples/compose` |
 | `import` | differs | Needs a name: linoxs keeps no unnamed images. Not from a URL. `--change` takes `ENV`, `CMD`, `ENTRYPOINT`, `WORKDIR`, `USER`, `STOPSIGNAL`; `LABEL`, `EXPOSE`, `VOLUME` and `ONBUILD` are accepted and have no effect here |
-| `build`, `builder`, `buildx`, `bake`, `commit`, `image build`, `container commit` | out | |
+| `build`, `image build`, `buildx build` | differs | BuildKit in a container for each build (decision 0026). Takes `-t`, `-f`, `--build-arg`, `--target`, `--label`, `--secret` (`src=`, `env=`), `--no-cache`, `--pull`, `-q`, `--progress`, `-o DIR`, `-m`; linux/arm64 only; no URL contexts. Without `-t`, the image is named after the folder |
+| `builder`, `buildx` (other than `build`), `bake`, `commit`, `container commit` | out | |
 | `manifest` | out | Images for several kinds of CPU |
 | `checkpoint` | no | Needs CRIU; experimental in docker |
 | `context` | no | There is no daemon to choose |

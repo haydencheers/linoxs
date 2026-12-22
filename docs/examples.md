@@ -99,9 +99,18 @@ linoxs export -o files.tar web                   # all files of a container
 linoxs import -c 'CMD ["/bin/sh"]' files.tar my/files:1
 ```
 
-Images are `linux/arm64`, as nearly all official ones have. Building images
-(`docker build`) is not part of linoxs: build them with docker or Apple's
-`container`, then `linoxs load`, or push and pull.
+Images are `linux/arm64`, as nearly all official ones have.
+
+**Building images**, as `docker build` does, with BuildKit in a container
+that lasts for one build ([decision 0026](decisions/0026-build.md)):
+
+```sh
+linoxs build -t my/app:1 .                    # the Dockerfile in this folder
+linoxs build -t my/app:1 -f Dockerfile.prod --build-arg VERSION=2 --target final .
+linoxs build --secret id=npm,src=$HOME/.npmrc -t my/app:1 .   # RUN --mount=type=secret,id=npm
+linoxs build -o out --target assets .         # the files of a stage, not an image
+linoxs run --rm my/app:1
+```
 
 **amd64 images, for compatibility only.** An image that has no arm64 version
 runs under QEMU's user mode with `--platform linux/amd64`, as on Docker
@@ -378,15 +387,22 @@ A whole application, a Python web service with PostgreSQL and Redis, is in
 
 ## Compose files that build images
 
-`build:` is refused: linoxs builds no images. Build the image elsewhere
-(Docker, Apple's `container`, or BuildKit or Buildah in an environment), then
-`linoxs load` it, or push it and `pull` it, and name it with `image:` in the
-file. If the service only needs a few packages on top of a stock image, a
-`command:` that installs them into a volume on the first start does without
-an image of its own, as `examples/compose` does.
+`build:` works with `linoxs compose`: `up` builds what is not there yet with
+`linoxs build`, `up --build` builds again, and `linoxs compose build` builds
+without starting anything. The image is the one `image:` names, else
+`PROJECT-SERVICE`.
 
-As a last resort, Docker's own daemon runs unchanged in an environment, and
-Docker Compose with it, `build:` included:
+```yaml
+services:
+  web:
+    build:
+      context: ./web
+      args: {PYTHON: "3.13"}
+    ports: ["8080:8080"]
+```
+
+For what `linoxs compose` does not take, Docker's own daemon runs unchanged
+in an environment, and Docker Compose with it, for compatibility:
 
 ```sh
 linoxs create builder --image docker:dind -m 4G -p 8080:8080 -v "$PWD:/app"

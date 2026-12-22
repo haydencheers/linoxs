@@ -960,8 +960,10 @@ struct Main {
                 try store.remove(Array(a.dropFirst()))
             case ("list", 1):
                 try store.list()
+            case ("has", 2):	// in the store, without fetching it: status 0, else 1
+                exit(store.lookup(try Reference(a[1])) != nil ? 0 : 1)
             default:
-                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | tag REF NEW | rm REF... | gc | login | logout | save | import | push")
+                throw fail("usage: linoxs-image resolve|pull REF | load FILE REF | list | has REF | tag REF NEW | rm REF... | gc | login | logout | save | import | push")
             }
         } catch let e as Failure {
             note(e.text)

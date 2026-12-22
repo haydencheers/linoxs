@@ -93,9 +93,9 @@ made: 2 s (`tools/compose/compose-test.py`, 23 checks).
 - 15 disks for each machine (the kernel's 16, less the machine's own): a
   root for each service plus each named volume. More is refused with a
   reason.
-- `build:` is refused: linoxs does not build images (decision: dropped).
+- `build:` is built with `linoxs build` (since 23 Dec 2026, decision 0026).
 - IPv4 only; one network for the project (`networks:` gives aliases only).
-- No `docker compose` API. For files this does not take (`build:`),
+- No `docker compose` API. For files this does not take,
   Docker's own Compose in an environment remains a last resort
   (`tools/m6/compose-test.sh`, D.4); `examples/compose` is the same
   application for `linoxs compose`.

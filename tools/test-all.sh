@@ -30,6 +30,7 @@ t login tools/m6/login-test.sh
 t compose env LINOXS_HOME="$S" tools/m6/compose-test.sh
 t compose-machine env LINOXS_HOME="$S" python3 tools/compose/compose-test.py
 t compose-example env LINOXS_HOME="$S" tools/compose/example-test.sh
+t build env LINOXS_HOME="$S" tools/build/build-test.sh
 t amd64 env LINOXS_HOME="$S" python3 tools/amd64/amd64-test.py
 t images env LINOXS_HOME="$S" tools/m6/doc-commands.sh
 t image-words env LINOXS_HOME="$S" tools/m6/image-words-test.sh

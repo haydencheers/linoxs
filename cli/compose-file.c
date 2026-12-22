@@ -275,6 +275,33 @@ static void pairs(const yaml_node_t *n, struct list *out, const char *what, int 
 	}
 }
 
+/* build: a folder, or context, dockerfile, args and target */
+static void read_build(struct service *s, const yaml_node_t *v, const char *what)
+{
+	s->has_build = 1;
+	s->build_ctx = ".";
+	if (v->type == YAML_SCALAR_NODE) {
+		s->build_ctx = text(v, what);
+		return;
+	}
+	if (!is_map(v))
+		bad(v, "%s: a folder, or a map with context", what);
+	EACH_PAIR(v, kn, x) {
+		const char *k = text(kn, what);
+		if (!strcmp(k, "context"))
+			s->build_ctx = text(x, what);
+		else if (!strcmp(k, "dockerfile"))
+			s->build_file = text(x, what);
+		else if (!strcmp(k, "target"))
+			s->build_target = text(x, what);
+		else if (!strcmp(k, "args"))
+			pairs(x, &s->build_args, what, 1);
+		else
+			fprintf(stderr, "linoxs: compose: %s:%lu: %s.%s is not read here\n", file_name,
+				(unsigned long)kn->start_mark.line + 1, what, k);
+	}
+}
+
 static const char *const known_service[] = {
 	"image", "command", "entrypoint", "environment", "env_file", "ports", "volumes", "depends_on",
 	"working_dir", "user", "restart", "hostname", "networks", "tty", "stdin_open", "expose",
@@ -347,7 +374,7 @@ static void read_service(struct service *s, const yaml_node_t *m)
 		if (!strcmp(k, "image"))
 			s->image = text(v, what);
 		else if (!strcmp(k, "build"))
-			bad(v, "%s: linoxs does not build images (decision 0012); give an image", what);
+			read_build(s, v, what);
 		else if (!strcmp(k, "command"))
 			words(v, &s->command, what), s->has_command = 1;
 		else if (!strcmp(k, "healthcheck"))
@@ -480,8 +507,8 @@ static void read_service(struct service *s, const yaml_node_t *m)
 				(unsigned long)kn->start_mark.line + 1, what);
 		}
 	}
-	if (!s->image)
-		bad(m, "service %s: image is wanted", s->name);
+	if (!s->image && !s->has_build)
+		bad(m, "service %s: image or build is wanted", s->name);
 }
 
 /* DIR/FILE (compose.yaml, compose.yml, docker-compose.yaml or .yml) */

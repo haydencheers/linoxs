@@ -16,6 +16,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -419,17 +420,40 @@ static void plan(struct project *p, struct plan *pl)
 		     "one machine has 15 (decision 0021)", disks);
 }
 
-/* Each service's root: a volume that is a clone of its image's disk */
+static int remove_one(const char *path, const struct stat *st, int type, struct FTW *ftw)
+{
+	(void)st; (void)type; (void)ftw;
+	return remove(path);
+}
+
+/* Has a service a new image since its root was made? */
+static int roots_changed(const struct plan *pl)
+{
+	for (int i = 0; i < pl->roots.n; i += 2) {
+		char *was = read_line(xasprintf("%s/volumes/%s/image", home(), pl->roots.v[i]));
+		if (was && strcmp(was, pl->roots.v[i + 1]))
+			return 1;
+	}
+	return 0;
+}
+
+/* Each service's root: a volume that is a clone of its image's disk. A new
+ * image: a new root, as compose makes a new container; the volume keeps its
+ * name, which the machine knows it by, and has the new disk (the machine is
+ * stopped: up saw to it). */
 static void roots(const struct plan *pl)
 {
 	for (int i = 0; i < pl->roots.n; i += 2) {
 		const char *name = pl->roots.v[i], *img = pl->roots.v[i + 1];
 		char *dir = xasprintf("%s/volumes/%s", home(), name), *mark = xasprintf("%s/image", dir);
-		char *was = read_line(mark);
+		char *was = read_line(mark), *old = NULL;
 		if (was && !strcmp(was, img))
 			continue;
-		if (was)	/* a new image: a new root, as compose makes a new container */
-			self(NULL, "volume", "rm", name, NULL);
+		if (was) {
+			old = xasprintf("%s/volumes/.old-%s-%d", home(), name, (int)getpid());
+			if (rename(dir, old))
+				fail("%s: %s", dir, strerror(errno));
+		}
 		mkdir(xasprintf("%s/volumes", home()), 0755);
 		char *tmp = xasprintf("%s/volumes/.new-%s", home(), name);
 		mkdir(tmp, 0700);
@@ -449,6 +473,8 @@ static void roots(const struct plan *pl)
 		FILE *f = fopen(xasprintf("%s/image", tmp), "w");
 		if (!f || fprintf(f, "%s\n", img) < 0 || fclose(f) || rename(tmp, dir))
 			fail("%s: %s", dir, strerror(errno));
+		if (old)
+			nftw(old, remove_one, 16, FTW_DEPTH | FTW_PHYS);
 	}
 }
 
@@ -540,20 +566,102 @@ static int in_machine(const struct project *p, struct list *words, int tty)
 	return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
+/* Is IMAGE in the store? Without fetching it */
+static int image_here(const char *image)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDWR);
+		dup2(null, 0);
+		dup2(null, 1);
+		dup2(null, 2);
+		char *helper = xasprintf("%s/linoxs-image", exe_dir());
+		execl(helper, helper, "has", image, (char *)NULL);
+		_exit(127);
+	}
+	int st;
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR)
+			return 0;
+	return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+/* Services with build: their image, with linoxs build: always with
+ * --build, else if it is not there (decision 0026) */
+static int build_images(struct project *p, int always)
+{
+	for (int i = 0; i < p->n; i++) {
+		struct service *s = &p->s[i];
+		if (!s->has_build || (!always && image_here(s->image)))
+			continue;
+		char *ctx = s->build_ctx[0] == '/' ? xasprintf("%s", s->build_ctx) : xasprintf("%s/%s", p->dir, s->build_ctx);
+		struct list a = { 0 };
+		add(&a, xasprintf("%s/linoxs", exe_dir()));
+		add(&a, "build");
+		add(&a, "-t");
+		add(&a, s->image);
+		if (s->build_file) {
+			add(&a, "-f");
+			add(&a, s->build_file[0] == '/' ? s->build_file : xasprintf("%s/%s", ctx, s->build_file));
+		}
+		if (s->build_target) {
+			add(&a, "--target");
+			add(&a, s->build_target);
+		}
+		for (int k = 0; k < s->build_args.n; k++) {
+			add(&a, "--build-arg");
+			add(&a, s->build_args.v[k]);
+		}
+		if (quiet)
+			add(&a, "-q");
+		add(&a, ctx);
+		add(&a, NULL);
+		fprintf(stderr, " Service %s  Building\n", s->name);
+		fflush(NULL);
+		pid_t pid = fork();
+		if (pid == 0) {
+			if (quiet) {
+				int null = open("/dev/null", O_WRONLY);
+				dup2(null, 1);
+			}
+			execv(a.v[0], (char *const *)a.v);
+			_exit(127);
+		}
+		int st;
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+			;
+		if (!WIFEXITED(st) || WEXITSTATUS(st)) {
+			fprintf(stderr, "linoxs: compose: service %s: its image did not build\n", s->name);
+			return 1;
+		}
+		fprintf(stderr, " Service %s  Built\n", s->name);
+	}
+	return 0;
+}
+
 static int up(struct project *p, int argc, char **argv)
 {
-	int detach = 0;
+	int detach = 0, rebuild = 0;
 	struct list chosen = { 0 };
 	for (int i = 0; i < argc; i++) {
 		if (!strcmp(argv[i], "-d") || !strcmp(argv[i], "--detach"))
 			detach = 1;
+		else if (!strcmp(argv[i], "--build"))
+			rebuild = 1;
 		else if (argv[i][0] == '-')
-			fail("compose up %s: not an option here (-d)", argv[i]);
+			fail("compose up %s: not an option here (-d, --build)", argv[i]);
 		else
 			add(&chosen, argv[i]);
 	}
+	if (build_images(p, rebuild))
+		return 1;
 	struct plan pl = { 0 };
 	plan(p, &pl);
+	if (roots_changed(&pl) && is_up(machine(p))) {
+		fprintf(stderr, " Project %s  Recreating: a service has a new image\n", p->name);
+		if (self(NULL, "stop", machine(p), NULL))	/* its services first */
+			fail("compose: the machine %s did not stop", machine(p));
+	}
 	roots(&pl);
 	the_machine(p, &pl);
 	if (self(pl.spec.s, "exec", "-i", "-u", "root", machine(p), "sh", "-c",
@@ -594,6 +702,11 @@ int compose_run(struct project *p, int argc, char **argv)
 		add(&rest, argv[i]);
 	if (!strcmp(w, "up"))
 		return up(p, argc - 1, argv + 1);
+	if (!strcmp(w, "build")) {
+		if (rest.n)
+			fail("compose build: services or options are not taken here; it builds all with build:");
+		return build_images(p, 1);
+	}
 	if (!env_exists(m))
 		fail("compose: project %s has not been brought up here (linoxs compose up)", p->name);
 	if (!strcmp(w, "down")) {

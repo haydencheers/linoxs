@@ -28,6 +28,14 @@ static int config(struct project *p)
 	for (int i = 0; i < p->n; i++) {
 		struct service *s = &p->s[i];
 		printf("  %s:\n    image: %s\n", s->name, s->image);
+		if (s->has_build) {
+			printf("    build:\n      context: %s\n", s->build_ctx);
+			if (s->build_file)
+				printf("      dockerfile: %s\n", s->build_file);
+			if (s->build_target)
+				printf("      target: %s\n", s->build_target);
+			show_list("  args", &s->build_args);
+		}
 		if (s->has_entrypoint)
 			show_list("entrypoint", &s->entrypoint);
 		if (s->has_command)
@@ -93,6 +101,9 @@ int compose_cmd(int argc, char **argv)
 		*o = 0;
 		p.name = n;
 	}
+	for (int k = 0; k < p.n; k++)	/* what it builds is called PROJECT-SERVICE, as compose */
+		if (p.s[k].has_build && !p.s[k].image)
+			p.s[k].image = xasprintf("%s-%s", p.name, p.s[k].name);
 	const char *w = argv[i];
 	if (!strcmp(w, "config"))
 		return config(&p);

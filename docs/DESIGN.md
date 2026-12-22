@@ -45,7 +45,8 @@ is not syscall translation either, where there is no Linux kernel at all.
 - Kernel extensions, or anything needing changed boot security
 - Intel Macs, or x86-64 Linux binaries
 - GPU access, GUI apps, nested virtualisation
-- `docker build`, Compose, or a Docker-compatible API
+- `docker build`, Compose, or a Docker-compatible API (since built, the first
+  two: decisions 0021 and 0026; the API is still not a goal)
 - Beating a conventional VM on syscall-heavy workloads
 
 ## Confidence labels

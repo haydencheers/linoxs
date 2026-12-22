@@ -41,7 +41,7 @@ run() {
 	LINOXS_WINDOW_TEST=$tmp/$n.fifo tools/lib/timeout.pl 90 "$X" gui gpu chromium --no-first-run --user-data-dir="/tmp/b.$n" \
 		--window-size=1100,900 --remote-debugging-port=$port "$@" about:blank </dev/null >"$tmp/$n.out" 2>&1 & gui=$!
 	exec 8<>"$tmp/$n.fifo"
-	vm=$(pgrep -f "linoxs-vm .*$LINOXS_HOME/envs/gpu/" | head -1)
+	vm=$(pgrep -f "linoxs-vm .*$(cd "$LINOXS_HOME" && pwd -P)/envs/gpu/" | head -1)
 	mkfifo "$tmp/$n.said"
 	tools/lib/timeout.pl 80 "$X" exec gpu python3 /tmp/browser.py $port "$what" </dev/null >"$tmp/$n.json" 2>"$tmp/$n.said" &
 	while read -r w s; do

@@ -28,7 +28,7 @@ from that:
   Wayland compositor drawn with Metal. Each Linux program gets its own Mac app
   with its name and icon, its menus in the Mac's menu bar, a Dock menu, the
   Mac's clipboard, keyboard layout, notifications and Retina scaling. Vulkan
-  runs on the Mac's GPU, sound plays through the Mac's output. A program that
+  and Chromium run on the Mac's GPU, sound plays through the Mac's output. A program that
   another starts gets its own Dock icon too. `linoxs apps` puts them all in
   Spotlight and Launchpad. Files drag between Linux programs and the Finder,
   onto Dock icons, and open from the Finder's Open With, edited where they

@@ -110,7 +110,7 @@ system call through Linux's own vDSO.
 | `linoxs-vm` | one machine: the VM and the kernel | C, and Linux | one machine is one process |
 | `linoxs-image` | pulls images, keeps them, makes disks | Swift | registries, JSON and the keychain are easiest from Swift |
 | `linoxs-window` | the Wayland compositor, drawn with Metal | Objective-C | AppKit; a crash costs windows, not the machine |
-| `linoxs-gpu` | Vulkan for Linux programs (Venus, from virglrenderer) on Mesa's KosmicKrisp | C | it loads Mesa; a driver crash costs one program |
+| `linoxs-gpu` | Vulkan for Linux programs (Venus, from virglrenderer) on Mesa's KosmicKrisp | C | it loads Mesa; one process for each program, so a driver crash costs one |
 | `linoxs-net` | the network: a userspace NAT | C, libslirp | a second TCP stack, kept out of the machine; it works on a CPU of its own |
 | `linoxs-desktop` | `linoxs desktop` | shell | it only installs packages and runs `gui` |
 | `Linoxs.app` | the Mac app | SwiftUI | it runs the `linoxs` command, nothing more |
@@ -162,9 +162,11 @@ Mac, and ends with it.
   way for Linux programs to feel like Mac programs, and Wayland was made for
   a compositor that is not in the same place as the programs' kernel. X11
   programs go through Xwayland.
-- **The GPU:** Vulkan calls are passed, as Venus's protocol, to `linoxs-gpu`,
-  which runs them on the Mac's GPU through Mesa's Vulkan-on-Metal driver
-  ([0014](decisions/0014-gpu.md)).
+- **The GPU:** a virtio-gpu, `/dev/dri/renderD128`, whose device is `linoxs-gpu`.
+  Vulkan calls go to it as Venus's protocol, through memory that both sides
+  have, and run on the Mac's GPU through Mesa's Vulkan-on-Metal driver
+  ([gpu.md](gpu.md), [0025](decisions/0025-browser-gpu.md)). So Chromium
+  composites there too.
 - **Sound:** PipeWire in the environment writes to a pipe; the keeper plays it
   with Core Audio ([0018](decisions/0018-sound.md)).
 - **Desktops** are a desktop's own compositor (labwc, kwin, GNOME Shell) run
@@ -193,7 +195,7 @@ projects have done most of it with the kernel inside:
 |---|---|
 | No daemon, one process per machine | libkrun and krunvm start a small VM for each command |
 | Linux windows as Mac windows | a Wayland proxy over a virtual device, as ChromeOS does (sommelier, virtio-wl) |
-| The GPU | the same Venus protocol over virtio-gpu, as krunkit does on the Mac |
+| The GPU | the same: virtio-gpu and Venus, as krunkit does on the Mac |
 | Sound | a virtual sound card (virtio-snd) |
 | Memory given back to the Mac | balloon drivers and free page reporting |
 | Mac folders and their changes | virtiofs; passing on changes is harder, and OrbStack does it |

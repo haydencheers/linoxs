@@ -407,7 +407,11 @@ static void spawn_loop(int s, const char *driver)
 			sigset_t all;
 			sigfillset(&all);
 			posix_spawnattr_setsigdefault(&a, &all);
-			fd = posix_spawn(&pid, self, &f, &a, argv, environ) ? -1 : p[0];
+			fd = p[0];
+			if (posix_spawn(&pid, self, &f, &a, argv, environ)) {
+				close(fd);
+				fd = -1;
+			}
 			posix_spawn_file_actions_destroy(&f);
 			posix_spawnattr_destroy(&a);
 			close(p[1]);
@@ -425,10 +429,13 @@ static void spawn_loop(int s, const char *driver)
 			memcpy(CMSG_DATA(&c.h), &fd, sizeof(fd));
 		}
 		sendmsg(s, &m, 0);
-		if (fd >= 0)
-			close(p[0]);
-		else
-			close(p[0]);
+		/* Ours stays open until the other side has it: macOS can take
+		 * a socket that is only on its way for one that nobody has,
+		 * and close it, when others are closed at that moment */
+		if (fd >= 0) {
+			take(s, &ok, 1);
+			close(fd);
+		}
 	}
 	_exit(0);
 }
@@ -473,6 +480,8 @@ static int context_new(uint32_t id, uint32_t init, const char *name, size_t len)
 	usage[id] = 0;
 	if (put(spawner, &slot, sizeof(slot)) || take_fd(spawner, &ok, 1, &c->fd))
 		die("cannot start renderers");
+	if (c->fd >= 0)
+		put(spawner, &ok, 1);		/* it has arrived */
 	if (!ok || c->fd < 0) {
 		c->here = 0;
 		return -1;

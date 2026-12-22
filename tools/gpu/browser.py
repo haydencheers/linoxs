@@ -121,11 +121,14 @@ def main():
                 if w == 'webgl':
                     out[w]['renderer'] = page.js('window.renderer')
                     out[w]['shot'] = page.call('Page.captureScreenshot')['data']
-        page.call('Browser.close')
     except Exception as e:
         out['error'] = repr(e)
     shutil.rmtree(home)
-    print(json.dumps(out))
+    print(json.dumps(out), flush=True)
+    try:
+        page.call('Browser.close')
+    except Exception:
+        pass  # Electron does not answer that
 
 
 main()

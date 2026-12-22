@@ -53,7 +53,7 @@ check "memory that only the GPU uses: a quarter of the Mac's" "$(grep -c "no mor
 
 # linoxs-gpu: the device, a child of our machine, and below it a process for
 # each program. End them in the middle, first the program's, then the device.
-vm() { pgrep -f "^$root/build/host/linoxs-vm .*$LINOXS_HOME/envs/gpu/"; }
+vm() { pgrep -f "^$root/build/host/linoxs-vm .*$(cd "$LINOXS_HOME" && pwd -P)/envs/gpu/"; }
 under() { for c in $(pgrep -P "$1"); do ps -o command= -p "$c" | grep -q "/linoxs-gpu --$2 " && echo "$c"; under "$c" "$2"; done; }
 crash() { # RENDERER-OR-DEVICE: leaves $g, its process, and $tmp/crash
 	tools/lib/timeout.pl 60 "$X" gui -u root gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!

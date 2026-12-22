@@ -435,13 +435,10 @@ Two related gaps, which are how that way was meant and not bugs: there is no
 answer for "there is no memory", and the driver tells the program that it has
 memory before it knows.
 
-**What we do.** The relay (`guest/init/windows.c`) ends a program whose GPU
-connection was closed from the Mac's side, as Mesa would. And we do not close
-it for want of memory: the program gets an error when it maps the memory
-(`gpu/main.c`, `new_blob`).
-
-**How to see it.** `tools/gpu/gpu-test.sh`, with the `kill` in the relay's
-`W_GONE` taken out and `new_blob` returning -1: `draw ... full` never ends.
+**What we do.** Nothing any more: since 23 Dec 2026 programs reach the GPU
+through a virtio-gpu, and that part of the driver is not used (`docs/gpu.md`).
+Before, the relay ended a program whose GPU connection was closed from the
+Mac's side (`guest/init/windows.c` at `ba1e07e`).
 
 ---
 

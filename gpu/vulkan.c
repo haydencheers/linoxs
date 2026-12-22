@@ -2,14 +2,14 @@
 /*
  * Between the renderer (virglrenderer/) and the Mac's Vulkan driver: the
  * functions that the renderer calls, which here come straight from the
- * driver, but for these differences (decision 0014):
+ * driver, but for these differences (docs/gpu.md):
  *
- * - Memory that a Linux program can see is made of the machine's own pages,
- *   and given to the driver as memory of ours (VK_EXT_external_memory_host).
+ * - Memory that a Linux program can see is a piece of the window (device.c),
+ *   given to the driver as memory of ours (VK_EXT_external_memory_host).
  *   Other memory is the driver's. So there are two types where it has one.
  * - The driver has no dma-bufs and no modifiers, with which Linux programs
- *   hand pictures to each other. We say that it has: a dma-buf is the
- *   relay's memory file, and the only modifier is "linear".
+ *   hand pictures to each other. We say that it has: a dma-buf is a
+ *   piece of the window, and the only modifier is "linear".
  *
  * The renderer's structs are its own decoded copies, so we change them in
  * place.

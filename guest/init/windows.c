@@ -2241,9 +2241,6 @@ char **start_windows(char **env, char ***argvp, int bus)
 		}
 	run_env = env;
 	find_entry(argv);
-	uint64_t gpu = serve_gpu ? gpu_number() : 0;
-	if (gpu)
-		frame(W_GPU, 0, 0, &gpu, sizeof(gpu));
 	adopt(env);
 	pid_t pid = fork();
 	if (pid < 0)
@@ -2269,6 +2266,9 @@ char **start_windows(char **env, char ***argvp, int bus)
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();
+		uint64_t gpu = serve_gpu ? gpu_number() : 0;
+		if (gpu)
+			frame(W_GPU, 0, 0, &gpu, sizeof(gpu));
 		if (bus_fd >= 0)
 			frame(W_BUS, 0, 0, NULL, 0);
 		serve(s, pid);

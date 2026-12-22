@@ -364,26 +364,25 @@ static void *reader(void *arg)
 }
 
 /* A process that starts renderers for us, as we are in a sandbox and they are
- * to be in another. One byte count's worth of argument in, a descriptor out. */
+ * to be in another. For each byte that comes in, a descriptor goes out. */
 static void spawn_loop(int s, const char *driver)
 {
 	char self[PATH_MAX];
 	uint32_t n = sizeof(self);
-	uint32_t slot;
+	char ask;
 
 	signal(SIGCHLD, SIG_IGN);	/* no zombies */
 	if (_NSGetExecutablePath(self, &n))
 		_exit(1);
-	while (!take(s, &slot, sizeof(slot))) {
+	while (!take(s, &ask, 1)) {
 		int p[2], fd = -1;
-		char lim[32], sl[16];
+		char lim[32];
 		pid_t pid;
 		posix_spawn_file_actions_t f;
 		posix_spawnattr_t a;
 
 		snprintf(lim, sizeof(lim), "%llu", (unsigned long long)limit);
-		snprintf(sl, sizeof(sl), "%u", slot);
-		char *argv[] = { self, "--renderer", (char *)driver, lim, sl, NULL };
+		char *argv[] = { self, "--renderer", (char *)driver, lim, NULL };
 		if (!socketpair(AF_UNIX, SOCK_STREAM, 0, p)) {
 			for (int i = 0; i < 2; i++) {
 				setsockopt(p[i], SOL_SOCKET, SO_SNDBUF, &(int){ 1 << 20 }, sizeof(int));
@@ -460,11 +459,34 @@ static int take_fd(int s, void *p, size_t n, int *fd)
 	return take(s, (char *)p + r, n - (size_t)r);
 }
 
+/*
+ * A new renderer's socket, or -1. It takes a tenth of a second until one can
+ * draw, most of it Metal's, so there is always one that nobody has asked for
+ * yet: this fetches that, and asks for the next.
+ */
+static int renderer_new(void)
+{
+	for (int tries = 0; tries < 3; tries++) {
+		char ok = 0, c;
+		int fd = -1;
+
+		if (take_fd(spawner, &ok, 1, &fd))
+			die("cannot start renderers");
+		if (fd >= 0)
+			put(spawner, &ok, 1);		/* it has arrived */
+		put(spawner, &ok, 1);
+		if (fd < 0)
+			continue;
+		if (recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT))
+			return fd;
+		close(fd);				/* it died as it waited */
+	}
+	return -1;
+}
+
 static int context_new(uint32_t id, uint32_t init, const char *name, size_t len)
 {
 	struct context *c;
-	uint32_t slot = id;
-	char ok = 0;
 
 	if (!id || id >= MAX_CONTEXTS || contexts[id].here)
 		return -1;
@@ -478,17 +500,14 @@ static int context_new(uint32_t id, uint32_t init, const char *name, size_t len)
 	if ((init & VIRTIO_GPU_CONTEXT_INIT_CAPSET_ID_MASK) != VIRGL_RENDERER_CAPSET_VENUS)
 		return 0;
 	usage[id] = 0;
-	if (put(spawner, &slot, sizeof(slot)) || take_fd(spawner, &ok, 1, &c->fd))
-		die("cannot start renderers");
-	if (c->fd >= 0)
-		put(spawner, &ok, 1);		/* it has arrived */
-	if (!ok || c->fd < 0) {
+	c->fd = renderer_new();
+	if (c->fd < 0) {
 		c->here = 0;
 		return -1;
 	}
 	pthread_create(&c->reader, NULL, reader, c);
 	pthread_mutex_lock(&c->lock);
-	tell(c, R_START, 0, 0, 0, 0, name, len);
+	tell(c, R_START, id, 0, 0, 0, name, len);
 	pthread_mutex_unlock(&c->lock);
 	return 0;
 }
@@ -824,6 +843,7 @@ static void memory(const struct vhost *m, int fd)
 	}
 	close(s[1]);
 	spawner = s[0];
+	put(spawner, "", 1);		/* the first, for renderer_new */
 	const char *why = pid < 0 ? "no process" : sandbox(0);
 	if (why)
 		die(why);
@@ -834,6 +854,7 @@ int device_main(int fd, const char *driver)
 	static struct vhost m;
 	char name[] = "/tmp/linoxs-gpu.XXXXXX";
 
+	signal(SIGPIPE, SIG_IGN);	/* a renderer may end as we write to it */
 	kernel = fd;
 	the_driver = driver;
 	usage_fd = mkstemp(name);

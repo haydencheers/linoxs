@@ -1,11 +1,34 @@
 # 0025: Browsers on the GPU (plan R.12)
 
-Status: **go, 23 Dec 2026: option 2, virtio-gpu, is being built** (see
-*virtio-gpu: feasibility* next). The first design, a vgem render node with a
-Vulkan layer, was approved on 22 Dec 2026 and parked the day after, as it
-cannot work with the Mesa that distributions ship (*Why it stopped*). Its
-trial pieces are kept: `tools/uml-build/linoxs-drm.config` and
-`docs/decisions/0025-vgem-platform.patch`; neither is used.
+Status: **built, 23 Dec 2026, by option 2, virtio-gpu.** How it works:
+[gpu.md](../gpu.md). The first design, a vgem render node with a Vulkan layer,
+was approved on 22 Dec 2026 and parked the day after, as it cannot work with the
+Mesa that distributions ship (*Why it stopped*). Its trial pieces are kept:
+`tools/uml-build/linoxs-drm.config` and `docs/decisions/0025-vgem-platform.patch`;
+neither is used.
+
+## Result
+
+Chromium 156 in Debian 13, with Debian's own Mesa and no flags by the user:
+compositing, rasterization and WebGL "Hardware accelerated", WebGL not read back,
+in `linoxs gui`. VSCodium (Electron) too. Both start without a GPU as well.
+`tools/gpu/browser-test.sh` checks Chromium; figures are in
+[performance.md](../performance.md#chromium): a WebGL scene at 60 frames a second
+in place of 28, scrolling at the same rate for half the CPU time.
+
+What it needed beyond the feasibility below:
+
+- Chromium takes `--use-angle=vulkan`, and Mesa's GBM on Zink. The relay gives it
+  both, and only to programs with Chromium's files.
+- `linux-dmabuf` version 4, whose feedback names the render node.
+- No explicit fences: Chromium and Mesa wait for the GPU themselves.
+
+**What it costs:** a small Vulkan program starts in about 33 ms in place of 27, and
+in about 92 if it follows straight on another. A waiting renderer holds 5 MB.
+
+**What it does not cover:** Firefox (KosmicKrisp has no transform feedback);
+browsers started inside a nested desktop, which draw with the CPU; pictures that
+are not linear.
 
 ## virtio-gpu: feasibility (23 Dec 2026): go
 
@@ -18,16 +41,12 @@ KosmicKrisp from Homebrew.
 | Does UML's virtio transport work on macOS? | Yes. `virtio_uml.c` speaks vhost-user over a socket; with notifications in the socket ("in-band") it needs no eventfd, the one part macOS lacks. The kernel starts the Mac's side itself. | `/dev/dri/renderD128` appears when a parameter of the driver is written, and vulkaninfo names "Virtio-GPU Venus (Apple M4 Pro)" |
 | Can programs map the GPU's memory? | Yes, through *the window*: the file that is the machine's memory gets a tail that belongs to no RAM, mapped once in the VM and in the kernel. GPU memory for Linux is made there, so nothing is ever mapped into the VM later. | `tools/gpu/draw.c`: four scenes, read back by the program, as the CPU draws them (`gpu-test.sh`) |
 | Can GPU memory go to other programs and the Mac's windows? | Yes: a piece of the window as a dma-buf. Its place in the file is all that linoxs-window needs. | `vkcube --wsi wayland`, 300 frames in a window, no copy |
-| Can virglrenderer's Venus run behind it on macOS? | Yes: contexts, blobs, and fences on each timeline, one sandboxed process for each program. Importing a dma-buf needed one hook of ours (written; not yet run). | the same runs; fences end `vkDeviceWaitIdle` and vkcube's presents |
+| Can virglrenderer's Venus run behind it on macOS? | Yes: contexts, blobs, and fences on each timeline, one sandboxed process for each program. Importing a dma-buf needed one hook of ours. | the same runs; fences end `vkDeviceWaitIdle` and vkcube's presents |
 
 What it does not change: the kernel is still a process on macOS, and only
 programs are in the VM. UML's own code changes in one place, `physmem.c` (the
 window); the rest is a feature bit in the virtio-gpu driver and a writable
 parameter in `virtio_uml.c`. How it works: `docs/gpu.md`.
-
-Not yet shown: Chromium itself, GBM, and a dma-buf imported by a second
-program. Likelihood, by judgement: R.12 as a whole about 85%; what is left
-is mostly in what Chromium expects of GBM and of ANGLE on Vulkan.
 
 ## The problem
 

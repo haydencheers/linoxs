@@ -22,7 +22,7 @@ struct msg {
 
 enum {
 	/* To the renderer */
-	R_START = 1,	/* payload: the program's name */
+	R_START = 1,	/* id: its place in FD_USAGE; payload: the program's name */
 	R_SUBMIT,	/* payload: Venus commands */
 	R_FENCE,	/* id: ring, a: number. R_RETIRE when the GPU is there */
 	R_CREATE,	/* id: resource; a: blob id, b: size, c: flags. Back: R_CREATED */
@@ -45,7 +45,7 @@ enum { FD_DEVICE = 3, FD_MEMORY = 4, FD_USAGE = 5 };
 enum { MAX_CONTEXTS = 1024 };	/* FD_USAGE: a uint64_t for each, bytes of its own */
 
 int device_main(int kernel, const char *driver);
-int renderer_main(const char *driver, uint64_t limit, int slot);
+int renderer_main(const char *driver, uint64_t limit);
 
 /* ---- in a renderer ---- */
 

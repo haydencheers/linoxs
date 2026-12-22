@@ -27,16 +27,19 @@ E() { tools/lib/timeout.pl 120 "$X" exec -u root gpu "$@" </dev/null; }
 E sh -c 'command -v chromium && command -v python3 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y mesa-vulkan-drivers chromium python3; }' >"$tmp/apt" 2>&1 || { tail -3 "$tmp/apt"; echo "FAIL  cannot install Chromium"; exit 1; }
 "$X" exec -i -u root gpu sh -c 'cat > /tmp/browser.py' < tools/gpu/browser.py
 
-# CPU seconds of the machine, its linoxs-gpu processes and the windows' program
+# CPU seconds of the machine, its linoxs-gpu processes and the windows' program,
+# a line for each process; used FILE: how much more now than in FILE. By process,
+# as one that ends in between would take away all that it ever used.
 under() { echo "$1"; for c in $(pgrep -P "$1"); do under "$c"; done; }
 spent() { # shellcheck disable=SC2046
-	ps -o time= -p "$(echo $(under "$vm") $(under "$gui") | tr ' ' ,)" | awk -F'[:.]' '{ s += $1 * 60 + $2 + $3 / 100 } END { print s }'; }
+	ps -o pid=,time= -p "$(echo $(under "$vm") $(under "$gui") | tr ' ' ,)" | awk '{ split($2, t, "[:.]"); print $1, t[1] * 60 + t[2] + t[3] / 100 }'; }
+used() { spent | awk 'NR == FNR { was[$1] = $2; next } { s += $2 - was[$1] } END { print s }' "$1" -; }
 # Commands for linoxs-window, one answer a line in the program's output
 tell() { echo "$*" >&8; }
 
 # NAME WHAT FLAGS...: run Chromium, ask it, and leave NAME.json, NAME.WHAT.cpu, NAME.WHAT.png
 run() {
-	local n=$1 what=$2 port=$((9300 + RANDOM % 600)) gui w s c t; shift 2
+	local n=$1 what=$2 port=$((9300 + RANDOM % 600)) gui w s t; shift 2
 	mkfifo "$tmp/$n.fifo"
 	LINOXS_WINDOW_TEST=$tmp/$n.fifo tools/lib/timeout.pl 90 "$X" gui gpu chromium --no-first-run --user-data-dir="/tmp/b.$n" \
 		--window-size=1100,900 --remote-debugging-port=$port "$@" about:blank </dev/null >"$tmp/$n.out" 2>&1 & gui=$!
@@ -46,8 +49,8 @@ run() {
 	tools/lib/timeout.pl 80 "$X" exec gpu python3 /tmp/browser.py $port "$what" </dev/null >"$tmp/$n.json" 2>"$tmp/$n.said" &
 	while read -r w s; do
 		case "$w $s" in
-		@*begin) c=$(spent); t=$(perl -MTime::HiRes=time -e 'print time'); sleep 2; tell shot 0 "$tmp/$n.${w#@}.png";;
-		@*end) perl -MTime::HiRes=time -e 'printf "%.0f\n", 100 * ($ARGV[0] - $ARGV[1]) / (time - $ARGV[2])' "$(spent)" "$c" "$t" >"$tmp/$n.${w#@}.cpu";;
+		@*begin) spent >"$tmp/spent"; t=$(perl -MTime::HiRes=time -e 'print time'); sleep 2; tell shot 0 "$tmp/$n.${w#@}.png";;
+		@*end) perl -MTime::HiRes=time -e 'printf "%.0f\n", 100 * $ARGV[0] / (time - $ARGV[1])' "$(used "$tmp/spent")" "$t" >"$tmp/$n.${w#@}.cpu";;
 		*) echo "$w $s" >>"$tmp/$n.out";;
 		esac
 	done <"$tmp/$n.said"

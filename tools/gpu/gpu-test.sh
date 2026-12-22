@@ -52,13 +52,14 @@ out=$(G /opt/draw/in-linux.sh own)
 check "memory that only the GPU uses: a quarter of the Mac's" "$(grep -c "no more memory for the GPU: it can have a quarter" "$LINOXS_HOME/envs/gpu/log") $(tr '\n' ' ' <<<"$out")" "[1-9]*after own: 0*"
 
 # linoxs-gpu: the device, a child of our machine, and below it a process for
-# each program. End them in the middle, first the program's, then the device.
+# each program, and one that waits for the next (the newest). End them in the
+# middle, first the program's, then the one that waits, then the device.
 vm() { pgrep -f "^$root/build/host/linoxs-vm .*$(cd "$LINOXS_HOME" && pwd -P)/envs/gpu/"; }
 under() { for c in $(pgrep -P "$1"); do ps -o command= -p "$c" | grep -q "/linoxs-gpu --$2 " && echo "$c"; under "$c" "$2"; done; }
 crash() { # RENDERER-OR-DEVICE: leaves $g, its process, and $tmp/crash
 	tools/lib/timeout.pl 60 "$X" gui -u root gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!
 	for _ in $(seq 300); do grep -q READY "$tmp/crash" && break; sleep 0.1; done
-	g=$(under "$(vm)" "$1" | tail -1); d=$(under "$(vm)" device | sed -n 1p)
+	g=$(under "$(vm)" "$1" | sed -n 1p); d=$(under "$(vm)" device | sed -n 1p)
 }
 crash renderer
 for w in "$g" "$d"; do
@@ -77,6 +78,8 @@ done
 wait $p
 check "the driver's process dies: so does its program" "${g:+found }$(grep ended "$tmp/crash")" "found ended: 1"
 check "and the next one draws" "$(grep next "$tmp/crash")" "next: 0"
+out=$(G sh -c 'sleep 1; echo up' &  sleep 0.5; w=$(under "$(vm)" renderer | tail -1); [ -n "$w" ] && kill -9 "$w" && echo killed; wait)
+check "one that waits dies: the next program draws all the same" "$(tr '\n' ' ' <<<"$out")$(G /opt/draw/in-linux.sh name)" "*killed*Venus (Apple M*"
 crash device; kill -9 "$d"; wait $p
 check "the device dies: so does its program" "$(grep ended "$tmp/crash")" "ended: 1"
 check "and the next one has a new device" "$(G /opt/draw/in-linux.sh name)" "*Venus (Apple M*"

@@ -414,6 +414,45 @@ window opens in 457 ms with Vulkan and 303 ms with cairo (median of five).
 Showing such a window's picture cost 0.81 ms of copying a frame, and now none.
 The sandbox of linoxs-gpu made no measurable difference (15 runs each, in turn).
 
+**The tables above are from before the virtio-gpu** (decision 0025), when programs
+reached linoxs-gpu over a socket of Mesa's for tests. The two ways compared, one
+after the other in five rounds, 23 Dec 2026, same machine, otherwise quiet;
+one sample of `draw.c`'s default number of frames a round. Median (least to most):
+
+| | Socket (`ba1e07e`) | virtio-gpu |
+|---|---:|---:|
+| Fractal, ms a frame | 2.05 (1.60 to 2.08) | 1.85 (1.61 to 2.08) |
+| Triangles, ms a frame | 2.27 (2.07 to 6.36) | 2.08 (1.82 to 5.98) |
+| 10,000 calls, ms a frame | 6.42 (6.29 to 7.22) | 6.40 (6.33 to 8.67) |
+| 64 x 64, read each time, ms a frame | 0.47 (0.25 to 0.70) | 0.26 (0.24 to 0.48) |
+| A whole small Vulkan program, ms (25 runs, one straight after another) | 27 (25 to 28) | 92 (34 to 103) |
+| `run --rm alpine:3.21 true`, ms (15 runs) | 273 (233 to 344) | 283 (233 to 348) |
+
+So drawing costs the same within the spread, and so does starting a machine. Do
+not compare the frames with the first table: these are short runs, in which the
+GPU has not reached its full clock. **Starting a Vulkan program became slower**:
+each has a renderer of its own now. One is kept ready, with which it takes about
+33 ms; the 92 are for programs that follow each other faster than the next is
+ready. The kernel file grew from 138.8 to 148.7 MB, with debug information.
+
+### Chromium
+
+Chromium 156 (Debian 13) in `linoxs gui`, a window of 1100 x 900,
+`tools/gpu/browser-test.sh`: median of three runs (least to most), 23 Dec 2026,
+same machine.
+
+| | Frames a second | CPU on the Mac, % of one core |
+|---|---:|---:|
+| A page scrolls, GPU | 58.4 (58.1 to 59.8) | 32 (24 to 32) |
+| A page scrolls, CPU | 59.4 (59.4 to 59.5) | 64 (64 to 84) |
+| A WebGL scene, GPU | 59.7 (59.3 to 59.8) | 34 (28 to 41) |
+| A WebGL scene, CPU (SwiftShader) | 28.1 (17.9 to 30.8) | 640 (500 to 677) |
+
+The screen's 60 a second are the most there can be. The CPU's share is that of
+linoxs-vm, linoxs-gpu and linoxs-window; what macOS itself does to show windows is
+not in it. Without a GPU Chromium has no WebGL unless told to use SwiftShader, as
+here. **For plain scrolling the gain is CPU time, not smoothness.**
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

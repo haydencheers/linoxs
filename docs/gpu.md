@@ -101,8 +101,12 @@ is changed or added.
 | Process | Does | May |
 |---|---|---|
 | `linoxs-gpu --device` | the two queues, the window's pieces, which program has which buffer, fences. Never looks at a drawing command | nothing: no file, no GPU, no network |
-| a second `--device` | starts renderers, and only that, as the first may not | whatever the user may; it takes one number from the first |
+| a second `--device` | starts renderers, and only that, as the first may not | whatever the user may; it takes single bytes from the first |
 | `linoxs-gpu --renderer`, one for each context | runs a program's Vulkan calls (`gpu/virglrenderer`, `gpu/vulkan.c`) | the GPU, the system's files, a shader cache of its own |
+
+**One renderer is always waiting**, for a program that has not come yet: a new
+one takes about a tenth of a second until it can draw. It holds about 5 MB.
+When a program takes it, the next is started.
 
 Why one a program: what a program sends can crash a driver. Then that renderer
 ends, the device answers what it owed, and only that program ends. If the
@@ -166,6 +170,10 @@ descriptors, `poll` and `vkWaitForFences`.
 `LINOXS_GPU_DRIVER=/none linoxs gui ...` draws with the CPU.
 
 ## When something is wrong
+
+After linoxs-gpu's device has ended, `dmesg` has a warning from
+`drm_mm_takedown`: the kernel's driver had buffers left as its device went. It
+is a small leak in that machine and has no other effect that we saw.
 
 - `linoxs exec -u root NAME dmesg`: the kernel's side.
 - The environment's `log` file: linoxs-gpu's messages.

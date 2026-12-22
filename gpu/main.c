@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * linoxs-gpu --renderer DRIVER LIMIT SLOT: the drawing commands of one
+ * linoxs-gpu --renderer DRIVER LIMIT: the drawing commands of one
  * program's Vulkan context, on the Mac's GPU (decisions 0014 and 0025,
  * docs/gpu.md). Started by device.c, which talks to the machine. Descriptors:
  * see gpu.h.
@@ -197,7 +197,7 @@ static void unname_memory(uint32_t resource)
 /* Memory that only the GPU uses is the Mac's, beyond the machine's: for all
  * of the machine's programs together a quarter of what the Mac has */
 static _Atomic uint64_t *usage;
-static int slot;
+static uint32_t slot;
 
 uint64_t gpu_own_limit(void)
 {
@@ -285,6 +285,9 @@ static int job(const struct msg *m, void *p)
 {
 	switch (m->type) {
 	case R_START:
+		if (m->id >= MAX_CONTEXTS)
+			return -1;
+		slot = m->id;
 		return !vkr_renderer_create_context(CONTEXT, VIRGL_RENDERER_CAPSET_VENUS, (uint32_t)m->len, p);
 	case R_SUBMIT:
 		return !vkr_renderer_submit_cmd(CONTEXT, p, (uint32_t)m->len);
@@ -403,7 +406,7 @@ start:
 	return NULL;
 }
 
-int renderer_main(const char *driver, uint64_t most, int which)
+int renderer_main(const char *driver, uint64_t most)
 {
 	static const struct vkr_renderer_callbacks cbs = { logged, retire };
 	const char *why;
@@ -415,9 +418,8 @@ int renderer_main(const char *driver, uint64_t most, int which)
 	signal(SIGPIPE, SIG_IGN);
 	signal(SIGINT, SIG_IGN);
 	limit = most;
-	slot = which;
 	usage = mmap(NULL, MAX_CONTEXTS * 8, PROT_READ | PROT_WRITE, MAP_SHARED, FD_USAGE, 0);
-	if (usage == MAP_FAILED || slot < 0 || slot >= MAX_CONTEXTS)
+	if (usage == MAP_FAILED)
 		return 1;
 	if ((why = vulkan_load(driver)) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &cbs)) {
 		fprintf(stderr, "linoxs-gpu: %s: %s\n", driver, why ? why : "the renderer does not start");
@@ -457,8 +459,8 @@ int main(int argc, char **argv)
 {
 	if (argc == 4 && !strcmp(argv[1], "--device"))
 		return device_main(atoi(argv[2]), argv[3]);
-	if (argc == 5 && !strcmp(argv[1], "--renderer"))
-		return renderer_main(argv[2], strtoull(argv[3], NULL, 10), atoi(argv[4]));
+	if (argc == 4 && !strcmp(argv[1], "--renderer"))
+		return renderer_main(argv[2], strtoull(argv[3], NULL, 10));
 	fprintf(stderr, "linoxs-gpu is started by linoxs-vm\n");
 	return 2;
 }

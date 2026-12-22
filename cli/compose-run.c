@@ -313,6 +313,10 @@ static void plan(struct project *p, struct plan *pl)
 		if (sig && *sig)
 			field(&pl->spec, "stopsignal", xasprintf("%d", signal_number(sig)));
 		field(&pl->spec, "tty", s->tty ? "1" : "0");
+		if (s->stop_grace >= 0)
+			field(&pl->spec, "stopgrace", xasprintf("%lld", s->stop_grace / 1000000));	/* ms */
+		if (s->init)
+			field(&pl->spec, "init", "1");
 		health_spec(&pl->spec, s, img);
 		for (int k = 0; k < s->depends.n; k++)
 			if (k < s->conditions.n && strcmp(s->conditions.v[k], "service_started"))

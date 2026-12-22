@@ -2298,6 +2298,31 @@ void env_start_keep(const char *name, int nopts, char **optv)
 	close(s);
 }
 
+/* A compose project's machine: its services first, each with its own stop
+ * signal and grace and in the file's order backwards, as `compose stop`
+ * does; shutting the machine down alone would give them all SIGTERM at once
+ * and 5 s. Nothing if it is not running or is not one of compose's. */
+static void stop_services(const char *name)
+{
+	if (strncmp(name, "compose-", 8) || is_container(name) || !is_up(name))
+		return;
+	char *self = xasprintf("%s/linoxs", exe_dir());
+	fflush(NULL);
+	pid_t pid = fork();
+	if (pid == 0) {
+		int null = open("/dev/null", O_RDONLY);
+		dup2(null, 0);
+		execl(self, self, "exec", "-i", "-u", "root", name, "/bin/sh", "-c",
+		      "[ ! -x /usr/local/bin/linoxs-compose ] || exec /usr/local/bin/linoxs-compose stop",
+		      (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0)
+		while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+			;
+	free(self);
+}
+
 /* Stop it and wait until its ports are free too. 0; -1: it did not run;
  * 1: it has not stopped. */
 int env_stop_one(const char *name, uint32_t grace, struct ses_stop how)
@@ -2306,6 +2331,7 @@ int env_stop_one(const char *name, uint32_t grace, struct ses_stop how)
 	char c[256];
 	int started, s;
 
+	stop_services(name);
 	stopped_by_hand(name, 1);	/* --restart: not again by itself */
 	s = reach(name, NULL, &started);
 	if (s < 0)

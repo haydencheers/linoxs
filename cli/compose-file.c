@@ -439,6 +439,13 @@ static void read_service(struct service *s, const yaml_node_t *m)
 			}
 		} else if (!strcmp(k, "stop_signal"))
 			s->stop_signal = text(v, what);
+		else if (!strcmp(k, "stop_grace_period")) {
+			s->stop_grace = health_duration(text(v, what));
+			if (s->stop_grace < 0)
+				fail("compose: %s:%lu: %s: want a duration, such as 30s or 1m30s", file_name,
+				     (unsigned long)kn->start_mark.line + 1, what);
+		} else if (!strcmp(k, "init"))
+			s->init = truth(v, what);
 		else if (!strcmp(k, "networks")) {
 			if (is_map(v)) {
 				EACH_PAIR(v, nk, nv) {
@@ -456,9 +463,8 @@ static void read_service(struct service *s, const yaml_node_t *m)
 			EACH_ITEM(v, p)
 				add(&s->profiles, text(p, what));
 		} else if (!strcmp(k, "stdin_open") || !strcmp(k, "expose") || !strcmp(k, "container_name") ||
-			   !strcmp(k, "labels") || !strcmp(k, "init") || !strcmp(k, "logging") || !strcmp(k, "platform") ||
-			   !strcmp(k, "pull_policy") || !strcmp(k, "privileged") || !strcmp(k, "deploy") ||
-			   !strcmp(k, "stop_grace_period")) {
+			   !strcmp(k, "labels") || !strcmp(k, "logging") || !strcmp(k, "platform") ||
+			   !strcmp(k, "pull_policy") || !strcmp(k, "privileged") || !strcmp(k, "deploy")) {
 			/* nothing to do here: a machine's processes have all rights,
 			 * output is kept in a file, and there is no swarm */
 		} else {
@@ -512,6 +518,7 @@ void compose_read(struct project *p, const char *dir, const char *file)
 			bad(k, "more than %d services", MAX_SERVICES);
 		struct service *s = &p->s[p->n++];
 		memset(s, 0, sizeof(*s));
+		s->stop_grace = -1;
 		s->name = text(k, "a service's name");
 		read_service(s, v);
 	}

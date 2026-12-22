@@ -58,6 +58,19 @@ wasteful to have a Linux kernel per container for a stack."
   timeout, start period, start interval and retries count as Docker's
   (defaults 30 s, 30 s, none, 5 s, 3).
   `ps` shows `running (healthy)`.
+- **Stopping** (22 Dec 2026): each service's supervisor sends its
+  `stop_signal` (else the image's, else SIGTERM), waits its
+  `stop_grace_period` (default 10 s), then sends SIGKILL; services stop in
+  the file's order backwards. `linoxs stop compose-PROJECT`, and so
+  `restart` and `rm -f` of the machine, stops the services that way first;
+  only then does the machine shut down, which on its own would give every
+  process SIGTERM at once and 5 s.
+- **PID 1**: a service's program is PID 1 of its PID namespace, as in
+  Docker, so the kernel gives it only the signals it has a handler for: a
+  program with none for SIGTERM (`sleep`, many shell scripts) is stopped
+  only by SIGKILL at the end of its grace. `init: true` keeps the
+  supervisor's own small init as PID 1, which passes signals on to the
+  program and takes in orphans, as Docker's `--init` does.
 - **`up` without `-d`** shows the services' output, each line headed with its
   service, and stops them on Ctrl-C.
 
@@ -73,7 +86,7 @@ M4 Pro, 24 GB, macOS 26.7.3. nginx:alpine, redis:8-alpine and an
 alpine:3.21 `sleep`, 30 s after start, physical footprint of each VM process
 (`linoxs ls`): one machine 192 MiB; three machines (`linoxs run -d` each)
 102 + 122 + 62 = 286 MiB. `up -d` of four services with the machine already
-made: 2 s (`tools/compose/compose-test.py`, 19 checks).
+made: 2 s (`tools/compose/compose-test.py`, 23 checks).
 
 ## Limits
 

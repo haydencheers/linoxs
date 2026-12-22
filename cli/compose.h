@@ -10,7 +10,8 @@
 struct service {
 	const char *name, *image, *workdir, *user, *restart, *hostname, *stop_signal;
 	struct list command, entrypoint;	/* has_*: given, even empty */
-	int has_command, has_entrypoint, tty;
+	int has_command, has_entrypoint, tty, init;
+	long long stop_grace;		/* stop_grace_period in ns, -1 if not given */
 	struct list env, env_files, ports, volumes, tmpfs, depends, hosts, aliases, profiles;
 	struct list conditions;		/* depends_on's, one for each of depends */
 	/* healthcheck: test as docker's Test (CMD, CMD-SHELL, NONE); times in

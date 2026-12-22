@@ -49,7 +49,8 @@
 
 struct svc {
 	char *name, *ip, *disk, *user, *workdir, *hostname, *restart;
-	int stopsignal, tty;
+	int stopsignal, tty, init;
+	long stopgrace;			/* ms: stop signal, then this long, then SIGKILL */
 	char *env[MAXW], *argv[MAXW], *mount_src[64], *mount_dst[64], *tmpfs[16];
 	int nenv, nargv, nmount, mount_ro[64], ntmpfs;
 	char *ports[64];		/* "tcp HOSTPORT CONTAINERPORT" */
@@ -162,6 +163,7 @@ static void read_spec(FILE *f)
 			memset(s, 0, sizeof(*s));
 			s->name = xstrdup(v);
 			s->stopsignal = SIGTERM;
+			s->stopgrace = 10000;		/* docker's */
 			s->restart = "no";
 			s->h_retries = 3;		/* docker's */
 			s->h_interval = s->h_timeout = 30000;
@@ -183,6 +185,8 @@ static void read_spec(FILE *f)
 		else if (!strcmp(k, "restart")) s->restart = xstrdup(v);
 		else if (!strcmp(k, "stopsignal")) s->stopsignal = atoi(v);
 		else if (!strcmp(k, "tty")) s->tty = atoi(v);
+		else if (!strcmp(k, "stopgrace")) s->stopgrace = atol(v);
+		else if (!strcmp(k, "init")) s->init = atoi(v);
 		else if (!strcmp(k, "env") && s->nenv < MAXW - 1) s->env[s->nenv++] = xstrdup(v);
 		else if (!strcmp(k, "arg") && s->nargv < MAXW - 1) s->argv[s->nargv++] = xstrdup(v);
 		else if (!strcmp(k, "mount-src") && s->nmount < 64) s->mount_src[s->nmount] = xstrdup(v);
@@ -367,6 +371,44 @@ static void bind_file(const char *from, const char *root, const char *to)
 }
 
 /* In the child: the service's namespaces, files, user; then its program */
+/* init: true, as docker's --init. PID 1 of a PID namespace gets only the
+ * signals it has a handler for, so a program that has none for SIGTERM would
+ * not stop until killed. Here PID 1 stays ours: it passes every signal on
+ * to the program, takes in orphans, and ends with the program's status. */
+static pid_t init_child;
+static void pass_on(int sig) { if (init_child > 0) kill(init_child, sig); }
+
+static void be_init(void)
+{
+	sigset_t all, old;
+	sigfillset(&all);
+	sigprocmask(SIG_SETMASK, &all, &old);
+	pid_t c = fork();
+	if (c < 0)
+		die("fork: %s", strerror(errno));
+	if (c == 0) {
+		sigprocmask(SIG_SETMASK, &old, NULL);
+		return;		/* the program */
+	}
+	init_child = c;
+	struct sigaction sa = { .sa_handler = pass_on, .sa_flags = SA_RESTART };
+	for (int sig = 1; sig < 32; sig++)
+		if (sig != SIGKILL && sig != SIGSTOP && sig != SIGCHLD)
+			sigaction(sig, &sa, NULL);
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	prctl(PR_SET_NAME, "init");
+	for (;;) {
+		int st;
+		pid_t r = waitpid(-1, &st, 0);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			_exit(1);
+		if (r == c)
+			_exit(WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+	}
+}
+
 static void enter(struct svc *s, char **argv, int is_exec)
 {
 	char *root = path(s->name, "root");
@@ -499,6 +541,8 @@ static void enter(struct svc *s, char **argv, int is_exec)
 	environ = env;
 	if (!argv[0])
 		die("%s: no program (the image has none, nor the compose file)", s->name);
+	if (s->init && !is_exec)
+		be_init();
 	execvp(argv[0], argv);
 	fprintf(stderr, "linoxs-compose: %s: %s: %s\n", s->name, argv[0], strerror(errno));
 	_exit(errno == ENOENT ? 127 : 126);
@@ -663,7 +707,8 @@ static void supervise(struct svc *s)
 				} else {
 					struct timespec now;
 					clock_gettime(CLOCK_MONOTONIC, &now);
-					if (now.tv_sec - asked.tv_sec >= 10) {	/* as docker: 10 s, then SIGKILL */
+					if ((now.tv_sec - asked.tv_sec) * 1000 +
+					    (now.tv_nsec - asked.tv_nsec) / 1000000 >= s->stopgrace) {	/* then SIGKILL, as docker */
 						if (inner > 0)
 							kill(inner, SIGKILL);
 						killed = 1;
@@ -796,7 +841,7 @@ static void stop(struct svc *s)
 	if (!pid)
 		return;
 	kill(pid, SIGTERM);
-	for (int i = 0; i < 1200 && !kill(pid, 0); i++)
+	for (long i = 0; i < (s->stopgrace + 3000) / 10 && !kill(pid, 0); i++)	/* its grace, then a little */
 		usleep(10000);
 }
 

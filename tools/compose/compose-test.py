@@ -7,7 +7,7 @@
 Uses nginx:alpine, redis:8-alpine and alpine:3.21 (docker.io), the machine
 compose-lxtest, and port 18181. Everything is removed at the end.
 """
-import os, shutil, subprocess, sys, tempfile, time, urllib.request
+import os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LINOXS = os.environ.get('LINOXS', ROOT + '/build/host/linoxs')
@@ -98,6 +98,24 @@ services:
       db: {condition: service_healthy}
 volumes:
   shared:
+'''
+
+
+STOP = '''
+services:
+  slow:
+    image: alpine:3.21
+    stop_grace_period: 20s
+    command: ["sh", "-c", "trap 'echo got TERM; sleep 11; echo bye; exit 0' TERM; while :; do sleep 0.2; done"]
+  deaf:
+    image: alpine:3.21
+    stop_grace_period: 2s
+    command: sleep 3600
+  inited:
+    image: alpine:3.21
+    init: true
+    stop_grace_period: 30s
+    command: sleep 3600
 '''
 
 
@@ -216,6 +234,25 @@ services:
     compose('down', '-v')
     reg.terminate()
     subprocess.run([LINOXS, 'rmi', img], capture_output=True)
+
+    # stopping: each service's own grace and signal, also when the machine
+    # itself is stopped; init: true for a PID 1 that has no SIGTERM handler
+    open(D + '/compose.yaml', 'w').write(STOP)
+    r = compose('up', '-d')
+    time.sleep(2)
+    t = time.time()
+    st = subprocess.run([LINOXS, 'stop', 'compose-lxtest'], capture_output=True, text=True, timeout=120)
+    took = time.time() - t
+    log = compose('logs').stdout
+    ps = compose('ps').stdout
+    state = {l.split()[0]: ' '.join(l.split()[1:3]) for l in ps.splitlines()[1:] if l.split()}
+    check('stopping the machine stops its services first (%.0f s)' % took,
+          r.returncode == 0 and st.returncode == 0 and re.search(r'slow +\| got TERM', log), (r.stderr, st.stderr, log))
+    check('stop_grace_period beyond 10 s is waited for', re.search(r'slow +\| bye', log) and state.get('slow') == 'exited (0)',
+          (log, ps))
+    check('a shorter stop_grace_period, then SIGKILL', state.get('deaf') == 'exited (137)' and took < 19, (ps, took))
+    check('init: true passes SIGTERM to a program that has no handler', state.get('inited') == 'exited (143)', ps)
+    compose('down', '-v')
 
     open(D + '/compose.yaml', 'w').write('services:\n  a: {image: alpine:3.21, build: .}\n')
     r = compose('up', '-d')

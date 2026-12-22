@@ -164,22 +164,23 @@ static void change_volumes(const char *name, const struct list *gone, const stru
 
 int container_update(int argc, char **argv)
 {
-	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL, *restart = NULL;
+	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL, *restart = NULL, *size = NULL;
 	struct list vols = { 0 }, gone = { 0 }, vabs = { 0 };
 	int mac = 0, no_mac = 0;
 	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 },
 		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 },
 		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { "restart", 0, 0, &restart, 0 },
-		{ "mac-files", 0, &mac, 0, 0 }, { "no-mac-files", 0, &no_mac, 0, 0 }, { 0 } };
+		{ "mac-files", 0, &mac, 0, 0 }, { "no-mac-files", 0, &no_mac, 0, 0 },
+		{ "size", 0, 0, &size, 0 }, { 0 } };
 	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] [--restart POLICY] "
-			  "[--mac-files | --no-mac-files] NAME...";
+			  "[--mac-files | --no-mac-files] [--size SIZE] NAME...";
 	struct list w = word_options(argc, argv, t, use), found = { 0 };
 
 	if (cpus && (quota || period))
 		fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
 	if (quota || period)
 		cpus = cpus_of(quota, period);
-	if (!w.n || (!mem && !cpus && !vols.n && !gone.n && !restart && !mac && !no_mac))
+	if (!w.n || (!mem && !cpus && !vols.n && !gone.n && !restart && !mac && !no_mac && !size))
 		fail("usage: linoxs %s", use);
 	if (mac && no_mac)
 		fail("--mac-files and --no-mac-files: give one of them");
@@ -196,7 +197,11 @@ int container_update(int argc, char **argv)
 	for (int i = 0; (mac || no_mac) && i < found.n; i++)
 		if (is_container(found.v[i]))
 			fail("%s: --mac-files is for environments; for a container, -v the folders it needs", w.v[i]);
+	if (size)
+		size_option(size, 0);	/* or fail */
 	for (int i = 0; i < w.n; i++) {
+		if (size)		/* first: it can fail */
+			env_grow(found.v[i], size);
 		if (gone.n || vabs.n)
 			change_volumes(found.v[i], &gone, &vabs);
 		/* Of two, the later counts. */

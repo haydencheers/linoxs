@@ -182,6 +182,10 @@ linoxs rm dev                                    # and all in it
 linoxs update -v ~/notes.md:/home/me/notes.md dev
 linoxs update --volume-rm /home/me/notes.md dev
 linoxs update -m 8G --cpus 8 dev                 # from its next start
+
+# A larger disk (16 GB unless create had --size), for one that is stopped.
+# A limit: the Mac's file takes only what is used. It cannot shrink again.
+linoxs update --size 60G dev
 ```
 
 A program in an environment that listens on a TCP port is on the Mac's

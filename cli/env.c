@@ -1943,12 +1943,19 @@ static void on_interrupt(int sig)
 	interrupted = sig;
 }
 
-void prepare_disk(const char *mode, const char *disk)
+/* PROGRAM (NULL-terminated) of the unpack root, with DISK as its /dev/ubda, in
+ * a VM of its own. What it says goes to SAID, or if that is NULL to stderr.
+ * Returns its exit status. */
+static int disk_program(const char *disk, const char *const *program, struct buf *said)
 {
 	char *self = xasprintf("%s/linoxs", exe_dir()), b[4096];
-	int p[2];
+	const char *av[24] = { self, "run", "--no-net", "--no-cwd", "--root",
+		xasprintf("%s/../guest/unpack-root", exe_dir()), "--disk", disk };
+	int p[2], ac = 8;
 	ssize_t n;
 
+	while (*program && ac < 23)
+		av[ac++] = *program++;
 	if (pipe(p))
 		fail("pipe: %s", strerror(errno));
 	pid_t pid = fork();
@@ -1963,9 +1970,7 @@ void prepare_disk(const char *mode, const char *disk)
 		dup2(p[1], 2);
 		close(p[0]);
 		close(p[1]);
-		execl(self, self, "run", "--no-net", "--no-cwd", "--root",
-		      xasprintf("%s/../guest/unpack-root", exe_dir()), "--disk", disk,
-		      "linoxs-unpack", mode, "/dev/ubda", (char *)NULL);
+		execv(self, (char *const *)av);
 		_exit(125);
 	}
 	int status;
@@ -1973,16 +1978,74 @@ void prepare_disk(const char *mode, const char *disk)
 	void (*old)(int) = signal(SIGINT, on_interrupt);
 	close(p[1]);
 	while ((n = read(p[0], b, sizeof(b))) > 0 || (n < 0 && errno == EINTR))
-		if (n > 0)
-			(void)!write(2, b, (size_t)n);
+		if (n > 0) {
+			if (said)
+				put(said, b, (size_t)n);
+			else
+				(void)!write(2, b, (size_t)n);
+		}
 	close(p[0]);
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
 	signal(SIGINT, old);
 	if (interrupted)
 		exit(130);
-	if (status)
+	return WIFEXITED(status) ? WEXITSTATUS(status) : 125;
+}
+
+void prepare_disk(const char *mode, const char *disk)
+{
+	if (disk_program(disk, (const char *const[]){ "linoxs-unpack", mode, "/dev/ubda", NULL }, NULL))
 		fail("preparing the disk failed");
+}
+
+static char *growing;
+
+static void not_grown(void)
+{
+	if (growing)
+		unlink(growing);
+}
+
+/* update --size: a larger disk for NAME, which must be stopped. All is done
+ * to a clone, which takes the disk's place at the end: until then, whatever
+ * happens, the disk is as it was. */
+void env_grow(const char *name, const char *size)
+{
+	int l = env_lock(name), fd, st;
+	char *disk = xasprintf("%s", file_of(name, "disk.ext4")), *left;
+	struct stat was;
+	struct buf said = { 0 };
+	static int once;
+
+	if (stat(disk, &was))
+		fail("%s: %s", disk, strerror(errno));
+	long long want = size_option(size, 0);
+	if (want < was.st_size)
+		fail("%s: its disk is %s, and can only grow", name, size_text(was.st_size));
+	if (nearly_full(&left))
+		fail("%s: %s (%s left)", home(), strerror(ENOSPC), left);
+	char *next = xasprintf("%s.larger", disk);
+	unlink(next);			/* of one that was killed */
+	if (!once++)
+		atexit(not_grown);
+	growing = next;
+	if (clonefile(disk, next, 0) || truncate(next, (off_t)want))
+		fail("%s: %s", next, strerror(errno));
+	/* First what a killed VM left in the journal; 1: put right */
+	st = disk_program(next, (const char *const[]){ "e2fsck", "-f", "-p", "/dev/ubda", NULL }, &said);
+	if (st <= 1)
+		st = disk_program(next, (const char *const[]){ "resize2fs", "/dev/ubda", NULL }, &said);
+	if (st) {
+		(void)!write(2, said.s, said.len);
+		fail("%s: its disk could not be made larger; it is as it was", name);
+	}
+	fd = open(next, O_RDONLY | O_CLOEXEC);
+	if (fd < 0 || fcntl(fd, F_FULLFSYNC) || rename(next, disk))
+		fail("%s: %s; it is as it was", next, strerror(errno));
+	growing = NULL;
+	close(fd);
+	close(l);
 }
 
 static void save(FILE *f, const char *opt, const char *v)

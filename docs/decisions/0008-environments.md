@@ -16,7 +16,8 @@ and is simpler inside: `/` is an ordinary ext4 filesystem. Software that
 refuses to sit on an overlay (dockerd) can use it, and there is no copying
 of whole files on first write. Removing the image does not affect an
 environment made from it. `create` runs a short guest that adds a journal
-(images have none) and, with `--size`, makes the filesystem larger.
+(images have none) and, with `--size`, makes the filesystem larger. Later,
+`linoxs update --size` does: a clone is grown, and takes its place.
 
 **Command syntax.** `linoxs run NAME PROGRAM`. The first word names an
 environment if it has no `/`, there is no `--root` or `--image`, and it

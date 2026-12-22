@@ -85,6 +85,7 @@ static const char *usage_text =
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
 	"              pause, unpause, stats        (linoxs stats shows all that run)\n"
 	"       linoxs update [-m SIZE] [--cpus N] [--restart POLICY] [--[no-]mac-files] NAME...\n"
+	"       linoxs update --size SIZE NAME    a larger disk, for one that is stopped\n"
 	"       linoxs autostart on|off  start those with --restart always or\n"
 	"                                unless-stopped when you log in\n"
 	"       linoxs system df         what takes room on the Mac\n"

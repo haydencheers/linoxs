@@ -38,6 +38,7 @@ t volume env LINOXS_HOME="$S" tools/env/volume-test.sh
 t hostfs env LINOXS_HOME="$S" tools/env/hostfs-test.sh
 t backup env LINOXS_HOME="$S" tools/env/backup-test.sh
 t full env LINOXS_HOME="$S" tools/env/full-test.sh
+t grow env LINOXS_HOME="$S" tools/env/grow-test.sh
 t window env LINOXS_HOME="$S" python3 tools/window/window-test.py
 t desktops env LINOXS_HOME="$S" python3 tools/window/desktop-test.py
 t app env LINOXS_HOME="$S" tools/app/app-test.sh

@@ -39,6 +39,9 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <libproc.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <sys/mman.h>
 #include <poll.h>
 #include <pwd.h>
 #include <signal.h>
@@ -2483,6 +2486,66 @@ int env_info(const char *name, struct ses_info *out)
 	return ok;
 }
 
+/* What NAME's machine takes of the Mac's memory: each page of its memory once,
+ * without those that Linux has given back. Not the process's footprint, which
+ * is what Activity Monitor shows: that counts a page again for each place where
+ * the process has it mapped (the kernel's and the programs'), so it can say 16
+ * GB for a machine of 12 that uses 9. INF is its answer to env_info(). */
+static long long env_memory(const char *name, const struct ses_info *inf)
+{
+	enum { ASK = 65536, SOME = 16 };	/* pages at a time */
+	static int is[ASK];
+	struct ses_frame hello;
+	struct timeval tv = { .tv_sec = 2 };
+	struct rusage_info_v4 ru;
+	struct buf b = { 0 };
+	struct stat st;
+	long long pages = -1;
+	int s = sock(name, 0), fd = -1;
+
+	if (s >= 0) {
+		setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		put_frame(&b, 0, S_MEMORY, 0, NULL, 0);
+		send_all(s, &b);
+		if (recv(s, &hello, sizeof(hello), MSG_WAITALL) == sizeof(hello))
+			fd = receive_fd(s, 0);
+		close(s);
+	}
+	/* Mapped to ask about it; nothing is read */
+	if (fd >= 0 && !fstat(fd, &st) && st.st_size > 0) {
+		mach_vm_size_t page = (mach_vm_size_t)getpagesize(), size = (mach_vm_size_t)st.st_size, at = 0;
+		/* Of a large one, 16 pages in every 128: all of 12 GB took 0.3 s,
+		 * and the Mac app asks every few seconds */
+		mach_vm_size_t part = size > 1ULL << 30 ? 8 : 1;
+		void *m = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+		for (pages = m == MAP_FAILED ? -1 : 0; pages >= 0 && at < size; ) {
+			mach_vm_size_t n = (size - at) / page < ASK ? (size - at) / page : ASK, got = n;
+			if (part > 1 && n > SOME)
+				n = got = SOME;
+			if (!n)
+				break;
+			if (mach_vm_page_range_query(mach_task_self(), (mach_vm_address_t)m + at, n * page,
+						     (mach_vm_address_t)is, &got) || !got) {
+				pages = -1;
+				break;
+			}
+			for (mach_vm_size_t i = 0; i < got; i++)
+				pages += (is[i] & (VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_PAGED_OUT)) &&
+					 !(is[i] & VM_PAGE_QUERY_PAGE_REUSABLE);
+			at += got * part * page;
+		}
+		if (pages > 0)
+			pages *= part;
+		if (m != MAP_FAILED)
+			munmap(m, size);
+	}
+	if (fd >= 0)
+		close(fd);
+	if (pages >= 0)
+		return pages * getpagesize();
+	return proc_pid_rusage(inf->vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) ? 0 : (long long)ru.ri_phys_footprint;
+}
+
 /* For programs (the Mac app): one line of JSON for all */
 static int env_ls_json(void)
 {
@@ -2495,7 +2558,6 @@ static int env_ls_json(void)
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *desk = read_line(file_of(n, "desktop"));
 		struct ses_info inf;
-		struct rusage_info_v4 ru;
 		struct js *e = js_obj();
 		int up = env_info(n, &inf);
 
@@ -2503,8 +2565,7 @@ static int env_ls_json(void)
 		js_set(e, "Image", img ? js_str(img) : js_null());
 		js_set(e, "State", js_str(!up ? "stopped" : is_paused(n) ? "paused" : "running"));
 		js_set(e, "Programs", js_num(up ? inf.programs : 0));
-		js_set(e, "Memory", js_num(up && !proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) ?
-					   (long long)ru.ri_phys_footprint : 0));
+		js_set(e, "Memory", js_num(up ? env_memory(n, &inf) : 0));
 		js_set(e, "Disk", js_num(own_bytes(file_of(n, "disk.ext4"))));
 		struct stat ds;		/* how far it can fill: --size */
 		js_set(e, "DiskSize", js_num(stat(file_of(n, "disk.ext4"), &ds) ? 0 : ds.st_size));
@@ -2540,14 +2601,12 @@ int env_ls(int argc, char **argv)
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *status = "stopped", *mem = "-";
 		struct ses_info inf;
-		struct rusage_info_v4 ru;
 
 		if (env_info(n, &inf)) {
 			status = xasprintf("running, %d program%s", inf.programs, inf.programs == 1 ? "" : "s");
 			if (is_paused(n))
 				status = "paused";
-			if (!proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru))
-				mem = size_text((long long)ru.ri_phys_footprint);
+			mem = size_text(env_memory(n, &inf));
 		}
 		printf("%-20s %-28s %-22s %8s %8s\n", n, img ? img : "?", status, mem,
 		       size_text(own_bytes(file_of(n, "disk.ext4"))));

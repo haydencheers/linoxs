@@ -276,7 +276,9 @@ made to run short of memory.
 macOS marks the pages as free at once and takes them when it needs some. That
 it then takes these first was not tested, as it needs the Mac to run short of
 memory. Note that `footprint` can count the guest's memory more than once,
-because the process maps it more than once.
+because the process maps it more than once. That is its `phys_footprint` line,
+which Activity Monitor shows too; the table's total counts each page once.
+`linoxs ls` counts each once as well, since 23 December 2026.
 
 ## File changes on the Mac
 

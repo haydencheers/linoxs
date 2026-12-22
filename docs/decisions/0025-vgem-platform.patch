@@ -1,0 +1,64 @@
+diff --git a/drivers/gpu/drm/vgem/vgem_drv.c b/drivers/gpu/drm/vgem/vgem_drv.c
+index a9f5c247d..da6d747ca 100644
+--- a/drivers/gpu/drm/vgem/vgem_drv.c
++++ b/drivers/gpu/drm/vgem/vgem_drv.c
+@@ -32,7 +32,7 @@
+ 
+ #include <linux/dma-buf.h>
+ #include <linux/module.h>
+-#include <linux/device/faux.h>
++#include <linux/platform_device.h>
+ #include <linux/shmem_fs.h>
+ #include <linux/vmalloc.h>
+ 
+@@ -52,7 +52,12 @@
+ 
+ static struct vgem_device {
+ 	struct drm_device drm;
+-	struct faux_device *faux_dev;
++	/*
++	 * linoxs: a platform device, as before Linux 6.14, not a faux one:
++	 * libdrm (drmGetDevice2) knows no faux bus, and Mesa's Zink and
++	 * Chromium find a render node only through it.
++	 */
++	struct platform_device *faux_dev;
+ } *vgem_device;
+ 
+ static int vgem_open(struct drm_device *dev, struct drm_file *file)
+@@ -127,11 +132,11 @@ static const struct drm_driver vgem_driver = {
+ static int __init vgem_init(void)
+ {
+ 	int ret;
+-	struct faux_device *fdev;
++	struct platform_device *fdev;
+ 
+-	fdev = faux_device_create("vgem", NULL, NULL);
+-	if (!fdev)
+-		return -ENODEV;
++	fdev = platform_device_register_simple("vgem", -1, NULL, 0);
++	if (IS_ERR(fdev))
++		return PTR_ERR(fdev);
+ 
+ 	if (!devres_open_group(&fdev->dev, NULL, GFP_KERNEL)) {
+ 		ret = -ENOMEM;
+@@ -159,17 +164,17 @@ static int __init vgem_init(void)
+ out_devres:
+ 	devres_release_group(&fdev->dev, NULL);
+ out_unregister:
+-	faux_device_destroy(fdev);
++	platform_device_unregister(fdev);
+ 	return ret;
+ }
+ 
+ static void __exit vgem_exit(void)
+ {
+-	struct faux_device *fdev = vgem_device->faux_dev;
++	struct platform_device *fdev = vgem_device->faux_dev;
+ 
+ 	drm_dev_unregister(&vgem_device->drm);
+ 	devres_release_group(&fdev->dev, NULL);
+-	faux_device_destroy(fdev);
++	platform_device_unregister(fdev);
+ }
+ 
+ module_init(vgem_init);

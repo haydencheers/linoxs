@@ -471,6 +471,7 @@ static void auto_answers(const char *name)
 static void keeper(const char *name, int listener, const struct opts *o, struct buf *cmd)
 {
 	int to[2], from[2], mem[2], memory = -1, big = SES_WINDOW, ctl[2] = { -1, -1 };
+	int grant[2] = { -1, -1 };
 	struct buf in = { 0 }, out = { 0 };
 
 	signal(SIGPIPE, SIG_IGN);
@@ -497,11 +498,16 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 		puts_(cmd, " LINOXS_PORTS=1");
 	}
 	unlink(file_of(name, "ports-auto"));
+	/* folders given while it runs (S_GRANT): only linoxs-vm reads these */
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, grant))
+		fail("socketpair: %s", strerror(errno));
+	fcntl(grant[0], F_SETFD, FD_CLOEXEC);
 	pid_t vm = fork();
 	if (vm < 0)
 		fail("fork: %s", strerror(errno));
 	if (vm == 0) {
 		setenv("LINOXS_MEM_TO", xasprintf("%d", mem[1]), 1);
+		setenv("LINOXS_GRANT_FD", xasprintf("%d", grant[1]), 1);
 		if (ctl[1] >= 0)
 			setenv("LINOXS_NET_CTL", xasprintf("%d", ctl[1]), 1);
 		signal(SIGPIPE, SIG_DFL);
@@ -513,6 +519,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 	close(to[1]);
 	close(from[1]);
 	close(mem[1]);
+	close(grant[1]);
 	if (ctl[1] >= 0) {
 		close(ctl[1]);
 		auto_ctl = ctl[0];
@@ -789,6 +796,20 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 					flush_some(c->fd, &c->out);
 					pass_fd(c->fd, memory);
 					break;
+				case S_GRANT: {
+					/* linoxs-vm answers at once: it only notes the path */
+					char line[PATH_MAX + 8], got[4] = "";
+					int ok = f.len > 4 && f.len < PATH_MAX && !stopping && ready;
+					if (ok) {
+						snprintf(line, sizeof(line), "+%.*s\n", (int)f.len, (const char *)p);
+						struct pollfd w = { .fd = grant[0], .events = POLLIN };
+						ok = write(grant[0], line, strlen(line)) == (ssize_t)strlen(line) &&
+						     poll(&w, 1, 5000) > 0 && read(grant[0], got, 3) == 3 &&
+						     !memcmp(got, "ok\n", 3);
+					}
+					put_frame(&c->out, 0, S_GRANT, (uint32_t)ok, NULL, 0);
+					break;
+				}
 				case S_INFO: {
 					struct ses_info inf = { vm, programs - health_running(), keep };
 					put_frame(&c->out, 0, S_INFO, 0, &inf, sizeof(inf));

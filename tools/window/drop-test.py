@@ -128,7 +128,7 @@ def setup():
         r = linoxs('create', NAME, '--image', 'debian:13', '--size', '16G', '-v', SHARE + ':/shared')
         r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
                                    'install -y -qq --no-install-recommends thunar mousepad dbus adwaita-icon-theme '
-                                   'librsvg2-common shared-mime-info fonts-dejavu-core && useradd -m -s /bin/bash user').returncode
+                                   'librsvg2-common shared-mime-info fonts-dejavu-core && useradd -m -s /bin/bash -u %d user' % os.getuid()).returncode
         if r:
             sys.exit('cannot make the environment')
     linoxs('start', NAME)
@@ -155,20 +155,42 @@ def main():
     check("Mousepad's app opens text files, for the Dock and Open With", 'public.plain-text' in types and
           info.get('LinoxsOpen') == ['mousepad', '%U'], (types, info.get('LinoxsOpen')))
 
-    # A Mac file in no shared folder: copied into ~/Dropped, then opened
-    # (test commands split at spaces: a name without one)
-    mac = tmp + '/from-mac.txt'
+    # A Mac file in no shared folder: its folder is shared now, at the same
+    # path (decision 0023), and the file opened there; what Linux writes is
+    # in the Mac's file (test commands split at spaces: a name without one)
+    mac = os.path.realpath(tmp) + '/from-mac.txt'
     open(mac, 'w').write('written on the Mac\n')
+    other = os.path.realpath(tmp) + '-not-shared'
+    os.makedirs(other, exist_ok=True)
     g.do('files mac-board ' + mac)
     over, dropped = g.drop('mac-board')
     a = g.until('from-mac')
-    got = sh('stat -c %U /home/user/Dropped/from-mac.txt; cat /home/user/Dropped/from-mac.txt')
-    check('a Mac file dropped on Mousepad is copied into ~/Dropped, as the user, and opened',
-          dropped == '1' and 'from-mac' in a and got == 'user\nwritten on the Mac', (over, dropped, a, got))
-    over, dropped = g.drop('mac-board')
-    g.until('from-mac \\(2\\)')
+    got = sh('cat ' + mac)
+    check('a Mac file dropped on Mousepad is opened where it is, its folder shared at the same path',
+          dropped == '1' and 'from-mac' in a and got == 'written on the Mac', (over, dropped, a, got))
+    open(other + '/secret.txt', 'w').write('secret\n')
+    got = sh('mkdir -p /m && LIBMOUNT_FORCE_MOUNT2=always mount -t hostfs none /m -o %s; echo rc=$?; ls /m' % other)
+    check('a Mac folder that was not given is refused, also to root in the machine',
+          'rc=0' not in got and 'secret' not in got, got)
+    os.remove(other + '/secret.txt')
+    os.rmdir(other)
+
+    # Where sharing would give too much (the file is right in /tmp, or the
+    # home folder): copied into ~/Dropped, as the user, then opened
+    loose = '/private/tmp/linoxs-drop-test-%d.txt' % os.getpid()
+    open(loose, 'w').write('written on the Mac\n')
+    base = os.path.basename(loose)[:-4]
+    g.do('files loose-board ' + loose)
+    over, dropped = g.drop('loose-board')
+    a = g.until(base)
+    got = sh('stat -c %%U /home/user/Dropped/%s.txt; cat /home/user/Dropped/%s.txt' % (base, base))
+    check('a Mac file right in /tmp is copied into ~/Dropped instead, as the user, and opened',
+          dropped == '1' and base in a and got == 'user\nwritten on the Mac', (over, dropped, a, got))
+    over, dropped = g.drop('loose-board')
+    g.until(base + ' \\(2\\)')
     got = sh('ls /home/user/Dropped')
-    check('again: under another name, nothing written over', got.split('\n') == ['from-mac (2).txt', 'from-mac.txt'], got)
+    check('again: under another name, nothing written over', got.split('\n') == [base + ' (2).txt', base + '.txt'], got)
+    os.remove(loose)
 
     # In a shared folder: the same file, under its path in the machine
     shared = SHARE + '/shared.txt'
@@ -179,6 +201,11 @@ def main():
     check('a file in a shared folder is opened where it is, not copied', 'shared.txt' in a and
           'shared.txt' not in sh('ls /home/user/Dropped'), (dropped, a))
     g.close()
+    # (with Mousepad gone: it would ask whether to load the changed file)
+    sh('pkill -x mousepad')
+    got = sh("su user -c 'echo saved >%s.new && mv %s.new %s'; stat -c %%U %s" % (mac, mac, mac, mac))
+    check('what Linux saves there, as a new file renamed over it, is in the Mac file, as the user',
+          open(mac).read() == 'saved\n' and got == 'user', (open(mac).read(), got))
 
     # A Linux drag that leaves its program's windows: what the Mac's drag has
     t = Gui('thunar', '/home/user/demo')

@@ -25,6 +25,13 @@ extern const struct linoxs_downcalls linoxs_downcalls;
 #define LINUX_ENOMEM	12
 #define LINUX_EINVAL	22
 #define LINUX_ENOSYS	38
+#define LINUX_EROFS	30
+#define LINUX_ENAMETOOLONG	36
+
+/* grant.c: the Mac paths hostfs may reach (decision 0023) */
+void hostfs_grants(int argc, char **argv);
+int hostfs_allow(const char *path, int write, char *out, int *root_out);
+int hostfs_reach(const char *path, int write, char *out, int *dfd, const char **name);
 
 /* signal.c: signal numbers cross the boundary as Linux values. */
 int linoxs_sig_to_darwin(int linux_sig);	/* 0 if Darwin has none */

@@ -14,6 +14,8 @@
  *   diff                           what differs from the image, whose layers
  *                                  come as tar streams one after another
  *   top SECONDS                    the processes; SECONDS: the Mac's time zone
+ *   share DIR MODE                 the Mac's folder DIR at DIR, MODE rw or ro
+ *                                  (linoxs share; linoxs-vm has been told)
  *
  * tar: ustar with pax headers where those do not do, which is what the Mac's
  * tar reads and writes.
@@ -31,6 +33,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/mount.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -1091,6 +1094,34 @@ static int stats(int once)
 	}
 }
 
+/* hostfs's magic: DIR is one already, or is in one shown at its own path */
+#define HOSTFS_MAGIC 0x00c0ffee
+
+static int share(const char *dir, int ro)
+{
+	struct statfs fs;
+	char *p = strdup(dir);
+
+	if (*dir != '/' || !p)
+		no("share: %s: not an absolute path", dir);
+	if (!statfs(dir, &fs) && fs.f_type == HOSTFS_MAGIC)
+		return 0;
+	for (char *s = p + 1; ; s++) {		/* its folders, as mkdir -p */
+		char c = *s;
+		if (c != '/' && c)
+			continue;
+		*s = 0;
+		if (mkdir(p, 0755) && errno != EEXIST)
+			no("share: %s: %s", p, strerror(errno));
+		*s = c;
+		if (!c)
+			break;
+	}
+	if (mount("none", dir, "hostfs", ro ? MS_RDONLY : 0, dir))
+		no("share: %s: %s", dir, strerror(errno));
+	return 0;
+}
+
 void own_program(char **argv)
 {
 	int n = 0;
@@ -1116,6 +1147,8 @@ void own_program(char **argv)
 		exit(diff());
 	if (n == 2 && !strcmp(argv[0], "top"))
 		exit(top(atol(argv[1])));
+	if (n == 3 && !strcmp(argv[0], "share"))
+		exit(share(argv[1], !strcmp(argv[2], "ro")));
 	if (n == 2 && !strcmp(argv[0], "stats"))
 		exit(stats(argv[1][0] == '1'));
 	no("%s: this environment was started by another version of linoxs", n ? argv[0] : "");

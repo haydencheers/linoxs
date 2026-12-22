@@ -32,6 +32,7 @@ t compose-machine env LINOXS_HOME="$S" python3 tools/compose/compose-test.py
 t images env LINOXS_HOME="$S" tools/m6/doc-commands.sh
 t image-words env LINOXS_HOME="$S" tools/m6/image-words-test.sh
 t volume env LINOXS_HOME="$S" tools/env/volume-test.sh
+t hostfs env LINOXS_HOME="$S" tools/env/hostfs-test.sh
 t backup env LINOXS_HOME="$S" tools/env/backup-test.sh
 t full env LINOXS_HOME="$S" tools/env/full-test.sh
 t window env LINOXS_HOME="$S" python3 tools/window/window-test.py

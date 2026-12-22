@@ -4,9 +4,13 @@
  * the Dock or the Finder (decision 0013, "Drags and files").
  *
  * A Mac file in a folder that the environment shares (-v) is there already,
- * under another path. Any other is copied into ~/Dropped first, with linoxs
- * cp: the relay picks names that are free there (W_DROP), as the program's
- * user. The other way, a Linux file that is in no shared folder is a file
+ * under another path. For any other, its folder (a folder: itself) is shared
+ * with the machine from then on, at the same path, with linoxs share
+ * (decision 0023): what a program saves, also as a new file renamed over the
+ * old, is in the Mac's file. Only where that would give it too much, the
+ * whole disk, home folder or /Users, or if linoxs share cannot, is the file
+ * copied into ~/Dropped instead, with linoxs cp: the relay picks names that
+ * are free there (W_DROP), as the program's user. The other way, a Linux file that is in no shared folder is a file
  * promise, which the Finder has written by linoxs cp when it is dropped.
  *
  * A Linux drag (mac.m) is the Mac's own drag, so that it can end in any
@@ -25,6 +29,17 @@ NSPasteboardType const linoxs_drag_type = @"org.linoxs.drag";
 
 /* ---- the environment's shared folders ---- */
 
+/* PATH as realpath(3) gives it, as linoxs does: stringByResolvingSymlinksInPath
+ * makes /private/var/x /var/x, which is not where the machine has it */
+static NSString *real(NSString *path)
+{
+	char buf[PATH_MAX];
+
+	if (realpath(path.fileSystemRepresentation, buf))
+		return [NSFileManager.defaultManager stringWithFileSystemRepresentation:buf length:strlen(buf)];
+	return path.stringByStandardizingPath;
+}
+
 /* [Mac's path, Linux's path] of each -v */
 static NSArray<NSArray<NSString *> *> *shares(void)
 {
@@ -41,7 +56,7 @@ static NSArray<NSArray<NSString *> *> *shares(void)
 		NSArray<NSString *> *v = [lines[i + 1] componentsSeparatedByString:@":"];
 		if (![lines[i] isEqual:@"-v"] || v.count < 2 || ![v[0] hasPrefix:@"/"] || ![v[1] hasPrefix:@"/"])
 			continue;
-		[a addObject:@[ v[0].stringByResolvingSymlinksInPath.stringByStandardizingPath, v[1].stringByStandardizingPath ]];
+		[a addObject:@[ real(v[0]), v[1].stringByStandardizingPath ]];
 	}
 	return all = a;
 }
@@ -57,11 +72,24 @@ static NSString *under(NSString *path, NSString *from, NSString *to)
 	return [[to isEqual:@"/"] ? @"" : to stringByAppendingString:[path substringFromIndex:from.length]];
 }
 
+/* Folders given with linoxs share, at the same path; any thread */
+static NSMutableArray<NSString *> *granted;
+
+static NSArray<NSArray<NSString *> *> *all_shares(void)
+{
+	NSMutableArray *a = [shares() mutableCopy];
+	@synchronized(NSApp) {
+		for (NSString *g in granted)
+			[a addObject:@[ g, g ]];
+	}
+	return a;
+}
+
 /* Where a Mac file is in the machine, if it is in a shared folder */
 NSString *linux_path_for(NSString *mac)
 {
-	mac = mac.stringByResolvingSymlinksInPath.stringByStandardizingPath;
-	for (NSArray<NSString *> *s in shares()) {
+	mac = real(mac);
+	for (NSArray<NSString *> *s in all_shares()) {
 		NSString *p = under(mac, s[0], s[1]);
 		if (p)
 			return p;
@@ -71,7 +99,7 @@ NSString *linux_path_for(NSString *mac)
 
 NSString *mac_path_for(NSString *linux)
 {
-	for (NSArray<NSString *> *s in shares()) {
+	for (NSArray<NSString *> *s in all_shares()) {
 		NSString *p = under(linux.stringByStandardizingPath, s[1], s[0]);
 		if (p)
 			return p;
@@ -145,11 +173,64 @@ void drop_reply(uint32_t ident, const char *p, size_t len)
 		then(a);
 }
 
+static void copy_in(NSArray<NSURL *> *files, void (^done)(NSArray<NSString *> *));
+static void bring_in_how(NSArray<NSURL *> *files, BOOL share, void (^done)(NSArray<NSString *> *));
+
+/* The folder to share for a Mac file, if that is not too much */
+static NSString *folder_for(NSURL *u)
+{
+	NSNumber *dir = nil;
+	NSString *p = real(u.path);
+	NSString *home = real(NSHomeDirectory());
+
+	[u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+	if (!dir.boolValue)
+		p = p.stringByDeletingLastPathComponent;
+	if (p.pathComponents.count < 3 || [p isEqual:home] || [p isEqual:home.stringByDeletingLastPathComponent] ||
+	    [p.stringByDeletingLastPathComponent isEqual:@"/Volumes"] ||
+	    [p isEqual:@"/private/tmp"] || [p isEqual:@"/private/var"])
+		return nil;	/* "/", "/Users", "/Volumes/X" and the like */
+	return p;
+}
+
 /*
- * Where the Mac's FILES are in the machine: in a shared folder, or copied into
- * ~/Dropped. DONE has the paths of those that are, on the main thread.
+ * Where the Mac's FILES are in the machine: in a shared folder, one shared
+ * now, or copied into ~/Dropped. DONE has the paths of those that are, on
+ * the main thread.
  */
 void bring_in(NSArray<NSURL *> *files, void (^done)(NSArray<NSString *> *))
+{
+	bring_in_how(files, YES, done);
+}
+
+/* SHARE: NO for files that are only for now (another program's promise) */
+static void bring_in_how(NSArray<NSURL *> *files, BOOL share, void (^done)(NSArray<NSString *> *))
+{
+	NSMutableOrderedSet<NSString *> *want = [NSMutableOrderedSet new];
+
+	for (NSURL *u in files) {
+		NSString *f = share && u.isFileURL && !linux_path_for(u.path) ? folder_for(u) : nil;
+		if (f)
+			[want addObject:f];
+	}
+	if (!want.count) {
+		copy_in(files, done);
+		return;
+	}
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		for (NSString *f in want)
+			if (!run_linoxs(@[ @"share", env_name(), f ], nil))
+				@synchronized(NSApp) {
+					if (!granted)
+						granted = [NSMutableArray new];
+					[granted addObject:f];
+				}
+		dispatch_async(dispatch_get_main_queue(), ^{ copy_in(files, done); });
+	});
+}
+
+/* The rest: copied */
+static void copy_in(NSArray<NSURL *> *files, void (^done)(NSArray<NSString *> *))
 {
 	static uint32_t next;
 	NSMutableArray *paths = [NSMutableArray new];
@@ -564,7 +645,7 @@ static void write_pipe(NSData *d, uint32_t pipe)
 		if (ended)
 			return;
 		ended = YES;
-		bring_in(got, ^(NSArray<NSString *> *paths) {
+		bring_in_how(got, NO, ^(NSArray<NSString *> *paths) {
 			[self filesAre:paths];
 			[NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
 		});

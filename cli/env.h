@@ -57,6 +57,7 @@ void wait_end(int l);
 void ports_of(const char *name, struct list *guest, struct list *host);
 int container_cp(int argc, char **argv);	/* cp.c */
 int container_top(int argc, char **argv);
+int container_share(int argc, char **argv);
 int own_run(const char *name, int argc, char **argv, int input, int start);
 int container_stats(int argc, char **argv);	/* stats.c */
 void env_names(struct list *l);

@@ -218,9 +218,21 @@ Xwayland.
 
 Drags work between Linux programs, and between them and the Mac. A file
 dropped on a Linux window, on a Linux app's Dock icon, or opened with the
-Finder's Open With is opened where it is if it is in a folder the environment
-shares (`-v`); otherwise a copy goes into `~/Dropped` in the environment. A
-Linux file dragged to the Finder is copied there.
+Finder's Open With is opened where it is, at the same path as on the Mac: its
+folder is shared with the environment until it stops (`linoxs share`), so
+what you save is in the Mac's file. Only a file right in your home folder, in
+`/` or `/private/tmp`, goes in as a copy, into `~/Dropped`. A Linux file
+dragged to the Finder is copied there.
+
+A folder can be shared with a running machine by hand too:
+
+```sh
+linoxs share dev ~/Projects/site      # there as /Users/you/Projects/site
+linoxs share --ro dev ~/Pictures
+```
+
+A machine reaches only the Mac folders it was given (`-v`, `--root`,
+`linoxs share`), also as root in it.
 
 ```sh
 linoxs run -u root dev apt-get install -y thunar mousepad gimp

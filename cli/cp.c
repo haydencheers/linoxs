@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <poll.h>
 #include <dirent.h>
 #include <signal.h>
 #include <stdio.h>
@@ -406,4 +407,46 @@ int container_diff(int argc, char **argv)
 	while (waitpid(feed, &st, 0) < 0 && errno == EINTR)
 		;
 	return status ? status : !WIFEXITED(st) || WEXITSTATUS(st);
+}
+
+/*
+ * linoxs share [--ro] NAME DIR: a Mac folder in a running machine, at the
+ * same path as on the Mac, until it stops (decision 0023). Files opened
+ * from the Dock and the Finder come in this way, so that what a program
+ * saves is in the Mac's file.
+ */
+int container_share(int argc, char **argv)
+{
+	int ro = argc > 0 && !strcmp(argv[0], "--ro");
+
+	argc -= ro, argv += ro;
+	if (argc != 2 || *argv[0] == '-')
+		fail("usage: linoxs share [--ro] NAME DIR");
+	const char *name = must_find(argv[0]);
+	char *dir = realpath(argv[1], NULL);
+	struct stat st;
+	if (!dir || stat(dir, &st))
+		fail("%s: %s", argv[1], strerror(errno));
+	if (!S_ISDIR(st.st_mode))
+		fail("%s: not a folder", argv[1]);
+	if (!is_up(name))
+		fail("%s is not running", name);
+
+	int started, s = reach(name, NULL, &started);
+	if (s < 0)
+		fail("%s is not running", name);
+	struct buf b = { 0 };
+	char *what = xasprintf("%s %s", ro ? "ro" : "rw", dir);
+	put_frame(&b, 0, S_GRANT, 0, what, strlen(what));
+	send_all(s, &b);
+	struct ses_frame f;
+	struct pollfd w = { .fd = s, .events = POLLIN };
+	int ok = poll(&w, 1, 10000) > 0 && recv(s, &f, sizeof(f), MSG_WAITALL) == sizeof(f) &&
+		 f.type == S_GRANT && f.arg == 1;
+	close(s);
+	if (!ok)
+		fail("%s: cannot share it with %s (an older linoxs started it? linoxs stop %s, then try again)",
+		     dir, name, name);
+	char *v[] = { "share", dir, ro ? "ro" : "rw" };
+	return own_run(name, 3, v, 0, 0);
 }

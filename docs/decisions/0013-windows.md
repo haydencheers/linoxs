@@ -160,12 +160,15 @@ Linux drag becomes the Mac's own drag, and every Linux window takes drops
   pointer gets a Wayland drag offer. From a program of the same environment
   it is what that program gave, so Thunar's file reaches Mousepad as
   `/home/user/demo/licence.txt` and moves between two Thunars stay moves. From
-  the Mac (or another environment) it is a copy: a file in a shared folder
-  under its path in the machine; any other is copied into `~/Dropped` with
-  `linoxs cp`, as the program's user. The relay picks free names there and
-  makes them empty first (`W_DROP`), so that two `notes.txt` become `notes.txt`
-  and `notes (2).txt`. Promised files (from Mail, Photos, another
-  environment) are kept in a temporary folder first.
+  the Mac (or another environment): a file in a shared folder under its path
+  in the machine; any other has its folder shared with `linoxs share`, at the
+  same path, and is opened there, so what the program saves is in the Mac's
+  file (decision 0023). Only where that would share too much (`/`, the home
+  folder, a disk's top, `/private/tmp`), and for promised files, is it copied
+  into `~/Dropped` with `linoxs cp`, as the program's user. The relay picks
+  free names there and makes them empty first (`W_DROP`), so that two
+  `notes.txt` become `notes.txt` and `notes (2).txt`. Promised files (from
+  Mail, Photos, another environment) are kept in a temporary folder first.
 - A drag within one program without data (moving a tab) stays as before.
 
 **Dock and Open With.** Each app's `Info.plist` lists the Mac's types for its
@@ -306,8 +309,8 @@ Pro with macOS 26.7.3, environment running, files read before.
   that know nothing of scaling (xclock, xeyes) are sharp but half as large on a
   Retina screen.
 - No input methods (Chinese, Japanese), no touch, no sound. A file dropped
-  from the Mac that is in no shared folder is a copy in `~/Dropped`: changes
-  stay there. A window
+  from the Mac right in the home folder, `/`, `/private/tmp` or a disk's top
+  is a copy in `~/Dropped`: changes stay there. A window
   cannot be wider or higher than 16384 pixels (Metal's limit).
 - linoxs-window can read all of its machine's memory. It is ours and runs as
   the owner, as the machine itself does.

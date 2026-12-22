@@ -43,6 +43,7 @@ A row covers all options of its command, unless a section below lists them.
 | `stats` | differs | Below. Environments too. CPU is what its whole machine takes from the Mac, with its kernel; memory is what is not available inside (about 50 MB with nothing running), of all that machine has. `--format` takes only fields |
 | `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
+| `share` | linoxs's own | `share [--ro] NAME DIR`: a Mac folder in a running machine, at the same path, until it stops. Files opened from the Dock or with Open With come in this way (decision 0023) |
 | `rename` | differs | Only while it is stopped |
 | `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. Environments too. Also `-v` and `--volume-rm GUEST`, linoxs's own: shared folders, files and volumes added or taken away |
 | `export` | same | Environments too. `/etc/hosts` and `/etc/resolv.conf` have what linoxs wrote there; docker's are empty. What is stopped is started for it without its program, as for `cp` |
@@ -128,7 +129,7 @@ A row covers all options of its command, unless a section below lists them.
 | `--oom-kill-disable`, `--oom-score-adj` | no | |
 | `--pids-limit` | same | |
 | `--platform` | same | `linux/arm64` only; others are refused |
-| `--privileged` | differs | Ignored: always so, within the run's own machine |
+| `--privileged` | differs | Ignored: always so, within the run's own machine, which reaches only the Mac folders it was given (decision 0023) |
 | `--publish` | same | |
 | `--publish-all` | differs | `-P`. TCP only: a UDP port needs `-p`, with the port on the Mac |
 | `--pull` | differs | `missing`; others are refused |

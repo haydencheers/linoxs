@@ -71,6 +71,9 @@ enum {
 	S_PORT,		/* init -> keeper, id 0: a TCP port is listened on (arg:
 			 * the port | 1 << 16) or not any more (arg: the port),
 			 * for the Mac's localhost (ports.c, plan R.2) */
+	S_GRANT,	/* client -> keeper: hostfs may reach a Mac folder from now
+			 * on (decision 0023). Payload: "rw " or "ro ", the path
+			 * as realpath() gives it. Answered S_GRANT, arg 1: done */
 };
 
 #define SES_TTY		1	/* stdin and stdout are a terminal */

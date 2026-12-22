@@ -77,6 +77,8 @@ static const char *usage_text =
 	"       linoxs exec [-it] [-d] [-e, -u, -w] NAME PROGRAM [ARGS...]\n"
 	"       linoxs cp NAME:PATH PATH, or PATH NAME:PATH    copy files out of it, or\n"
 	"                                into it; also if it is stopped\n"
+	"       linoxs share [--ro] NAME DIR    a Mac folder in it, at the same path, until\n"
+	"                                it stops (one that runs)\n"
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
 	"              pause, unpause, stats        (linoxs stats shows all that run)\n"

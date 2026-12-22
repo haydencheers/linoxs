@@ -149,6 +149,9 @@ int main(int argc, char **argv)
 			kargv[kargc++] = argv[i];
 	}
 
+	/* Before the kernel runs: what hostfs may reach (grant.c) */
+	hostfs_grants(kargc, kargv);
+
 	/* This thread runs the kernel: it is CPU 0. */
 	linoxs_smp_init();
 

@@ -59,17 +59,53 @@ static void stat_to_hostfs(const struct stat *st, struct hostfs_stat *p)
 
 #define OWNER "dev.linoxs.owner"	/* "UID:GID" */
 
+/*
+ * Every path is one the machine was given (grant.c), and is used with calls
+ * that refuse a symbolic link anywhere in it: ALLOW declares P, the path to
+ * use, or returns why not. REACH, for the few calls with no such flag,
+ * declares DFD, its folder opened so, and NAME, its last part (DFD must be
+ * closed).
+ */
+#define ALLOW(path, write, p)							\
+	char p[PATH_MAX];							\
+	do {									\
+		int e_ = hostfs_allow(path, write, p, NULL);			\
+		if (e_)								\
+			return e_;						\
+	} while (0)
+#define REACH(path, write, dfd, name)						\
+	char name##_buf[PATH_MAX];						\
+	int dfd;								\
+	const char *name;							\
+	do {									\
+		int e_ = hostfs_reach(path, write, name##_buf, &dfd, &name);	\
+		if (e_)								\
+			return e_;						\
+	} while (0)
+
+#define NO_LINKS AT_SYMLINK_NOFOLLOW_ANY
+
+/* P itself, also if it is a link, for its extended attributes */
+static int open_self(const char *p)
+{
+	return open(p, O_RDONLY | O_SYMLINK | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
+}
+
 /* The owner that Linux shall see, if it is not macOS's */
-static void owner(const char *path, int fd, struct stat *st)
+static void owner(const char *p, int fd, struct stat *st)
 {
 	char b[32];
 	unsigned int u, g;
 	ssize_t n;
+	int own = -1;
 
 	if (!(st->st_flags & UF_NODUMP))
 		return;
-	n = fd >= 0 ? fgetxattr(fd, OWNER, b, sizeof(b) - 1, 0, 0) :
-		getxattr(path, OWNER, b, sizeof(b) - 1, 0, XATTR_NOFOLLOW);
+	if (fd < 0 && (fd = own = open_self(p)) < 0)
+		return;
+	n = fgetxattr(fd, OWNER, b, sizeof(b) - 1, 0, 0);
+	if (own >= 0)
+		close(own);
 	if (n <= 0)
 		return;
 	b[n] = 0;
@@ -79,48 +115,66 @@ static void owner(const char *path, int fd, struct stat *st)
 	}
 }
 
-static int set_owner(const char *path, int fd, int has_uid, uid_t uid, int has_gid, gid_t gid)
+static int set_owner(const char *p, int fd, int has_uid, uid_t uid, int has_gid, gid_t gid)
 {
 	struct stat st, now;
 	char b[32];
-	int r, locked;
+	int r, locked, own = -1;
 
-	if (fd >= 0 ? fstat(fd, &st) : lstat(path, &st))
+	if (fd < 0 && (fd = own = open_self(p)) < 0)
 		return NEG_ERRNO();
+	if (fstat(fd, &st)) {
+		r = NEG_ERRNO();
+		goto out;
+	}
 	now = st;
-	owner(path, fd, &now);
+	owner(p, fd, &now);
 	if (!has_uid)
 		uid = now.st_uid;
 	if (!has_gid)
 		gid = now.st_gid;
+	r = 0;
 	if (uid == now.st_uid && gid == now.st_gid)
-		return 0;
+		goto out;
+	r = -LINUX_EPERM;
 	if (st.st_uid != geteuid())	/* not ours to give */
-		return -LINUX_EPERM;
+		goto out;
 	snprintf(b, sizeof(b), "%u:%u", uid, gid);
 	/* macOS wants write permission for this, also of the owner */
 	locked = !(st.st_mode & S_IWUSR) && !S_ISLNK(st.st_mode);
-	if (locked && (fd >= 0 ? fchmod(fd, (st.st_mode & 07777) | S_IWUSR) :
-		       chmod(path, (st.st_mode & 07777) | S_IWUSR)))
-		return NEG_ERRNO();
-	r = fd >= 0 ? fsetxattr(fd, OWNER, b, strlen(b), 0, 0) :
-		setxattr(path, OWNER, b, strlen(b), 0, XATTR_NOFOLLOW);
+	if (locked && fchmod(fd, (st.st_mode & 07777) | S_IWUSR)) {
+		r = NEG_ERRNO();
+		goto out;
+	}
+	r = fsetxattr(fd, OWNER, b, strlen(b), 0, 0);
 	if (!r && !(st.st_flags & UF_NODUMP))
-		r = fd >= 0 ? fchflags(fd, st.st_flags | UF_NODUMP) :
-			lchflags(path, st.st_flags | UF_NODUMP);
+		r = fchflags(fd, st.st_flags | UF_NODUMP);
 	r = r ? NEG_ERRNO() : 0;
 	if (locked)
-		(void)(fd >= 0 ? fchmod(fd, st.st_mode & 07777) : chmod(path, st.st_mode & 07777));
-	return r == -LINUX_EACCES ? -LINUX_EPERM : r;
+		(void)fchmod(fd, st.st_mode & 07777);
+	if (r == -LINUX_EACCES)
+		r = -LINUX_EPERM;
+out:
+	if (own >= 0)
+		close(own);
+	return r;
 }
 
 int stat_file(const char *path, struct hostfs_stat *p, int fd)
 {
 	struct stat st;
 
-	if ((fd >= 0 ? fstat(fd, &st) : lstat(path, &st)) < 0)
+	if (fd >= 0) {		/* opened through hostfs_reach */
+		if (fstat(fd, &st) < 0)
+			return NEG_ERRNO();
+		owner(NULL, fd, &st);
+		stat_to_hostfs(&st, p);
+		return 0;
+	}
+	ALLOW(path, 0, q);
+	if (fstatat(AT_FDCWD, q, &st, NO_LINKS) < 0)
 		return NEG_ERRNO();
-	owner(path, fd, &st);
+	owner(q, -1, &st);
 	stat_to_hostfs(&st, p);
 	return 0;
 }
@@ -129,7 +183,13 @@ int access_file(char *path, int r, int w, int x)
 {
 	int mode = (r ? R_OK : 0) | (w ? W_OK : 0) | (x ? X_OK : 0);
 
-	return access(path, mode) ? NEG_ERRNO() : 0;
+	ALLOW(path, w, p);
+	if (!faccessat(AT_FDCWD, p, mode, NO_LINKS))
+		return 0;
+	int e = NEG_ERRNO();
+	struct stat st;			/* as Linux: links are not checked */
+	return e == -linoxs_errno(ELOOP) && !fstatat(AT_FDCWD, p, &st, NO_LINKS) &&
+	       S_ISLNK(st.st_mode) ? 0 : e;
 }
 
 int open_file(char *path, int r, int w, int append)
@@ -146,7 +206,8 @@ int open_file(char *path, int r, int w, int append)
 		linoxs_up->panic_str("Impossible mode in open_file");
 	if (append)
 		mode |= O_APPEND;
-	fd = open(path, mode | O_CLOEXEC);
+	ALLOW(path, w, p);
+	fd = open(p, mode | O_NOFOLLOW_ANY | O_CLOEXEC);
 	return fd < 0 ? NEG_ERRNO() : fd;
 }
 
@@ -157,15 +218,28 @@ struct hdir {
 
 void *open_dir(char *path, int *err_out)
 {
-	struct hdir *h = malloc(sizeof(*h));
+	char p[PATH_MAX];
+	int fd;
+	struct hdir *h;
 
+	*err_out = -hostfs_allow(path, 2, p, NULL);
+	if (*err_out)
+		return NULL;
+	fd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+	if (fd < 0) {
+		*err_out = linoxs_errno(errno);
+		return NULL;
+	}
+	h = malloc(sizeof(*h));
 	if (!h) {
+		close(fd);
 		*err_out = LINUX_ENOMEM;
 		return NULL;
 	}
-	h->dir = opendir(path);
+	h->dir = fdopendir(fd);
 	if (!h->dir) {
 		*err_out = linoxs_errno(errno);
+		close(fd);
 		free(h);
 		return NULL;
 	}
@@ -253,31 +327,35 @@ void close_dir(void *stream)
 	free(h);
 }
 
-int file_create(char *name, int mode)
+int file_create(char *path, int mode)
 {
-	int fd = open(name, O_CREAT | O_RDWR | O_CLOEXEC, mode);
-
+	ALLOW(path, 1, p);
+	int fd = open(p, O_CREAT | O_RDWR | O_NOFOLLOW_ANY | O_CLOEXEC, mode);
 	return fd < 0 ? NEG_ERRNO() : fd;
 }
 
-int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
+static int do_set_attr(const char *p, struct hostfs_iattr *attrs, int fd)
 {
 	unsigned int v = attrs->ia_valid;
 	int err;
 
 	if (v & LINUX_ATTR_MODE) {
-		if (fd >= 0 ? fchmod(fd, attrs->ia_mode) : chmod(file, attrs->ia_mode))
+		if (fd >= 0 ? fchmod(fd, attrs->ia_mode) : fchmodat(AT_FDCWD, p, attrs->ia_mode, NO_LINKS))
 			return NEG_ERRNO();
 	}
 	if (v & (LINUX_ATTR_UID | LINUX_ATTR_GID)) {
-		err = set_owner(file, fd, !!(v & LINUX_ATTR_UID), attrs->ia_uid,
+		err = set_owner(p, fd, !!(v & LINUX_ATTR_UID), attrs->ia_uid,
 				!!(v & LINUX_ATTR_GID), attrs->ia_gid);
 		if (err)
 			return err;
 	}
 	if (v & LINUX_ATTR_SIZE) {
-		if (fd >= 0 ? ftruncate(fd, attrs->ia_size) : truncate(file, attrs->ia_size))
-			return NEG_ERRNO();
+		int t = fd >= 0 ? fd : open(p, O_WRONLY | O_NOFOLLOW_ANY | O_CLOEXEC);
+		err = t < 0 || ftruncate(t, attrs->ia_size) ? NEG_ERRNO() : 0;
+		if (t >= 0 && t != fd)
+			close(t);
+		if (err)
+			return err;
 	}
 	if (v & (LINUX_ATTR_ATIME_SET | LINUX_ATTR_MTIME_SET)) {
 		struct timespec ts[2] = { { 0, UTIME_OMIT }, { 0, UTIME_OMIT } };
@@ -289,66 +367,98 @@ int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
 			ts[1].tv_sec = attrs->ia_mtime.tv_sec;
 			ts[1].tv_nsec = attrs->ia_mtime.tv_nsec;
 		}
-		if (fd >= 0 ? futimens(fd, ts) : utimensat(AT_FDCWD, file, ts, AT_SYMLINK_NOFOLLOW))
+		if (fd >= 0 ? futimens(fd, ts) : utimensat(AT_FDCWD, p, ts, NO_LINKS))
 			return NEG_ERRNO();
 	}
 	/* Note: ctime is not handled (as upstream) */
 	if (v & (LINUX_ATTR_ATIME | LINUX_ATTR_MTIME)) {
-		struct hostfs_stat st;
-		err = stat_file(file, &st, fd);
-		if (err)
-			return err;
-		attrs->ia_atime = st.atime;
-		attrs->ia_mtime = st.mtime;
+		struct stat st;
+		if (fd >= 0 ? fstat(fd, &st) : fstatat(AT_FDCWD, p, &st, NO_LINKS))
+			return NEG_ERRNO();
+		attrs->ia_atime.tv_sec = st.st_atimespec.tv_sec;
+		attrs->ia_atime.tv_nsec = st.st_atimespec.tv_nsec;
+		attrs->ia_mtime.tv_sec = st.st_mtimespec.tv_sec;
+		attrs->ia_mtime.tv_nsec = st.st_mtimespec.tv_nsec;
 	}
 	return 0;
 }
 
+int set_attr(const char *file, struct hostfs_iattr *attrs, int fd)
+{
+	/* also with FD: one opened to read must not change a read-only grant */
+	ALLOW(file, 1, p);
+	return do_set_attr(p, attrs, fd);
+}
+
 int make_symlink(const char *from, const char *to)
 {
-	return symlink(to, from) ? NEG_ERRNO() : 0;
+	REACH(from, 1, dfd, name);
+	int r = symlinkat(to, dfd, name) ? NEG_ERRNO() : 0;
+	close(dfd);
+	return r;
 }
 
 int unlink_file(const char *file)
 {
-	return unlink(file) ? NEG_ERRNO() : 0;
+	ALLOW(file, 1, p);
+	return unlinkat(AT_FDCWD, p, NO_LINKS) ? NEG_ERRNO() : 0;
 }
 
 int do_mkdir(const char *file, int mode)
 {
-	return mkdir(file, (mode_t)mode) ? NEG_ERRNO() : 0;
+	REACH(file, 1, dfd, name);
+	int r = mkdirat(dfd, name, (mode_t)mode) ? NEG_ERRNO() : 0;
+	close(dfd);
+	return r;
 }
 
 int hostfs_do_rmdir(const char *file)
 {
-	return rmdir(file) ? NEG_ERRNO() : 0;
+	ALLOW(file, 1, p);
+	return unlinkat(AT_FDCWD, p, AT_REMOVEDIR | NO_LINKS) ? NEG_ERRNO() : 0;
 }
 
 int do_mknod(const char *file, int mode, unsigned int maj, unsigned int min)
 {
 	/* S_IF* type bits are the same on both */
-	return mknod(file, (mode_t)mode, makedev(maj, min)) ? NEG_ERRNO() : 0;
+	REACH(file, 1, dfd, name);
+	int r = mknodat(dfd, name, (mode_t)mode, makedev(maj, min)) ? NEG_ERRNO() : 0;
+	close(dfd);
+	return r;
 }
 
 int link_file(const char *to, const char *from)
 {
-	return link(to, from) ? NEG_ERRNO() : 0;
+	/* TO as writable too: a second name in a writable grant would make a
+	 * file of a read-only one writable */
+	ALLOW(to, 1, t);
+	ALLOW(from, 1, f);
+	return linkat(AT_FDCWD, t, AT_FDCWD, f, NO_LINKS) ? NEG_ERRNO() : 0;
 }
 
 int hostfs_do_readlink(char *file, char *buf, int size)
 {
-	ssize_t n = readlink(file, buf, (size_t)size);
-
-	if (n < 0)
-		return NEG_ERRNO();
+	REACH(file, 0, dfd, name);
+	ssize_t n = readlinkat(dfd, name, buf, (size_t)size);
+	int e = n < 0 ? NEG_ERRNO() : 0;
+	close(dfd);
+	if (e)
+		return e;
 	if (n < size)
 		buf[n] = '\0';
 	return (int)n;
 }
 
+static int rename_flags(char *from, char *to, unsigned int dflags)
+{
+	ALLOW(from, 1, f);
+	ALLOW(to, 1, t);
+	return renameatx_np(AT_FDCWD, f, AT_FDCWD, t, dflags | RENAME_NOFOLLOW_ANY) ? NEG_ERRNO() : 0;
+}
+
 int rename_file(char *from, char *to)
 {
-	return rename(from, to) ? NEG_ERRNO() : 0;
+	return rename_flags(from, to, 0);
 }
 
 int rename2_file(char *from, char *to, unsigned int flags)
@@ -361,7 +471,7 @@ int rename2_file(char *from, char *to, unsigned int flags)
 		dflags |= RENAME_EXCL;
 	if (flags & LINUX_RENAME_EXCHANGE)
 		dflags |= RENAME_SWAP;
-	return renamex_np(from, to, dflags) ? NEG_ERRNO() : 0;
+	return rename_flags(from, to, dflags);
 }
 
 int do_statfs(char *root, long *bsize_out, long long *blocks_out,
@@ -372,8 +482,14 @@ int do_statfs(char *root, long *bsize_out, long long *blocks_out,
 	struct statfs buf;
 	long namelen;
 
-	if (statfs(root, &buf) < 0)
-		return NEG_ERRNO();
+	ALLOW(root, 0, p);
+	int fd = open(p, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC);
+	if (fd < 0 || fstatfs(fd, &buf) < 0) {
+		int e = NEG_ERRNO();
+		if (fd >= 0)
+			close(fd);
+		return e;
+	}
 	*bsize_out = buf.f_bsize;
 	*blocks_out = (long long)buf.f_blocks;
 	*bfree_out = (long long)buf.f_bfree;
@@ -382,7 +498,8 @@ int do_statfs(char *root, long *bsize_out, long long *blocks_out,
 	*ffree_out = (long long)buf.f_ffree;
 	memcpy(fsid_out, &buf.f_fsid,
 	       sizeof(buf.f_fsid) > (size_t)fsid_size ? (size_t)fsid_size : sizeof(buf.f_fsid));
-	namelen = pathconf(root, _PC_NAME_MAX);
+	namelen = fpathconf(fd, _PC_NAME_MAX);
 	*namelen_out = namelen > 0 ? namelen : 255;
+	close(fd);
 	return 0;
 }

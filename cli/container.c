@@ -1276,7 +1276,7 @@ int docker_word(int argc, char **argv)
 		{ "exec", exec }, { "attach", attach }, { "kill", kill_ }, { "wait", wait_ },
 		{ "restart", restart }, { "cp", container_cp }, { "export", container_export }, { "diff", container_diff },
 		{ "images", images_cmd }, { "history", image_history }, { "rmi", image_rm }, { "pull", image_pull },
-		 { "top", container_top }, { "stats", container_stats },
+		 { "top", container_top }, { "stats", container_stats }, { "share", container_share },
 		{ "pause", container_pause }, { "unpause", container_unpause }, { "update", container_update }, { "inspect", inspect }, { "rename", rename_ }, { "port", port }, { "prune", prune },
 	};
 

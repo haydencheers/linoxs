@@ -296,6 +296,12 @@ int os_watch_start(const char *path, unsigned int id)
 
 	if (os_watch_fd() < 0 || !realpath(path, real))
 		return NEG_ERRNO();
+	/* Only what the machine may reach, where it really is (grant.c) */
+	char allowed[PATH_MAX];
+	err = hostfs_allow(real, 2, allowed, NULL);
+	if (err)
+		return err;
+	err = -linoxs_errno(ENOSPC);
 	pthread_mutex_lock(&lock);
 	if (!load()) {
 		err = -linoxs_errno(ENOTSUP);

@@ -49,7 +49,9 @@ command lines with real docker and with linoxs and compares their output.
   so. A program without a SIGTERM handler ends at once on `stop`.
 - **A run without a name or `-d` keeps nothing**, as with `--rm`.
 - **`--privileged` is always so**, within its own machine; there is nothing
-  outside it to reach.
+  outside it to reach. Of the Mac's files it reaches only the folders it was
+  given (`-v`, `--root`, `linoxs share`), also as root: the Mac process
+  refuses the rest, and symbolic links out of them (decision 0023).
 - **Each container has its own disk**, not a layer: `diff` compares with the
   image and takes a few seconds.
 - **Environments** (`create NAME --image`) are linoxs's own: kept systems

@@ -537,8 +537,10 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 			dup2(theirs[i], i);
 		if (systemd_enter())
 			fprintf(stderr, "linoxs: cannot join systemd: %s\n", strerror(errno));
-		if (person)
+		if (person) {
 			make_person(person);
+			person_mac_link(person);
+		}
 		if (serve_windows)
 			x_dir_is_roots();
 		become(argv, env, user, cwd);

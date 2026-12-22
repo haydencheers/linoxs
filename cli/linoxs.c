@@ -45,7 +45,8 @@ static const char *usage_text =
 	"\n"
 	"Environments: named Linux systems that keep their changes\n"
 	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
-	"                                with --init systemd, services run in it too\n"
+	"                                with --init systemd, services run in it too;\n"
+	"                                with --mac-files, your home folder and drives\n"
 	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
 	"       linoxs shell NAME        a shell in it\n"
 	"       linoxs up [--yes] [PROGRAM...]    the environment that the file linoxs.conf\n"
@@ -82,7 +83,7 @@ static const char *usage_text =
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
 	"              pause, unpause, stats        (linoxs stats shows all that run)\n"
-	"       linoxs update [-m SIZE] [--cpus N] [--restart POLICY] NAME...\n"
+	"       linoxs update [-m SIZE] [--cpus N] [--restart POLICY] [--[no-]mac-files] NAME...\n"
 	"       linoxs autostart on|off  start those with --restart always or\n"
 	"                                unless-stopped when you log in\n"
 	"       linoxs system df         what takes room on the Mac\n"
@@ -680,6 +681,9 @@ static int run(int argc, char **argv)
 	}
 	if (o.systemd)
 		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
+	if (o.mac_files)
+		fail("--mac-files is for environments: linoxs create NAME --image IMAGE --mac-files; "
+		     "for a container, -v the folders it needs");
 	health_options_ok(&o);
 	if ((o.name || o.detach || o.cidfile) && o.image)
 		return container_run(&o, argc - i, argv + i);

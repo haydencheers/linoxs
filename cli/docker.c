@@ -26,7 +26,7 @@ enum {
 	O_LABEL_FILE, O_VOLUMES_FROM, O_CPU_QUOTA, O_CPU_PERIOD, O_DETACH_KEYS, O_NET_ALIAS,
 	O_FLAGS,		/* from here on: without a value */
 	O_NO_NET, O_NO_CWD, O_RM, O_DEBUG, O_HELP, O_IGNORED, O_DETACH, O_READ_ONLY, O_SIG_PROXY,
-	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL,
+	O_INTERACTIVE, O_TTY, O_NO_HEALTH, O_PUBLISH_ALL, O_MAC_FILES, O_NO_MAC_FILES,
 };
 
 static const struct {
@@ -75,6 +75,8 @@ static const struct {
 	{ "health-retries", 0, O_HEALTH }, { "health-start-interval", 0, O_HEALTH },
 	{ "health-start-period", 0, O_HEALTH }, { "health-timeout", 0, O_HEALTH },
 	{ "no-healthcheck", 0, O_NO_HEALTH },
+	/* linoxs's own: the Mac's home folder and drives (decision 0024) */
+	{ "mac-files", 0, O_MAC_FILES }, { "no-mac-files", 0, O_NO_MAC_FILES },
 };
 #define N_TABLE (sizeof(table) / sizeof(*table))
 
@@ -142,6 +144,8 @@ static void set(struct opts *o, int k, const char *v)
 		break;
 	case O_READ_ONLY: setting(o, "read-only", "true"); break;
 	case O_NO_NET: o->no_net = 1; break;
+	case O_MAC_FILES: o->mac_files = 1; break;
+	case O_NO_MAC_FILES: o->mac_files = -1; break;
 	case O_NO_CWD: o->no_cwd = 1; break;
 	case O_RM: o->rm = 1; break;
 	case O_DEBUG: o->debug = 1; break;

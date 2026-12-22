@@ -232,7 +232,21 @@ linoxs share --ro dev ~/Pictures
 ```
 
 A machine reaches only the Mac folders it was given (`-v`, `--root`,
-`linoxs share`), also as root in it.
+`linoxs share`, `--mac-files`), also as root in it.
+
+Your home folder and drives, at the same paths as on the Mac, from an
+environment's next start (on for desktops; the Linoxs app has a switch for
+it on each environment's page):
+
+```sh
+linoxs create dev --image debian:13 --mac-files
+linoxs update --no-mac-files dev     # off again, from the next start
+linoxs run dev ls /Users/you ~/Mac /Volumes
+```
+
+`/Volumes` has the drives the Finder shows. To look at an environment's own
+files, use a Linux file manager (`linoxs gui dev thunar`): the Finder does
+not show them ([0024](decisions/0024-mac-home-and-drives.md)).
 
 ```sh
 linoxs run -u root dev apt-get install -y thunar mousepad gimp

@@ -23,6 +23,17 @@ for try in 1 2 3; do
 done
 check "the window is drawn" "$drawn" "0 yes"
 check "it lists the environments" "$(test -n "$names" && echo some) $missing" "some "
-check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","Desktop","Systemd"} <= set(e) for e in l))')" True
+# The sheet that makes one: with the switch for the Mac's files (decision 0024)
+for k in desktop env; do
+	tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/new-$k.png" --new $k >/dev/null
+	check "the New sheet draws ($k)" "$? $(test -s "$t/new-$k.png" && echo yes)" "0 yes"
+done
+# An environment's page (as the window: the display awake)
+first=$(ls_names | head -1)
+if [ -n "$first" ]; then
+	tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/detail.png" --detail "$first" >/dev/null
+	check "an environment's page draws" "$? $(test -s "$t/detail.png" && echo yes)" "0 yes"
+fi
+check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","Desktop","Systemd","MacFiles"} <= set(e) for e in l))')" True
 rm -rf "$t"
 [ $bad = 0 ] && echo PASS || { echo FAIL; exit 1; }

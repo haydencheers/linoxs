@@ -32,6 +32,7 @@ struct opts {
 	int publish_all;	/* -P */
 	struct list health;	/* NAME=VALUE (health.c) */
 	int systemd;		/* --init systemd (decision 0016) */
+	int mac_files;		/* --mac-files 1, --no-mac-files -1 (decision 0024) */
 	const char *restart;	/* --restart (restart.c) */
 	struct list networks;	/* --network NAME (network.c) */
 	struct list net_aliases;	/* --network-alias */

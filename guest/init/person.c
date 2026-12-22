@@ -183,3 +183,25 @@ out:
 	umask(mask);
 	close(fd);
 }
+
+/*
+ * --mac-files: ~/Mac, a link to the Mac's home folder, which is at its own
+ * path (decision 0024). Only if nothing of that name is there: what the
+ * person made stays as it is. Best effort.
+ */
+void person_mac_link(const char *spec)
+{
+	const char *mac = getenv("LINOXS_MAC"), *colon = strchr(spec, ':');
+	char home[64], link[96];
+	struct stat st, there;
+
+	if (!mac || !*mac || !colon || colon == spec || colon - spec > 32)
+		return;
+	snprintf(home, sizeof(home), "/home/%.*s", (int)(colon - spec), spec);
+	snprintf(link, sizeof(link), "%s/Mac", home);
+	if (stat(home, &st) || !S_ISDIR(st.st_mode) || !lstat(link, &there))
+		return;
+	char **m = decode_list(mac);
+	if (m[0] && !symlink(m[0], link))
+		(void)!lchown(link, st.st_uid, st.st_gid);
+}

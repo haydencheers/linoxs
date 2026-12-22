@@ -3,7 +3,7 @@
 # linoxs desktop: a whole Linux desktop, Xfce, KDE Plasma or GNOME, in one
 # window of the Mac. linoxs runs it as `linoxs desktop ...`.
 #
-#   linoxs desktop new NAME xfce|plasma|gnome [--size SIZE]
+#   linoxs desktop new NAME xfce|plasma|gnome [--size SIZE] [--no-mac-files]
 #       an environment from debian:13 with that desktop (GNOME: with systemd,
 #       which it needs); takes a few minutes and about 1.5 to 3 GB
 #   linoxs desktop NAME [WIDTHxHEIGHT]
@@ -21,7 +21,7 @@ HOME_STORE="${LINOXS_HOME:-$HOME/.linoxs}"
 export LINOXS_APPS_FOLLOW=0
 
 usage() {
-	echo "usage: linoxs desktop new NAME xfce|plasma|gnome [--size SIZE]" >&2
+	echo "usage: linoxs desktop new NAME xfce|plasma|gnome [--size SIZE] [--no-mac-files]" >&2
 	echo "       linoxs desktop add NAME xfce|plasma|gnome" >&2
 	echo "       linoxs desktop NAME [WIDTHxHEIGHT]" >&2
 	exit 2
@@ -421,8 +421,10 @@ new)
 	packages "$kind" >/dev/null
 	init=""
 	[ "$kind" = gnome ] && init="--init systemd"
+	# The Mac's home folder and drives, at their own paths (decision 0024);
+	# a --no-mac-files among the options comes later, and counts
 	# shellcheck disable=SC2086
-	"$X" create "$name" --image debian:13 $init "$@" || exit 1
+	"$X" create "$name" --image debian:13 $init --mac-files "$@" || exit 1
 	install_into "$name" "$kind" ;;
 add)
 	[ $# = 3 ] || usage

@@ -32,6 +32,8 @@ extern const struct linoxs_downcalls linoxs_downcalls;
 void hostfs_grants(int argc, char **argv);
 int hostfs_allow(const char *path, int write, char *out, int *root_out);
 int hostfs_reach(const char *path, int write, char *out, int *dfd, const char **name);
+int hostfs_drive_shown(const char *name, size_t len);
+int hostfs_drives_listed(const char *p);
 
 /* signal.c: signal numbers cross the boundary as Linux values. */
 int linoxs_sig_to_darwin(int linux_sig);	/* 0 if Darwin has none */

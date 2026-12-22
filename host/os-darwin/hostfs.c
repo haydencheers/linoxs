@@ -218,6 +218,7 @@ int open_file(char *path, int r, int w, int append)
 struct hdir {
 	DIR *dir;
 	unsigned long long index;	/* entries read so far */
+	int drives;			/* /Volumes: only the Finder's drives */
 };
 
 void *open_dir(char *path, int *err_out)
@@ -248,6 +249,7 @@ void *open_dir(char *path, int *err_out)
 		return NULL;
 	}
 	h->index = 0;
+	h->drives = hostfs_drives_listed(p);
 	*err_out = 0;
 	return h;
 }
@@ -269,11 +271,15 @@ char *read_dir(void *stream, unsigned long long *pos_out,
 	       unsigned int *type_out)
 {
 	struct hdir *h = stream;
-	struct dirent *ent = readdir(h->dir);
+	struct dirent *ent;
 
-	if (!ent)
-		return NULL;
-	h->index++;
+	do {			/* what is hidden still counts for positions */
+		ent = readdir(h->dir);
+		if (!ent)
+			return NULL;
+		h->index++;
+	} while (h->drives && strcmp(ent->d_name, ".") && strcmp(ent->d_name, "..") &&
+		 !hostfs_drive_shown(ent->d_name, ent->d_namlen));
 	*len_out = ent->d_namlen;
 	*ino_out = ent->d_ino;
 	*type_out = ent->d_type;	/* DT_* values are the same as Linux's */

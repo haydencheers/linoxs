@@ -166,18 +166,23 @@ int container_update(int argc, char **argv)
 {
 	const char *mem = NULL, *cpus = NULL, *quota = NULL, *period = NULL, *restart = NULL;
 	struct list vols = { 0 }, gone = { 0 }, vabs = { 0 };
+	int mac = 0, no_mac = 0;
 	const struct word_opt t[] = { { "memory", 'm', 0, &mem, 0 }, { "cpus", 0, 0, &cpus, 0 },
 		{ "cpu-quota", 0, 0, &quota, 0 }, { "cpu-period", 0, 0, &period, 0 },
-		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { "restart", 0, 0, &restart, 0 }, { 0 } };
-	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] [--restart POLICY] NAME...";
+		{ "volume", 'v', 0, 0, &vols }, { "volume-rm", 0, 0, 0, &gone }, { "restart", 0, 0, &restart, 0 },
+		{ "mac-files", 0, &mac, 0, 0 }, { "no-mac-files", 0, &no_mac, 0, 0 }, { 0 } };
+	const char *use = "update [-m SIZE] [--cpus NUMBER] [-v HOST:GUEST[:ro]] [--volume-rm GUEST] [--restart POLICY] "
+			  "[--mac-files | --no-mac-files] NAME...";
 	struct list w = word_options(argc, argv, t, use), found = { 0 };
 
 	if (cpus && (quota || period))
 		fail("--cpus and --cpu-quota or --cpu-period say the same: give one of them");
 	if (quota || period)
 		cpus = cpus_of(quota, period);
-	if (!w.n || (!mem && !cpus && !vols.n && !gone.n && !restart))
+	if (!w.n || (!mem && !cpus && !vols.n && !gone.n && !restart && !mac && !no_mac))
 		fail("usage: linoxs %s", use);
+	if (mac && no_mac)
+		fail("--mac-files and --no-mac-files: give one of them");
 	if (restart)
 		restart_policy(restart, NULL);	/* or fail */
 	if (mem && size_option(mem, 0) < 64 << 20)
@@ -188,6 +193,9 @@ int container_update(int argc, char **argv)
 	volumes(&vols, &vabs);		/* checked, and with whole paths */
 	for (int i = 0; i < w.n; i++)
 		add(&found, must_find(w.v[i]));
+	for (int i = 0; (mac || no_mac) && i < found.n; i++)
+		if (is_container(found.v[i]))
+			fail("%s: --mac-files is for environments; for a container, -v the folders it needs", w.v[i]);
 	for (int i = 0; i < w.n; i++) {
 		if (gone.n || vabs.n)
 			change_volumes(found.v[i], &gone, &vabs);
@@ -195,7 +203,8 @@ int container_update(int argc, char **argv)
 		FILE *f = fopen(file_of(found.v[i], "options"), "a");
 		if (!f || (mem && fprintf(f, "-m\n%s\n", mem) < 0) ||
 		    (cpus && fprintf(f, "--cpus\n%s\n", cpus) < 0) ||
-		    (restart && fprintf(f, "--restart\n%s\n", restart) < 0) || fclose(f))
+		    (restart && fprintf(f, "--restart\n%s\n", restart) < 0) ||
+		    ((mac || no_mac) && fputs(mac ? "--mac-files\n" : "--no-mac-files\n", f) < 0) || fclose(f))
 			fail("%s: %s", found.v[i], strerror(errno));
 		if (restart) {
 			struct opts o = { 0 };
@@ -204,7 +213,7 @@ int container_update(int argc, char **argv)
 				fail("%s was made with --rm: it cannot have --restart", found.v[i]);
 		}
 		puts(w.v[i]);
-		if (is_up(found.v[i]) && (mem || cpus || vols.n || gone.n))
+		if (is_up(found.v[i]) && (mem || cpus || vols.n || gone.n || mac || no_mac))
 			fprintf(stderr, "linoxs: %s is running: from its next start\n", found.v[i]);
 	}
 	return 0;

@@ -69,10 +69,13 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   linoxs shell dev
   linoxs ssh --config && ssh dev.linoxs      # for editors
   linoxs share dev ~/Documents               # while it runs, at the same path
+  linoxs update --mac-files dev              # your home folder and drives
   ```
 
   A machine reaches only the Mac folders it is given, even as root in it
-  ([why and how](docs/decisions/0023-mac-files.md)).
+  ([why and how](docs/decisions/0023-mac-files.md)). Desktops get your home
+  folder and drives at their own paths, and `~/Mac`
+  ([0024](docs/decisions/0024-mac-home-and-drives.md)).
 
 - **Linux programs as Mac apps**, and whole desktops:
 
@@ -84,7 +87,8 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   ```
 
 - **A Mac app**, `build/host/Linoxs.app`: environments in a window, to start
-  and stop, open a shell or a desktop, share a folder, make new ones.
+  and stop, open a shell or a desktop, share a folder or your Mac files, make
+  new ones.
 
 **[Examples of every feature](docs/examples.md)** ·
 **[Set up and build](docs/getting-started.md)** ·

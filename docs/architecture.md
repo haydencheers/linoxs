@@ -141,7 +141,9 @@ Mac, and ends with it.
   `--root`, `linoxs share`), also as root in it: `linoxs-vm` keeps the list
   and refuses symbolic links that lead out. Files opened from the Dock or
   with Open With have their folder shared at the same path, so they are
-  edited in place ([0023](decisions/0023-mac-files.md)).
+  edited in place ([0023](decisions/0023-mac-files.md)). An environment with
+  `--mac-files` also has the home folder and the Finder's drives at their own
+  paths ([0024](decisions/0024-mac-home-and-drives.md)).
 - **Network:** outgoing connections through libslirp in `linoxs-net`.
   Published TCP ports are sockets that linoxs-vm holds itself, without the
   NAT, which made them 7 times faster.

@@ -9,7 +9,9 @@
 //   and new desktops, with what the command prints while it works.
 //
 // LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
-// (tests): draw the window once the list has come, as a PNG, and end.
+// (tests): draw the window once the list has come, as a PNG, and end; with
+// --detail NAME, that environment's page; with --new env|desktop, the sheet
+// that makes one.
 import AppKit
 import SwiftUI
 
@@ -109,6 +111,7 @@ struct Env: Decodable, Identifiable, Hashable {
     let Disk: Int64
     let Desktop: String?
     let Systemd: Bool
+    let MacFiles: Bool?     // the Mac's home folder and drives (decision 0024)
     var id: String { Name }
     var running: Bool { State == "running" }
 }
@@ -251,9 +254,20 @@ struct Detail: View {
                 }
             }
             Section("Shared from the Mac") {
+                Toggle(isOn: Binding(get: { env.MacFiles ?? false },
+                                     set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) })) {
+                    Text("Your home folder and drives")
+                    Text("At the same paths as on the Mac, \(home) and /Volumes, and as ~/Mac\(env.running ? ", from its next start" : ""). macOS may ask first for Desktop, Documents, Downloads and drives.")
+                }
                 HStack {
                     Button("Share a Folder or File…") { share() }
-                    Text("from its next start").font(.caption).foregroundStyle(.secondary)
+                    Text("under /mnt, from its next start").font(.caption).foregroundStyle(.secondary)
+                }
+                if env.running {
+                    HStack {
+                        Button("Share a Folder Now…") { shareNow() }
+                        Text("at the same path, until it stops").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Section {
@@ -267,6 +281,19 @@ struct Detail: View {
         } message: {
             Text("Its disk and all that is installed or saved in it go. Folders shared from the Mac stay.")
         }
+    }
+
+    var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
+
+    /// A folder of the Mac in the running machine, at its own path (linoxs share)
+    func shareNow() {
+        let o = NSOpenPanel()
+        o.canChooseDirectories = true
+        o.canChooseFiles = false
+        o.prompt = "Share"
+        o.message = "It appears in \(env.Name) at the same path, until it stops"
+        guard o.runModal() == .OK, let u = o.url else { return }
+        model.act(env.Name, ["share", env.Name, u.path])
     }
 
     /// A folder or file of the Mac at the same name under /mnt
@@ -286,10 +313,19 @@ struct NewSheet: View {
     let desktop: Bool
     let done: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+
+    /// A desktop shows the Mac's files by default; a plain environment not (decision 0024)
+    init(model: Model, desktop: Bool, done: @escaping (String) -> Void) {
+        self.model = model
+        self.desktop = desktop
+        self.done = done
+        _macFiles = State(initialValue: desktop)
+    }
     @State private var name = ""
     @State private var image = "debian:13"
     @State private var kind = "xfce"
     @State private var systemd = false
+    @State private var macFiles: Bool
     @State private var log: [String] = []
     @State private var working = false
     @State private var failed = false
@@ -309,6 +345,10 @@ struct NewSheet: View {
                 } else {
                     TextField("Image", text: $image)
                     Toggle("Run systemd", isOn: $systemd)
+                }
+                Toggle(isOn: $macFiles) {
+                    Text("Your home folder and drives")
+                    Text("At the same paths as on the Mac. Can be changed later.")
                 }
             }.disabled(working)
             Text(command.joined(separator: " ")).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
@@ -332,7 +372,8 @@ struct NewSheet: View {
     var valid: Bool { name.range(of: "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", options: .regularExpression) != nil && (desktop || !image.isEmpty) }
     var command: [String] {
         let n = name.isEmpty ? "NAME" : name
-        return ["linoxs"] + (desktop ? ["desktop", "new", n, kind] : ["create", n, "--image", image] + (systemd ? ["--init", "systemd"] : []))
+        return ["linoxs"] + (desktop ? ["desktop", "new", n, kind] + (macFiles ? [] : ["--no-mac-files"])
+                             : ["create", n, "--image", image] + (systemd ? ["--init", "systemd"] : []) + (macFiles ? ["--mac-files"] : []))
     }
 
     func create() {
@@ -356,7 +397,11 @@ struct LinoxsApp: App {
 
     init() {
         let a = CommandLine.arguments
-        if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count { Snapshot.take(to: a[i + 1]) }
+        if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count {
+            let detail = a.firstIndex(of: "--detail").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
+            let new = a.firstIndex(of: "--new").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
+            Snapshot.take(to: a[i + 1], detail: detail, new: new)
+        }
     }
 
     var body: some Scene {
@@ -370,17 +415,34 @@ struct LinoxsApp: App {
 /// Tests: the window as it is drawn once the list has come
 @MainActor
 enum Snapshot {
-    static func take(to path: String) {
+    static func take(to path: String, detail: String? = nil, new: String? = nil) {
         Task { @MainActor in
             let model = Model()
             await model.refresh()
-            let v = NSHostingView(rootView: Main(model: model).frame(width: 900, height: 560))
+            let view: AnyView
+            if let n = detail, let e = model.envs.first(where: { $0.Name == n }) {
+                view = AnyView(Detail(model: model, env: e))
+            } else if let k = new {
+                view = AnyView(NewSheet(model: model, desktop: k == "desktop") { _ in })
+            } else {
+                view = AnyView(Main(model: model))
+            }
+            let v = NSHostingView(rootView: view.frame(width: 900, height: 560))
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "Linoxs"
             w.contentView = v
             w.orderFrontRegardless()
             try? await Task.sleep(for: .seconds(2))
+            if new != nil {	// the sheet draws to a bitmap, also with the display asleep (a grouped form does not)
+                var ok = false
+                if let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: r)
+                    ok = (try? r.representation(using: .png, properties: [:])?.write(to: URL(filePath: path))) != nil
+                }
+                print(model.envs.map(\.Name).joined(separator: " "))
+                exit(ok ? 0 : 1)
+            }
             // The system's own picture of the window: the sidebar's list is
             // not in what a view draws to a bitmap
             let p = Process()

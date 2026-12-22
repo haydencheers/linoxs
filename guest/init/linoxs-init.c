@@ -17,6 +17,8 @@
  *   LINOXS_ROOTDEV block device with an ext4 filesystem to use as / the
  *                same way (a container image, decision 0007)
  *   LINOXS_CWD   working directory inside
+ *   LINOXS_MAC   the Mac's home folder: it, and /Volumes, at their own paths
+ *                (--mac-files, decision 0024)
  *   LINOXS_USER  USER[:GROUP] to run the program as, names or ids, looked
  *                up in the root's /etc/passwd and /etc/group (default: 0)
  *   LINOXS_HOSTFD which of fds 0-2 are /dev/hostfdN (the host's own fd,
@@ -853,6 +855,27 @@ int in_path(const char *prog, char **env)
 	return 0;
 }
 
+/*
+ * --mac-files: the Mac's home folder and its drives at the paths they have
+ * there, so a path is the same on both sides (decision 0024). linoxs-vm
+ * shows of /Volumes only the drives the Finder shows. Not fatal: the
+ * environment is still of use without them.
+ */
+static void mac_files(const char *home)
+{
+	const char *const at[] = { home, "/Volumes" };
+	char dst[4096];
+
+	for (int i = 0; i < 2; i++) {
+		if (*at[i] != '/' || !strcmp(at[i], "/"))
+			continue;
+		in_root(at[i], dst, sizeof(dst));
+		mkdirs(dst, 0755);
+		if (mount("none", dst, "hostfs", MS_NOSUID | MS_NODEV, at[i]))
+			say("the Mac's %s: %s", at[i], strerror(errno));
+	}
+}
+
 void become(char **argv, char **env, const char *user, const char *cwd)
 {
 	static struct ident id;
@@ -1035,6 +1058,8 @@ int main(void)
 
 	for (char **v = vols; *v; v++)
 		add_volume(*v, (int)(v - vols));
+	if (getenv("LINOXS_MAC") && *getenv("LINOXS_MAC"))
+		mac_files(decode_list(getenv("LINOXS_MAC"))[0]);
 	machine_settings();
 
 	/* Move the new root over the initramfs, as switch_root does, rather

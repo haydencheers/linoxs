@@ -66,6 +66,21 @@
 
 /* ---- where things are ---- */
 
+/* The Mac user's home folder, as realpath() gives it (not $HOME, which a
+ * tool may have changed) */
+const char *mac_home(void)
+{
+	static char *h;
+
+	if (!h) {
+		struct passwd *pw = getpwuid(getuid());
+		h = realpath(pw && pw->pw_dir ? pw->pw_dir : "/", NULL);
+		if (!h)
+			h = strdup(pw && pw->pw_dir ? pw->pw_dir : "/");
+	}
+	return h;
+}
+
 const char *home(void)
 {
 	static char *h;
@@ -953,6 +968,12 @@ static void env_cmdline(struct buf *cmd, const char *name, const struct opts *o,
 	put_list(cmd, "LINOXS_NAME", &host);
 	if (o->systemd)
 		puts_(cmd, " LINOXS_INIT=systemd");
+	if (o->mac_files > 0 && !is_container(name)) {
+		/* the home folder at its own path, and /Volumes (decision 0024) */
+		struct list h = { 0 };
+		add(&h, mac_home());
+		put_list(cmd, "LINOXS_MAC", &h);
+	}
 	attach_volumes(&vabs, cmd, locks);
 	put_list(cmd, "LINOXS_VOL", &vabs);
 	put_list(cmd, "LINOXS_HOSTS", &o->hosts);
@@ -1531,8 +1552,9 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	build_request(name, &o, tty, argc, argv, &req);
 
 	int s = reach(name, &o, &started);
-	if (!started && (given->vols.n || given->systemd || given->ports.n || given->mem || given->no_net || given->set.n))
-		fail("%s is already running: -v, -p, -m, --no-net and settings apply only when it "
+	if (!started && (given->vols.n || given->systemd || given->ports.n || given->mem || given->no_net || given->set.n ||
+			 given->mac_files))
+		fail("%s is already running: -v, -p, -m, --no-net, --mac-files and settings apply only when it "
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	uint32_t flags = tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0;
 	if (!is_container(name))	/* those have docker's environment, no more */
@@ -2058,6 +2080,8 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		fputs("--rm\n", f);
 	if (o->systemd)
 		fputs("--init=systemd\n", f);
+	if (o->mac_files)
+		fputs(o->mac_files > 0 ? "--mac-files\n" : "--no-mac-files\n", f);
 	if (o->interactive)
 		fputs("-i\n", f);
 	if (o->tty)
@@ -2165,7 +2189,8 @@ void env_start_keep(const char *name, int nopts, char **optv)
 	parse(&o, nopts, optv);
 	stopped_by_hand(name, 0);
 	int s = reach(name, &o, &started);
-	if (!started && (given.vols.n || given.systemd || given.ports.n || given.mem || given.cpus || given.no_net))
+	if (!started && (given.vols.n || given.systemd || given.ports.n || given.mem || given.cpus || given.no_net ||
+			 given.mac_files))
 		fail("%s is already running: linoxs stop %s first", name, name);
 	put_frame(&b, 0, S_KEEP, 0, NULL, 0);
 	send_all(s, &b);
@@ -2300,6 +2325,7 @@ static int env_ls_json(void)
 		struct opts o = { 0 };
 		saved_options(n, &o);
 		js_set(e, "Systemd", js_bool(o.systemd));
+		js_set(e, "MacFiles", js_bool(o.mac_files > 0));
 		js_add(all, e);
 	}
 	js_print(&b, all, -1);

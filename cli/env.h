@@ -50,6 +50,7 @@ struct word_opt {		/* an option of docker's words */
 	struct list *list;
 };
 struct list word_options(int argc, char **argv, const struct word_opt *t, const char *use);
+const char *mac_home(void);	/* the Mac user's home folder */
 const char *find_con(const char *w);	/* by name or ID, or NULL */
 const char *must_find(const char *w);
 int watch_end(const char *name);

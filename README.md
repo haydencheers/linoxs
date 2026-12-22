@@ -60,6 +60,8 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   linoxs run -it debian:13 bash
   linoxs run -d --name web -p 8080:80 nginx
   linoxs ps; linoxs logs web; linoxs exec -it web sh; linoxs rm -f web
+  linoxs compose up -d                # a compose.yaml, in one machine
+  linoxs network create app           # containers that find each other by name
   ```
 
 - **Environments** that keep their changes, with systemd if wanted:

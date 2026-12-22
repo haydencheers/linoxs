@@ -919,6 +919,8 @@ static void run_action(uint32_t i, const char *p, size_t len)
 	as_program();
 	char **argv = n ? words : mine_is.a[i].argv;
 	environ = run_env;
+	if (serve_gpu)
+		argv = chromium_words(argv);
 	execvp(argv[0], argv);
 	fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(errno));
 	_exit(127);
@@ -2239,6 +2241,9 @@ char **start_windows(char **env, char ***argvp, int bus)
 		}
 	run_env = env;
 	find_entry(argv);
+	uint64_t gpu = serve_gpu ? gpu_number() : 0;
+	if (gpu)
+		frame(W_GPU, 0, 0, &gpu, sizeof(gpu));
 	adopt(env);
 	pid_t pid = fork();
 	if (pid < 0)
@@ -2273,5 +2278,10 @@ char **start_windows(char **env, char ***argvp, int bus)
 		*argvp = wait_for_words(waits[0], argv);
 	}
 	as_program();
+	if (serve_gpu) {
+		environ = env;
+		*argvp = chromium_words(*argvp);
+		env = environ;
+	}
 	return env;
 }

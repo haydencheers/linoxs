@@ -61,8 +61,12 @@ enum {
 	W_ICON,		/* from the Mac: payload, an app_id. Back: its icon, a PNG
 			 * or SVG file; no payload: there is none */
 
+	/* From the machine, after W_ICON: it has a GPU; payload: the device
+	 * number of its /dev/dri/renderD* (uint64_t, Linux's dev_t) */
+	W_GPU = 18,
+
 	/* Both ways */
-	W_X11 = 23,	/* (18 to 22 were the GPU's) from the machine: a program wants X11. Back: pieces of
+	W_X11 = 23,	/* from the machine: a program wants X11. Back: pieces of
 			 * x11.tar (tools/guest/x11.sh); an empty one is the end */
 
 	/* From the machine */

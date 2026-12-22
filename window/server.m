@@ -522,12 +522,21 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "xdg_wm_base", WM_BASE, 5 }, { "zxdg_decoration_manager_v1", DECO_MANAGER, 1 },
 	{ "org_kde_kwin_server_decoration_manager", KDE_MANAGER, 1 }, { "wp_viewporter", VIEWPORTER, 1 },
 	{ "wp_cursor_shape_manager_v1", SHAPES, 1 }, { "xdg_activation_v1", ACTIVATION, 1 },
-	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 3 },
+	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 4 },
 	{ "zwp_primary_selection_device_manager_v1", PS_MANAGER, 1 },
 	{ "zwlr_data_control_manager_v1", DC_MANAGER, 2 },	/* clipboard tools: wl-copy, a nested desktop's bridge */
 	{ "xdg_toplevel_icon_manager_v1", ICON_MANAGER, 1 },	/* a window's own icon, for the Dock */
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
+
+/* The machine's GPU, W_GPU: its device number there. 0: it has none, and then
+ * nothing says which device a program could make its buffers with */
+static uint64_t gpu_node;
+
+static int version_of(size_t i)
+{
+	return globals[i].kind == DMABUF && !gpu_node ? 3 : globals[i].version;
+}
 
 enum { AR24 = 0x34325241, XR24 = 0x34325258 };	/* DRM's names: BGRA, BGRX */
 
@@ -666,6 +675,24 @@ Obj *offer_for(Obj *dev, Source *src, BOOL drag)
 	return o;
 }
 
+/* What our windows can show and on which GPU it is best made. Rows one after
+ * another (modifier 0) is all that we can read. */
+static void send_feedback(Obj *o)
+{
+	static const struct { uint32_t format, pad; uint64_t modifier; } table[] = { { AR24, 0, 0 }, { XR24, 0, 0 } };
+	static const uint16_t all[] = { 0, 1 };
+	NSData *node = [NSData dataWithBytes:&gpu_node length:sizeof(gpu_node)];
+
+	channel_send(W_FILE, 0, o->client->cid, table, sizeof(table));
+	event(o, 1, "u", (uint32_t)sizeof(table));
+	event(o, 2, "a", node);
+	event(o, 4, "a", node);
+	event(o, 5, "a", [NSData dataWithBytes:all length:sizeof(all)]);
+	event(o, 6, "u", 0);
+	event(o, 3, "");
+	event(o, 0, "");
+}
+
 static void bind_global(Client *c, struct args *a)
 {
 	uint32_t name = U(a);
@@ -673,7 +700,7 @@ static void bind_global(Client *c, struct args *a)
 	int version = I(a);
 	uint32_t oid = U(a);
 
-	if (a->bad || name >= NGLOBALS || ![iface isEqual:@(globals[name].name)] || version < 1 || version > globals[name].version) {
+	if (a->bad || name >= NGLOBALS || ![iface isEqual:@(globals[name].name)] || version < 1 || version > version_of(name)) {
 		a->bad = YES;
 		return;
 	}
@@ -682,8 +709,7 @@ static void bind_global(Client *c, struct args *a)
 	if (o->kind == SHM) {
 		event(o, 0, "u", 0);
 		event(o, 0, "u", 1);
-	} else if (o->kind == DMABUF) {
-		/* Rows one after another (modifier 0) is all that we can read */
+	} else if (o->kind == DMABUF && version < 4) {	/* later: send_feedback */
 		event(o, 0, "u", AR24);
 		event(o, 0, "u", XR24);
 		if (version >= 3) {
@@ -783,7 +809,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(DISPLAY, 1): {
 		Obj *n = NEW(Obj, REGISTRY);
 		for (uint32_t i = 0; i < NGLOBALS; i++)
-			event(n, 0, "usu", i, @(globals[i].name), globals[i].version);
+			event(n, 0, "usu", i, @(globals[i].name), version_of(i));
 		return;
 	}
 	case ON(REGISTRY, 0): bind_global(c, a); return;
@@ -854,6 +880,12 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	}
 
 	case ON(DMABUF, 1): NEW(Params, PARAMS); return;
+	case ON(DMABUF, 2): case ON(DMABUF, 3): {	/* for all, or one surface */
+		Obj *n = NEW(Obj, FEEDBACK);
+		if (!a->bad && o->version >= 4)
+			send_feedback(n);
+		return;
+	}
 	case ON(PARAMS, 1): {
 		Params *p = (Params *)o;
 		Memory *m = take_fd(c);
@@ -1330,7 +1362,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(TOUCH, 0): case ON(OUTPUT, 0): case ON(SHAPES, 0): case ON(SHAPE_DEVICE, 0): case ON(SOURCE, 1):
 	case ON(DEVICE, 2): case ON(OFFER, 2): case ON(WM_BASE, 0): case ON(POSITIONER, 0): case ON(XDG_SURFACE, 0):
 	case ON(TOPLEVEL, 0): case ON(POPUP, 0): case ON(DECO_MANAGER, 0): case ON(DECO, 0): case ON(KDE_DECO, 0):
-	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0):
+	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0): case ON(FEEDBACK, 0):
 	case ON(PS_MANAGER, 2): case ON(PS_SOURCE, 1): case ON(PS_OFFER, 1): case ON(PS_DEVICE, 1):
 	case ON(DC_MANAGER, 2): case ON(DC_SOURCE, 1): case ON(DC_OFFER, 1): case ON(DC_DEVICE, 1):
 	case ON(ICON_MANAGER, 0): case ON(TOPLEVEL_ICON, 0):
@@ -1459,6 +1491,10 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 		add(c, [Obj new], 1, DISPLAY, 1);
 		break;
 	}
+	case W_GPU:
+		if (f->len == sizeof(gpu_node))
+			memcpy(&gpu_node, p, sizeof(gpu_node));
+		break;
 	case W_DATA:
 		if (c && !c->dead) {
 			[c->in appendBytes:p length:f->len];

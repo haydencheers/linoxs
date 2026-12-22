@@ -62,7 +62,13 @@ apps there. So linoxs makes one for each program (`window/app.m`):
   sends its name, command, actions and icon before anything else (`W_APP`,
   `W_ICON`). linoxs-window then writes `envs/NAME/apps/Name.app` if it is not
   there or differs, and becomes it (`execv`, same descriptors). A program
-  without such a file has no app, and a window symbol as its icon.
+  without such a file has no app, and as its icon the one of its window's app
+  id (`set_app_id`), or else a window symbol.
+- A window's own icon (`xdg_toplevel_icon_v1`, 23 Dec 2026): a name in the
+  environment's themes, looked up by the relay as an app id is, or pictures,
+  of which the largest becomes a PNG on the Mac. It comes before its app id's,
+  and after the Mac app's own. Tested in `window-test.py` with
+  `tools/window/icon-client.c`, a window that has only that.
 - The app has a clone of linoxs-window, the icon as `.icns`, and in its
   `Info.plist` the command: `linoxs gui`'s options as they were given, and the
   file's `Exec`. So a value given with `-e` is in that file, in the owner's

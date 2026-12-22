@@ -412,7 +412,9 @@ BSD-3-Clause, glib's LGPL-2.1+) are kept too.
 ## Open questions for the owner
 
 1. Which real workloads should decide whether this is worthwhile over
-   Carrick? A proposed list is in `docs/workloads.md`.
+   Carrick? **Answered: the list in `docs/workloads.md`, accepted as run
+   (plan 0.8); the go decision was taken on it (owner, 18 Dec 2026:
+   workload 07 counts).**
 2. Minimum macOS version: **answered (owner, 19 Dec 2026): macOS 26**, the
    version on the development Mac (26.7.3). Older versions are not tested
    or supported.

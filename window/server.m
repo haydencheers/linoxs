@@ -25,6 +25,21 @@ static NSMutableDictionary<NSNumber *, void (^)(NSData *)> *pipes;
 }
 @end
 @implementation Buffer @end
+@implementation Icon @end
+
+/* The guest answers W_ICON questions in turn: for each, YES if it was asked
+ * for an app id. Once a window has given its own icon, those answers are
+ * left alone. */
+static NSMutableArray<NSNumber *> *icon_asked;
+static BOOL own_icon;
+
+static void ask_icon(const char *name, BOOL app_id)
+{
+	if (!icon_asked)
+		icon_asked = [NSMutableArray new];
+	[icon_asked addObject:@(app_id)];
+	channel_send(W_ICON, 0, 0, name, strlen(name));
+}
 @implementation Params @end
 @implementation Positioner @end
 @implementation Source @end
@@ -510,6 +525,7 @@ static const struct { const char *name; int kind, version; } globals[] = {
 	{ "gtk_shell1", GTK_SHELL, 1 }, { "zwp_linux_dmabuf_v1", DMABUF, 3 },
 	{ "zwp_primary_selection_device_manager_v1", PS_MANAGER, 1 },
 	{ "zwlr_data_control_manager_v1", DC_MANAGER, 2 },	/* clipboard tools: wl-copy, a nested desktop's bridge */
+	{ "xdg_toplevel_icon_manager_v1", ICON_MANAGER, 1 },	/* a window's own icon, for the Dock */
 };
 #define NGLOBALS (sizeof(globals) / sizeof(*globals))
 
@@ -684,7 +700,38 @@ static void bind_global(Client *c, struct args *a)
 		event(o, 0, "u", bus_there ? 2 : 0);	/* we show menu bars: it need not */
 	} else if (o->kind == KDE_MANAGER) {
 		event(o, 0, "u", 2);
+	} else if (o->kind == ICON_MANAGER) {
+		for (int z = 512; z >= 64; z /= 2)	/* the Dock's sizes, in pixels */
+			event(o, 0, "i", z);
+		event(o, 1, "");
 	}
+}
+
+/* A wl_shm picture as a PNG: rows of premultiplied BGRA (or BGRX), which
+ * is Core Graphics' "premultiplied first, 32-bit little-endian" */
+static NSData *png_of(Buffer *b)
+{
+	Memory *m = b->mem;
+
+	if (!m || !m->at || b->drawn || b->w <= 0 || b->h <= 0 || b->w > 1024 || b->h > 1024 || b->stride < b->w * 4 ||
+	    b->offset + (size_t)b->stride * (size_t)b->h > m->size)
+		return nil;
+	CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef g = CGBitmapContextCreate(NULL, (size_t)b->w, (size_t)b->h, 8, (size_t)b->w * 4, rgb,
+		(b->opaque ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst) | kCGBitmapByteOrder32Little);
+	CGColorSpaceRelease(rgb);
+	if (!g)
+		return nil;
+	uint8_t *to = CGBitmapContextGetData(g);
+	for (int y = 0; y < b->h; y++)
+		memcpy(to + (size_t)y * (size_t)b->w * 4, m->at + b->offset + (size_t)y * (size_t)b->stride, (size_t)b->w * 4);
+	CGImageRef pic = CGBitmapContextCreateImage(g);
+	CGContextRelease(g);
+	if (!pic)
+		return nil;
+	NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithCGImage:pic];
+	CGImageRelease(pic);
+	return [r representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
 static NSRect rect(struct args *a)
@@ -970,6 +1017,38 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		return;
 	}
 	case ON(SHAPES, 1): NEW(Obj, SHAPE_DEVICE); return;
+
+	case ON(ICON_MANAGER, 1): NEW(Icon, TOPLEVEL_ICON); return;
+	case ON(ICON_MANAGER, 2): {
+		/* The Dock has one icon for us all: the last that a window asked for,
+		 * unless the Mac app that started us has its own */
+		Obj *t = get(c, a, TOPLEVEL);
+		Icon *i = get(c, a, TOPLEVEL_ICON);
+		if (a->bad || !t || !i || app_info())
+			return;
+		own_icon = YES;
+		if (i->png)
+			dock_icon(i->png);
+		else if (i->name.length)
+			ask_icon(i->name.UTF8String, NO);
+		return;
+	}
+	case ON(TOPLEVEL_ICON, 1): { Icon *i = (Icon *)o; NSString *n = S(a); if (!a->bad) i->name = n; return; }
+	case ON(TOPLEVEL_ICON, 2): {
+		Icon *i = (Icon *)o;
+		Buffer *b = get(c, a, BUFFER);
+		int scale = I(a);
+		if (a->bad || !b || b->w != b->h || scale < 1)
+			return;
+		if (b->w > i->size) {
+			NSData *png = png_of(b);
+			if (png) {
+				i->png = png;
+				i->size = b->w;
+			}
+		}
+		return;
+	}
 	case ON(SHAPE_DEVICE, 1): U(a); cursor_shape(U(a)); return;
 
 	case ON(DATA_MANAGER, 0): {
@@ -1153,7 +1232,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 		const char *app = S(a).UTF8String;
 		if (app && *app && !asked && !app_info()) {
 			asked = YES;
-			channel_send(W_ICON, 0, 0, app, strlen(app));
+			ask_icon(app, YES);
 		}
 		return;
 	}
@@ -1254,6 +1333,7 @@ static void request(Client *c, Obj *o, int op, struct args *a)
 	case ON(ACTIVATION, 0): case ON(DMABUF, 0): case ON(PARAMS, 0):
 	case ON(PS_MANAGER, 2): case ON(PS_SOURCE, 1): case ON(PS_OFFER, 1): case ON(PS_DEVICE, 1):
 	case ON(DC_MANAGER, 2): case ON(DC_SOURCE, 1): case ON(DC_OFFER, 1): case ON(DC_DEVICE, 1):
+	case ON(ICON_MANAGER, 0): case ON(TOPLEVEL_ICON, 0):
 		break;
 	default:
 		a->bad = YES;
@@ -1415,10 +1495,14 @@ void frame_in(const struct win_frame *f, const uint8_t *p)
 		channel_send(W_X11, 0, 0, NULL, 0);
 		break;
 	}
-	case W_ICON:
-		if (!app_info())	/* it has its own */
+	case W_ICON: {
+		BOOL for_app_id = icon_asked.count ? icon_asked.firstObject.boolValue : YES;
+		if (icon_asked.count)
+			[icon_asked removeObjectAtIndex:0];
+		if (!app_info() && !(for_app_id && own_icon))	/* the Mac app's, or the window's own */
 			dock_icon(f->len ? [NSData dataWithBytes:p length:f->len] : nil);
 		break;
+	}
 	case W_PIPE:
 		if (c)
 			[c->fds addObject:@(f->id)];

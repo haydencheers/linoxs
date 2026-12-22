@@ -553,6 +553,12 @@ def icon(g):
     return open(path, 'rb').read()
 
 
+def middle_of(path):
+    """The RGBA of a PNG's middle pixel"""
+    p = png(path)
+    return p[2][p[1] // 2][p[0] // 2 * 4:p[0] // 2 * 4 + 4]
+
+
 def colours(pic):
     s = set()
     for r in pic[2][::4]:
@@ -644,6 +650,32 @@ def main():
     g.end()
     check("the Dock has each program's own icon, and one for those without",
           len(set(icons.values())) == 4 and min(map(len, icons.values())) > 2000, {k: len(v) for k, v in icons.items()})
+
+    # A window's own icon (xdg-toplevel-icon-v1), with an app id nobody knows:
+    # a name in the themes, then a picture (red, tools/window/icon-client.c)
+    if not sh('ls /usr/local/bin/icon-client 2>/dev/null'):
+        linoxs('cp', os.path.dirname(os.path.abspath(__file__)) + '/icon-client.c', NAME + ':/tmp/icon-client.c')
+        sh('command -v wayland-scanner gcc >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
+           'apt-get install -y -qq --no-install-recommends gcc libc6-dev libwayland-dev libwayland-bin wayland-protocols; }; '
+           'cd /tmp && P=/usr/share/wayland-protocols && '
+           'for x in stable/xdg-shell/xdg-shell staging/xdg-toplevel-icon/xdg-toplevel-icon-v1; do '
+           'wayland-scanner client-header $P/$x.xml ${x##*/}-client-protocol.h && wayland-scanner private-code $P/$x.xml ${x##*/}.c; done && '
+           'gcc -O -I. -o /usr/local/bin/icon-client icon-client.c xdg-shell.c xdg-toplevel-icon-v1.c -lwayland-client')
+    g = Gui('/usr/local/bin/icon-client', 'name', 'org.xfce.thunar')
+    g.until('icon-client')
+    time.sleep(1)
+    named = icon(g)
+    g.do('close 0')
+    g.end()
+    g = Gui('/usr/local/bin/icon-client', 'pixels')
+    g.until('icon-client')
+    time.sleep(1)
+    icon(g)
+    middle = middle_of(tmp + '/icon.png')
+    g.do('close 0')
+    g.end()
+    check("a window's own icon in the Dock: by name, and as a picture",
+          named != icons['none'] and len(named) > 2000 and middle[0] > 200 and middle[1] < 90 and middle[2] < 90, (len(named), bytes(middle)))
 
     g = Gui('thunar', '/home/user/demo')
     g.until('demo')

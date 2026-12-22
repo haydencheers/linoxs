@@ -17,7 +17,7 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	POOL, BUFFER, SURFACE, REGION, SUBSURFACE, POINTER, KEYBOARD, TOUCH, SOURCE, OFFER, DEVICE,
 	POSITIONER, XDG_SURFACE, TOPLEVEL, POPUP, DECO, KDE_DECO, VIEWPORT, SHAPE_DEVICE, TOKEN, GTK_SURFACE,
 	DMABUF, PARAMS, PS_MANAGER, PS_SOURCE, PS_OFFER, PS_DEVICE,
-	DC_MANAGER, DC_SOURCE, DC_OFFER, DC_DEVICE };
+	DC_MANAGER, DC_SOURCE, DC_OFFER, DC_DEVICE, ICON_MANAGER, TOPLEVEL_ICON };
 
 @interface Obj : NSObject { @public
 	uint32_t oid;
@@ -55,6 +55,14 @@ enum kind { DISPLAY = 1, REGISTRY, CALLBACK, COMPOSITOR, SUBCOMPOSITOR, SHM, SEA
 	BOOL opaque;
 	BOOL drawn;		/* by the GPU: shown as it is, without a copy */
 	id<MTLTexture> tex;
+}
+@end
+
+/* xdg_toplevel_icon_v1: a name in the environment's themes, or pictures */
+@interface Icon : Obj { @public
+	NSString *name;
+	NSData *png;		/* the largest picture it was given */
+	int size;
 }
 @end
 

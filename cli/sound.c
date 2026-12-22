@@ -5,19 +5,26 @@
  * channels, 32-bit float, from each of the machine's PipeWires (a stream
  * each: root's and, with systemd, each user's own). Core Audio's queue asks
  * for 10 ms at a time on a thread of its own; between the two is a ring for
- * each stream of at most 200 ms, beyond which the oldest is dropped, so that
- * sound never falls behind the picture. The streams are added together. The
+ * each stream of at most 200 ms, beyond which the oldest is dropped, and what
+ * it never got below for a second is dropped too (all but 10 ms), so that
+ * sound does not fall behind the picture. The streams are added together. The
  * queue starts with the first sound and pauses after 2 s without, so that an
  * environment that is quiet keeps nothing of the Mac's sound busy.
  *
  * LINOXS_SOUND=FILE (tests): the samples are added to FILE instead, and
  * each stream's to FILE.N too.
+ *
+ * LINOXS_SOUND_STATS=FILE (measuring): played as usual but at volume 0, and
+ * every 100 ms a line "ms-since-start ms-in-the-ring" goes to FILE; first a
+ * line "device LATENCY SAFETY BUFFER", in frames, as Core Audio gives them
+ * for the output it plays on.
  */
 #include <AudioToolbox/AudioToolbox.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cli.h"
 
@@ -29,12 +36,18 @@
 #define QUIET	200			/* chunks of silence before it pauses */
 
 #define STREAMS	8
+#define WINDOW	100			/* chunks (1 s) over which the ring's low is kept */
+#define KEEP	(RATE / 100 * FRAME)	/* 10 ms: what of that low stays */
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static struct { char ring[RING]; size_t head, used; } st[STREAMS];	/* under lock */
+static struct { char ring[RING]; size_t head, used, low; } st[STREAMS];	/* under lock */
+static unsigned long window;		/* under lock */
 static AudioQueueRef queue;
 static int playing, quiet;		/* under lock */
-static FILE *test, *tests[STREAMS];
+static FILE *test, *tests[STREAMS], *stats;
+static unsigned long fills, dropped, received;	/* bytes, for stats */
+static double started_at;	/* stats: when the queue was started */
+static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 
 static void fill(void *ud, AudioQueueRef q, AudioQueueBufferRef b)
 {
@@ -58,6 +71,29 @@ static void fill(void *ud, AudioQueueRef q, AudioQueueBufferRef b)
 			to[i] += piece[i];
 		if (n > most)
 			most = n;
+		/* What the ring never got below for a second is only delay: the
+		 * Mac's sound starts later than the machine's (Core Audio takes
+		 * about half a second), and the ring fills meanwhile. Dropped, all
+		 * but KEEP, so that sound keeps up with the picture. */
+		if (!window || st[s].used < st[s].low)
+			st[s].low = st[s].used;
+		if (window == WINDOW - 1 && st[s].low > KEEP) {
+			size_t drop = (st[s].low - KEEP) / FRAME * FRAME;
+			st[s].head = (st[s].head + drop) % RING;
+			st[s].used -= drop;
+			dropped += drop;
+		}
+	}
+	window = (window + 1) % WINDOW;
+	if (stats && !fills)
+		fprintf(stats, "first-fill %.1f ms after start, %.1f ms received\n", now_ms() - started_at, received / (double)FRAME * 1000.0 / RATE);
+	if (stats && fills++ % 10 == 0) {
+		size_t used = 0;
+		for (int k = 0; k < STREAMS; k++)
+			used = st[k].used > used ? st[k].used : used;
+		fprintf(stats, "%lu %.1f %.1f %.1f\n", fills * 10, used / (double)FRAME * 1000.0 / RATE,
+			received / (double)FRAME * 1000.0 / RATE, dropped / (double)FRAME * 1000.0 / RATE);
+		fflush(stats);
 	}
 	quiet = most ? 0 : quiet + 1;
 	int pause = quiet >= QUIET && playing;
@@ -80,6 +116,26 @@ static int open_queue(void)
 	};
 	if (AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &queue))
 		return -1;
+	if (getenv("LINOXS_SOUND_STATS") && (stats = fopen(getenv("LINOXS_SOUND_STATS"), "a"))) {
+		AudioQueueSetParameter(queue, kAudioQueueParam_Volume, 0);
+		AudioObjectID dev = 0;
+		UInt32 n = sizeof(dev), lat = 0, safety = 0, buffer = 0;
+		AudioObjectPropertyAddress a = { kAudioHardwarePropertyDefaultOutputDevice,
+			kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+		AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &n, &dev);
+		a.mScope = kAudioDevicePropertyScopeOutput;
+		a.mSelector = kAudioDevicePropertyLatency;
+		n = sizeof(lat);
+		AudioObjectGetPropertyData(dev, &a, 0, NULL, &n, &lat);
+		a.mSelector = kAudioDevicePropertySafetyOffset;
+		n = sizeof(safety);
+		AudioObjectGetPropertyData(dev, &a, 0, NULL, &n, &safety);
+		a.mSelector = kAudioDevicePropertyBufferFrameSize;
+		n = sizeof(buffer);
+		AudioObjectGetPropertyData(dev, &a, 0, NULL, &n, &buffer);
+		fprintf(stats, "device %u %u %u\n", (unsigned)lat, (unsigned)safety, (unsigned)buffer);
+		fflush(stats);
+	}
 	for (int i = 0; i < NBUF; i++) {
 		AudioQueueBufferRef b;
 		if (AudioQueueAllocateBuffer(queue, CHUNK, &b))
@@ -121,8 +177,10 @@ void sound_play(unsigned s, const char *p, size_t n)
 		n = RING;
 	}
 	pthread_mutex_lock(&lock);
+	received += n;
 	if (st[s].used + n > RING) {		/* the oldest goes */
 		size_t drop = st[s].used + n - RING;
+		dropped += drop;
 		st[s].head = (st[s].head + drop) % RING;
 		st[s].used -= drop;
 	}
@@ -136,8 +194,12 @@ void sound_play(unsigned s, const char *p, size_t n)
 	int start = !playing;
 	playing = 1;
 	pthread_mutex_unlock(&lock);
-	if (start)
+	if (start) {
+		started_at = now_ms();
+		if (stats)
+			fprintf(stats, "start with %.1f ms\n", n / (double)FRAME * 1000.0 / RATE);
 		AudioQueueStart(queue, NULL);
+	}
 }
 
 /*

@@ -45,7 +45,7 @@ $(OUT)/linoxs-vm: main.c $(OBJS)
 $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/session.h $(ROOT)/guest/init/windows.h
 	@mkdir -p $(dir $@)
 	@test -n "$(YAML)" || { echo "linoxs needs libyaml to build: brew install libyaml" >&2; exit 1; }
-	$(CC) -O2 -g -Wall -Wextra -I$(YAML)/include -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) $(YAML)/lib/libyaml.a -lz -framework AudioToolbox -framework CoreServices -o $@
+	$(CC) -O2 -g -Wall -Wextra -I$(YAML)/include -DLINOXS_VERSION='"$(shell git -C $(ROOT) log -1 --format='%h, %cs' 2>/dev/null)"' $(filter %.c,$^) $(YAML)/lib/libyaml.a -lz -framework AudioToolbox -framework CoreAudio -framework CoreServices -o $@
 
 # The image store (decision 0007): a separate program, system frameworks only.
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift

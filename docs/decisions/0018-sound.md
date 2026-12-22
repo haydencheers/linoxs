@@ -142,6 +142,33 @@ left in place but switched off:
   the Mac's. `tools/env/sound-test.py --record` runs the recording checks.
 - Never tried: the Mac's real microphone and macOS asking for it.
 
+## Timing against the picture
+
+Measured 23 Dec 2026 (Apple M4 Pro, macOS 26.7.3, the built-in speakers'
+output; `LINOXS_SOUND_STATS`, which plays at volume 0 and logs the ring
+every 100 ms; a 20 s tone with `paplay` in `sound-test`):
+
+- **Before:** the sound was about a quarter of a second late, for good. Core
+  Audio's queue starts calling for sound some 0.46 s after it is started;
+  meanwhile PipeWire sent 0.5 s, the ring kept its 200 ms, and as the two
+  sides then run at the same pace, the ring stayed at 150 to 190 ms (mean
+  169) for the rest of the tone. On top: the queue's 4 buffers of 10 ms and
+  the output's own 1056 + 14 + 512 frames (latency, safety offset, buffer:
+  33 ms) as Core Audio gives them.
+- **Now:** what the ring never got below for a second is dropped, all but
+  10 ms: the ring holds 11 to 52 ms (mean 31; PipeWire writes 43 ms at a
+  time), was never empty after the first second, and dropped nothing more
+  after it. So about 31 + up to 40 + 33, roughly 0.1 s from PipeWire to the
+  speaker: added up from the parts, not measured end to end (that needs a
+  microphone and sound in the room).
+- **What PipeWire is told:** nothing. The pipe sink reports a latency of 0,
+  also with `latency.internal.ns` in its properties (tried), so a video
+  player cannot make up for the 0.1 s. That is within what people do not
+  notice for sound behind the picture (about 0.125 s, ITU-R BT.1359 [I]),
+  so it is left there.
+- The first 0.5 s of a sound that starts from silence is cut short by up to
+  0.5 s: the same as before, when the ring dropped it.
+
 ## Questions left
 
 - The same in Ubuntu 26.04 and Fedora 43 (both have PipeWire 1.x [I]).

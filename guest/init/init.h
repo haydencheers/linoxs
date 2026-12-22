@@ -17,6 +17,9 @@ void become(char **argv, char **env, const char *user, const char *cwd)
 extern int serve_own;
 void own_program(char **argv) __attribute__((noreturn));
 
+/* gpu.c */
+int gpu_node(void);
+
 /* windows.c */
 void make_person(const char *spec);	/* person.c: NAME:UID */
 void person_mac_link(const char *spec);	/* person.c: ~/Mac, with --mac-files */

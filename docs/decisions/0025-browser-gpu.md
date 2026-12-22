@@ -1,14 +1,33 @@
 # 0025: Browsers on the GPU (plan R.12)
 
-Status: **parked, 23 Dec 2026, by the owner.** The design below was approved
-on 22 Dec 2026, but building it found that it cannot work with the Mesa that
-distributions ship (see *Why it stopped*). The ways forward are under
-*Options when it is taken up again*. Nothing of it is in our kernel or
-guest; the trial pieces are kept:
+Status: **go, 23 Dec 2026: option 2, virtio-gpu, is being built** (see
+*virtio-gpu: feasibility* next). The first design, a vgem render node with a
+Vulkan layer, was approved on 22 Dec 2026 and parked the day after, as it
+cannot work with the Mesa that distributions ship (*Why it stopped*). Its
+trial pieces are kept: `tools/uml-build/linoxs-drm.config` and
+`docs/decisions/0025-vgem-platform.patch`; neither is used.
 
-- `tools/uml-build/linoxs-drm.config`: the trial kernel (`VARIANT=-drm`).
-- `docs/decisions/0025-vgem-platform.patch`: vgem as a platform device, for
-  the kernel fork (see below). Not applied.
+## virtio-gpu: feasibility (23 Dec 2026): go
+
+Each doubt about option 2, checked in the source and then by a run. Apple M4
+Pro, macOS 26.7.3, Debian 13 with its own Mesa 25.0.7 (unchanged),
+KosmicKrisp from Homebrew.
+
+| Doubt | Answer | How we know |
+|---|---|---|
+| Does UML's virtio transport work on macOS? | Yes. `virtio_uml.c` speaks vhost-user over a socket; with notifications in the socket ("in-band") it needs no eventfd, the one part macOS lacks. The kernel starts the Mac's side itself. | `/dev/dri/renderD128` appears when a parameter of the driver is written, and vulkaninfo names "Virtio-GPU Venus (Apple M4 Pro)" |
+| Can programs map the GPU's memory? | Yes, through *the window*: the file that is the machine's memory gets a tail that belongs to no RAM, mapped once in the VM and in the kernel. GPU memory for Linux is made there, so nothing is ever mapped into the VM later. | `tools/gpu/draw.c`: four scenes, read back by the program, as the CPU draws them (`gpu-test.sh`) |
+| Can GPU memory go to other programs and the Mac's windows? | Yes: a piece of the window as a dma-buf. Its place in the file is all that linoxs-window needs. | `vkcube --wsi wayland`, 300 frames in a window, no copy |
+| Can virglrenderer's Venus run behind it on macOS? | Yes: contexts, blobs, and fences on each timeline, one sandboxed process for each program. Importing a dma-buf needed one hook of ours (written; not yet run). | the same runs; fences end `vkDeviceWaitIdle` and vkcube's presents |
+
+What it does not change: the kernel is still a process on macOS, and only
+programs are in the VM. UML's own code changes in one place, `physmem.c` (the
+window); the rest is a feature bit in the virtio-gpu driver and a writable
+parameter in `virtio_uml.c`. How it works: `docs/gpu.md`.
+
+Not yet shown: Chromium itself, GBM, and a dma-buf imported by a second
+program. Likelihood, by judgement: R.12 as a whole about 85%; what is left
+is mostly in what Chromium expects of GBM and of ANGLE on Vulkan.
 
 ## The problem
 

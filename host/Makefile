@@ -77,7 +77,7 @@ GPU     := $(ROOT)/gpu
 VIRGL   := $(GPU)/virglrenderer
 GPUGEN  := $(OUT)/gpu/gen/vkr_queue_gen.h
 GPUSRC  := $(wildcard $(VIRGL)/src/venus/*.c) $(VIRGL)/src/virgl_util.c $(wildcard $(VIRGL)/src/mesa/util/*.c)
-GPUOBJS := $(patsubst $(GPU)/%.c,$(OUT)/gpu/%.o,$(GPUSRC)) $(OUT)/gpu/main.o $(OUT)/gpu/vulkan.o
+GPUOBJS := $(patsubst $(GPU)/%.c,$(OUT)/gpu/%.o,$(GPUSRC)) $(OUT)/gpu/main.o $(OUT)/gpu/device.o $(OUT)/gpu/vulkan.o
 GPUINC  := -include $(GPU)/config.h -I$(GPU) -I$(OUT)/gpu/gen $(addprefix -isystem $(VIRGL)/,src src/mesa \
            src/mesa/pipe src/mesa/compat src/gallium/auxiliary src/venus include)
 

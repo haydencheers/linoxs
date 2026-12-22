@@ -311,6 +311,3 @@ NSArray<id<NSPasteboardWriting>> *drag_writers(NSDictionary<NSString *, NSData *
 NSData *keymap(void);
 int linux_key(int mac);
 int is_text_key(int mac);	/* does Option make characters of it? */
-
-/* gpu.m: if this frame is for linoxs-gpu, pass it on and return YES */
-BOOL gpu_frame(const struct win_frame *f, const uint8_t *p);

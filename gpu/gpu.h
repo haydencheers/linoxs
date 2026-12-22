@@ -1,34 +1,94 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* linoxs-gpu: what main.c and vulkan.c give each other and virglrenderer/ */
+/*
+ * linoxs-gpu (docs/gpu.md). Its processes, and what they say to each other:
+ *
+ *   device.c   the virtio-gpu device: talks to the kernel, gives out memory
+ *   main.c     a renderer: one for each program's context, with vulkan.c and
+ *              virglrenderer/
+ */
 #ifndef LINOXS_GPU_H
 #define LINOXS_GPU_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* Pages of the machine that the GPU and a Linux program share. The relay has
- * them as a memory file, and passes that on to the program. */
+/* ---- device.c to and from a renderer, over a socket ---- */
+
+struct msg {
+	uint32_t type, id;
+	uint64_t a, b, c;
+	uint64_t len;		/* bytes that follow */
+};
+
+enum {
+	/* To the renderer */
+	R_START = 1,	/* payload: the program's name */
+	R_SUBMIT,	/* payload: Venus commands */
+	R_FENCE,	/* id: ring, a: number. R_RETIRE when the GPU is there */
+	R_CREATE,	/* id: resource; a: blob id, b: size, c: flags. Back: R_CREATED */
+	R_IMPORT,	/* id: resource of another renderer's; a: place, b: size,
+			 * c: 1 if it was made without a VkDeviceMemory */
+	R_UNREF,	/* id: resource */
+	R_PLACE,	/* the answer to R_ALLOC; a: place, or NOWHERE */
+
+	/* From the renderer */
+	R_CREATED,	/* a: place, or NOWHERE; b: map_info */
+	R_RETIRE,	/* a: number */
+	R_ALLOC,	/* a: size; b: 1 for commands. Back: R_PLACE */
+	R_FREE,		/* a: place, that it no longer uses */
+};
+
+#define NOWHERE UINT64_MAX	/* else a place is an offset in the memory file */
+
+/* The renderer's descriptors, and what its command line has */
+enum { FD_DEVICE = 3, FD_MEMORY = 4, FD_USAGE = 5 };
+enum { MAX_CONTEXTS = 1024 };	/* FD_USAGE: a uint64_t for each, bytes of its own */
+
+int device_main(int kernel, const char *driver);
+int renderer_main(const char *driver, uint64_t limit, int slot);
+
+/* ---- in a renderer ---- */
+
+/* Memory that the GPU and Linux programs share: a piece of the window */
 struct gpu_memory {
-	uint32_t id;
 	uint8_t *at;
 	size_t size;
-	int state;
+	uint64_t place;
+	int refs;
 	struct gpu_memory *next;
 };
 
-/* Waits for the machine; or NULL. COMMANDS: not for pictures and the like, which
+/* Waits for device.c; or NULL. COMMANDS: not for pictures and the like, which
  * are to leave some room */
 struct gpu_memory *gpu_memory_new(uint64_t size, int commands);
+struct gpu_memory *gpu_memory_ref(struct gpu_memory *m);
 void gpu_memory_free(struct gpu_memory *m);
 struct gpu_memory *gpu_memory_at(const void *at);
-uint64_t gpu_machine_size(void);
+struct gpu_memory *gpu_memory_of(uint32_t resource);	/* a new reference */
+uint64_t gpu_memory_limit(void);
 uint64_t gpu_memory_used(void);
 
-/* Set by what makes a "blob", for the thread that asked: its descriptor is the
- * relay's, not one of ours */
+/* Memory that only the GPU uses: count SIZE more bytes, if all renderers
+ * together may have them; and back */
+int gpu_own_more(uint64_t size);
+void gpu_own_less(uint64_t size);
+uint64_t gpu_own_limit(void);
+uint64_t gpu_own_used(void);
+
+/* Set by what makes a "blob", for the thread that asked: its descriptor
+ * stands for this */
 extern _Thread_local struct gpu_memory *gpu_exported;
+/* Set by vkr_device_memory.c before vkAllocateMemory with a descriptor to
+ * import: the resource that it stands for */
+extern _Thread_local uint32_t gpu_importing;
+
+/* A descriptor to give and take where Linux has a dma-buf: it stands for
+ * memory, and has none */
+int gpu_token(void);
 
 /* The Mac's Vulkan driver; NULL, or what is wrong */
 const char *vulkan_load(const char *path);
+
+const char *sandbox(int renderer);
 
 #endif

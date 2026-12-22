@@ -1177,6 +1177,58 @@ index 8e8a8bf51..35db6a2f5 100644
  }
 +#endif
  
+diff --git a/arch/um/drivers/virtio_uml.c b/arch/um/drivers/virtio_uml.c
+index 7425a8548..5fe863a3d 100644
+--- a/arch/um/drivers/virtio_uml.c
++++ b/arch/um/drivers/virtio_uml.c
+@@ -28,6 +28,8 @@
+ #include <linux/virtio.h>
+ #include <linux/virtio_config.h>
+ #include <linux/virtio_ring.h>
++#include <linux/virtio_gpu.h>
++#include <linux/virtio_ids.h>
+ #include <linux/time-internal.h>
+ #include <linux/virtio-uml.h>
+ #include <shared/as-layout.h>
+@@ -1113,6 +1115,19 @@ static const char *vu_bus_name(struct virtio_device *vdev)
+ 	return vu_dev->pdev->name;
+ }
+ 
++/* A GPU's memory that programs see is in the window (kernel/physmem.c), which
++ * the device's side has in the file that vhost_user_set_mem_table sends. */
++static bool vu_get_shm_region(struct virtio_device *vdev,
++			      struct virtio_shm_region *region, u8 id)
++{
++	if (vdev->id.device != VIRTIO_ID_GPU ||
++	    id != VIRTIO_GPU_SHM_ID_HOST_VISIBLE || !um_window_size)
++		return false;
++	region->addr = physmem_size;
++	region->len = um_window_size;
++	return true;
++}
++
+ static const struct virtio_config_ops virtio_uml_config_ops = {
+ 	.get = vu_get,
+ 	.set = vu_set,
+@@ -1124,6 +1139,7 @@ static const struct virtio_config_ops virtio_uml_config_ops = {
+ 	.get_features = vu_get_features,
+ 	.finalize_features = vu_finalize_features,
+ 	.bus_name = vu_bus_name,
++	.get_shm_region = vu_get_shm_region,
+ };
+ 
+ static void virtio_uml_release_dev(struct device *d)
+@@ -1403,7 +1419,9 @@ static const struct kernel_param_ops vu_cmdline_param_ops = {
+ 	.get = vu_cmdline_get,
+ };
+ 
+-device_param_cb(device, &vu_cmdline_param_ops, NULL, S_IRUSR);
++/* Writable: linoxs adds its GPU when the first program wants it */
++device_param_cb(device, &vu_cmdline_param_ops, NULL,
++		IS_ENABLED(CONFIG_UML_HOST_LINOXS) ? 0600 : S_IRUSR);
+ __uml_help(vu_cmdline_param_ops,
+ "virtio_uml.device=<socket>:<virtio_id>[:<platform_id>]\n"
+ "    Configure a virtio device over a vhost-user socket.\n"
 diff --git a/arch/um/include/asm/Kbuild b/arch/um/include/asm/Kbuild
 index 30fa8a745..28742f963 100644
 --- a/arch/um/include/asm/Kbuild
@@ -1423,9 +1475,18 @@ index 826ec44b5..4c3b28824 100644
  #endif
  #endif
 diff --git a/arch/um/include/asm/pgtable.h b/arch/um/include/asm/pgtable.h
-index 88ea84343..6925d2e61 100644
+index 88ea84343..2157184ad 100644
 --- a/arch/um/include/asm/pgtable.h
 +++ b/arch/um/include/asm/pgtable.h
+@@ -47,7 +47,7 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
+ #endif
+ 
+ #define VMALLOC_OFFSET	(__va_space)
+-#define VMALLOC_START	((high_physmem + VMALLOC_OFFSET) & ~(VMALLOC_OFFSET-1))
++#define VMALLOC_START	((high_physmem + um_window_size + VMALLOC_OFFSET) & ~(VMALLOC_OFFSET-1))
+ #define VMALLOC_END	(TASK_SIZE-2*PAGE_SIZE)
+ #define MODULES_VADDR	VMALLOC_START
+ #define MODULES_END	VMALLOC_END
 @@ -80,13 +80,18 @@ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];
  #define pmd_clear(xp)	do { pmd_val(*(xp)) = _PAGE_NEEDSYNC; } while (0)
  
@@ -1630,6 +1691,19 @@ index 13a300994..e1af75d01 100644
  }
  
  static inline void flush_tlb_kernel_range(unsigned long start,
+diff --git a/arch/um/include/shared/as-layout.h b/arch/um/include/shared/as-layout.h
+index fcc3c3391..66a07798a 100644
+--- a/arch/um/include/shared/as-layout.h
++++ b/arch/um/include/shared/as-layout.h
+@@ -64,6 +64,8 @@ struct task_struct;
+ extern struct task_struct *cpu_tasks[];
+ 
+ extern unsigned long long physmem_size;
++/* Host memory behind the machine's own, in the same file (physmem.c) */
++extern unsigned long long um_window_size;
+ 
+ extern unsigned long high_physmem;
+ extern unsigned long uml_physmem;
 diff --git a/arch/um/include/shared/smp.h b/arch/um/include/shared/smp.h
 index dbd96fe68..410b708f9 100644
 --- a/arch/um/include/shared/smp.h
@@ -1773,6 +1847,74 @@ index 96314c31e..e9e2f2469 100644
 +/* No libc in the image under the linoxs host. */
  EXPORT_SYMBOL(syscall);
 +#endif
+diff --git a/arch/um/kernel/physmem.c b/arch/um/kernel/physmem.c
+index d703a6ec3..228a7e311 100644
+--- a/arch/um/kernel/physmem.c
++++ b/arch/um/kernel/physmem.c
+@@ -18,6 +18,15 @@
+ 
+ static int physmem_fd = -1;
+ 
++/*
++ * The window: memory of the host's that devices give to this machine, such as
++ * a GPU's. It follows the machine's own memory in the same file, at the same
++ * distance from uml_physmem, so whatever maps or copies a page by its
++ * physical address works there too. It is no RAM: it has no struct pages, and
++ * takes none of the host's memory until the device's side uses it.
++ */
++unsigned long long um_window_size;
++
+ /* Changed during early boot */
+ unsigned long high_physmem;
+ EXPORT_SYMBOL(high_physmem);
+@@ -72,7 +81,7 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
+ 		exit(1);
+ 	}
+ 
+-	physmem_fd = create_mem_file(len);
++	physmem_fd = create_mem_file(len + um_window_size);
+ 
+ 	err = os_map_memory((void *) reserve_end, physmem_fd, reserve,
+ 			    map_size, 1, 1, 1);
+@@ -83,6 +92,13 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
+ 		exit(1);
+ 	}
+ 
++	if (um_window_size &&
++	    os_map_memory((void *)(start + len), physmem_fd, len,
++			  um_window_size, 1, 1, 0) < 0) {
++		os_warn("setup_physmem - no device memory window\n");
++		um_window_size = 0;
++	}
++
+ 	/*
+ 	 * Special kludge - This page will be mapped in to userspace processes
+ 	 * from physmem_fd, so it needs to be written out there.
+@@ -101,7 +117,7 @@ int phys_mapping(unsigned long phys, unsigned long long *offset_out)
+ {
+ 	int fd = -1;
+ 
+-	if (phys < physmem_size) {
++	if (phys < physmem_size + um_window_size) {
+ 		fd = physmem_fd;
+ 		*offset_out = phys;
+ 	}
+@@ -127,3 +143,15 @@ __uml_setup("mem=", uml_mem_setup,
+ "    be more, and the excess, if it's ever used, will just be swapped out.\n"
+ "	Example: mem=64M\n\n"
+ );
++
++static int __init uml_window_setup(char *line, int *add)
++{
++	*add = 0;
++	um_window_size = memparse(line, &line);
++	return 0;
++}
++__uml_setup("window=", uml_window_setup,
++"window=<Size>\n"
++"    How much address space to keep for memory that devices on the host give\n"
++"    to this machine (virtio-gpu). It takes memory only as it is used.\n\n"
++);
 diff --git a/arch/um/kernel/process.c b/arch/um/kernel/process.c
 index 63b38a3f7..3240f4cc2 100644
 --- a/arch/um/kernel/process.c
@@ -2809,7 +2951,7 @@ index bb764525e..3637cdb11 100644
  
  	/*
 diff --git a/arch/um/kernel/um_arch.c b/arch/um/kernel/um_arch.c
-index a7098d59a..e80cbcf2a 100644
+index a7098d59a..a166f17d4 100644
 --- a/arch/um/kernel/um_arch.c
 +++ b/arch/um/kernel/um_arch.c
 @@ -317,6 +317,19 @@ static int __init parse_host_cpu_line(char *line)
@@ -2840,6 +2982,94 @@ index a7098d59a..e80cbcf2a 100644
  
  int __init linux_main(int argc, char **argv, char **envp)
  {
+@@ -453,6 +467,11 @@ int __init linux_main(int argc, char **argv, char **envp)
+ 
+ 	high_physmem = uml_physmem + physmem_size;
+ 
++	um_window_size = PAGE_ALIGN(um_window_size);
++	if (um_window_size > max_physmem - physmem_size ||
++	    max_physmem - physmem_size - um_window_size < physmem_size)
++		um_window_size = 0;	/* no room for it and for vmalloc */
++
+ 	start_vm = VMALLOC_START;
+ 
+ 	virtmem_size = physmem_size;
+diff --git a/drivers/gpu/drm/virtio/virtgpu_drv.c b/drivers/gpu/drm/virtio/virtgpu_drv.c
+index 405097e38..8a591e285 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_drv.c
++++ b/drivers/gpu/drm/virtio/virtgpu_drv.c
+@@ -167,6 +167,7 @@ static unsigned int features[] = {
+ 	VIRTIO_GPU_F_RESOURCE_BLOB,
+ 	VIRTIO_GPU_F_CONTEXT_INIT,
+ 	VIRTIO_GPU_F_BLOB_ALIGNMENT,
++	VIRTIO_GPU_F_LINOXS_PLACES,
+ };
+ static struct virtio_driver virtio_gpu_driver = {
+ 	.feature_table = features,
+diff --git a/drivers/gpu/drm/virtio/virtgpu_drv.h b/drivers/gpu/drm/virtio/virtgpu_drv.h
+index 744990775..f5c6c74c3 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_drv.h
++++ b/drivers/gpu/drm/virtio/virtgpu_drv.h
+@@ -112,6 +112,7 @@ struct virtio_gpu_object_vram {
+ 	uint32_t map_state;
+ 	uint32_t map_info;
+ 	struct drm_mm_node vram_node;
++	u64 at;		/* physical address: vram_node's, or the device's choice */
+ };
+ 
+ #define to_virtio_gpu_shmem(virtio_gpu_object) \
+diff --git a/drivers/gpu/drm/virtio/virtgpu_ioctl.c b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+index 3d8e4ccdb..584a896be 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_ioctl.c
++++ b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+@@ -552,6 +552,10 @@ static int virtio_gpu_resource_create_blob_ioctl(struct drm_device *dev,
+ 	bo->host3d_blob = host3d_blob;
+ 	bo->blob_mem = rc_blob->blob_mem;
+ 	bo->blob_flags = rc_blob->blob_flags;
++	/* All that is shared has a place there; it is mapped at the first mmap */
++	if (bo->blob_flags & VIRTGPU_BLOB_FLAG_USE_SHAREABLE && host3d_blob &&
++	    virtio_has_feature(vgdev->vdev, VIRTIO_GPU_F_LINOXS_PLACES))
++		bo->blob_flags |= VIRTGPU_BLOB_FLAG_USE_MAPPABLE;
+ 
+ 	obj = &bo->base.base;
+ 	if (params.blob_flags & VIRTGPU_BLOB_FLAG_USE_CROSS_DEVICE) {
+diff --git a/drivers/gpu/drm/virtio/virtgpu_vq.c b/drivers/gpu/drm/virtio/virtgpu_vq.c
+index e5e1af8b8..76b8c8d5f 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_vq.c
++++ b/drivers/gpu/drm/virtio/virtgpu_vq.c
+@@ -1372,6 +1372,10 @@ static void virtio_gpu_cmd_resource_map_cb(struct virtio_gpu_device *vgdev,
+ 
+ 	if (resp_type == VIRTIO_GPU_RESP_OK_MAP_INFO) {
+ 		vram->map_info = resp->map_info;
++		vram->at = vram->vram_node.start;
++		if (virtio_has_feature(vgdev->vdev, VIRTIO_GPU_F_LINOXS_PLACES))
++			vram->at = vgdev->host_visible_region.addr +
++				   ((u64)le32_to_cpu(resp->padding) << PAGE_SHIFT);
+ 		vram->map_state = STATE_OK;
+ 	} else {
+ 		vram->map_state = STATE_ERR;
+diff --git a/drivers/gpu/drm/virtio/virtgpu_vram.c b/drivers/gpu/drm/virtio/virtgpu_vram.c
+index 4ae3cbc35..112f3f0e2 100644
+--- a/drivers/gpu/drm/virtio/virtgpu_vram.c
++++ b/drivers/gpu/drm/virtio/virtgpu_vram.c
+@@ -71,7 +71,7 @@ static int virtio_gpu_vram_mmap(struct drm_gem_object *obj,
+ 		return -EINVAL;
+ 
+ 	ret = io_remap_pfn_range(vma, vma->vm_start,
+-				 (vram->vram_node.start >> PAGE_SHIFT) + vma->vm_pgoff,
++				 (vram->at >> PAGE_SHIFT) + vma->vm_pgoff,
+ 				 vm_size, vma->vm_page_prot);
+ 	return ret;
+ }
+@@ -104,7 +104,7 @@ struct sg_table *virtio_gpu_vram_map_dma_buf(struct virtio_gpu_object *bo,
+ 	if (ret)
+ 		goto out;
+ 
+-	addr = dma_map_resource(dev, vram->vram_node.start,
++	addr = dma_map_resource(dev, vram->at,
+ 				vram->vram_node.size, dir,
+ 				DMA_ATTR_SKIP_CPU_SYNC);
+ 	ret = dma_mapping_error(dev, addr);
 diff --git a/fs/binfmt_elf.c b/fs/binfmt_elf.c
 index 16a56b6b3..85e002289 100644
 --- a/fs/binfmt_elf.c
@@ -3373,6 +3603,23 @@ index 485df9c2d..68e84615a 100644
  
  #ifndef CONFIG_MMU
  #define randomize_va_space 0
+diff --git a/include/uapi/linux/virtio_gpu.h b/include/uapi/linux/virtio_gpu.h
+index 4f530d900..b1f85ec7d 100644
+--- a/include/uapi/linux/virtio_gpu.h
++++ b/include/uapi/linux/virtio_gpu.h
+@@ -72,6 +72,12 @@
+  * must be aligned to that value.
+  */
+ #define VIRTIO_GPU_F_BLOB_ALIGNMENT      5
++/*
++ * linoxs, not in the virtio specification: the device chooses where in the
++ * host visible region a blob is, and says so in
++ * virtio_gpu_resp_map_info.padding, in pages of the guest's.
++ */
++#define VIRTIO_GPU_F_LINOXS_PLACES       23
+ 
+ enum virtio_gpu_ctrl_type {
+ 	VIRTIO_GPU_UNDEFINED = 0,
 diff --git a/lib/crc/Kconfig b/lib/crc/Kconfig
 index 927fc6a6b..5bacef8b9 100644
 --- a/lib/crc/Kconfig

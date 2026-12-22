@@ -3,7 +3,7 @@
 # Build the UML kernel for the linoxs macOS host (CONFIG_UML_HOST_LINOXS) in
 # a Debian 13 container. Source: a case-sensitive checkout (default
 # /Volumes/linoxs-cs/linux; KSRC=...). Objects: O=/work/build-linoxs[VARIANT] on the
-# linoxs-uml container volume. Result: build/uml-linoxs/linux.elf plus logs.
+# linoxs-uml container volume (VOLUME=...: another, for a second checkout). Result: build/uml-linoxs/linux.elf plus logs.
 #
 #   tools/uml-build/linoxs-kernel.sh            defconfig + fragments, build
 #   TARGET=olddefconfig tools/uml-build/...     any make target instead
@@ -27,7 +27,7 @@ cp "$here/linoxs.config" "$here/linoxs-host.config" "$out/"
 rsync -a "$root/kernel/overlay/" "$ksrc/"
 
 container run --rm -i -c "${CPUS:-8}" -m "${MEMORY:-12G}" \
-	--volume linoxs-uml:/work --volume "$ksrc:/src" --volume "$out:/out" \
+	--volume "${VOLUME:-linoxs-uml}:/work" --volume "$ksrc:/src" --volume "$out:/out" \
 	debian:13 /bin/sh -s <<INNER 2>&1 | grep -v '^\[' | tee "$out/run.log"
 set -e
 export DEBIAN_FRONTEND=noninteractive

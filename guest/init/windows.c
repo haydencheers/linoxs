@@ -47,14 +47,14 @@ struct out {			/* bytes for a client, and descriptors with them */
 
 static struct client {
 	uint32_t id;
-	int fd, gpu;		/* GPU: its bytes are for linoxs-gpu */
+	int fd;
 	pid_t pid;
 	struct out *first, *last;
 	size_t waiting;
 	int held[MAX_FDS], nheld;	/* for its next W_DATA */
 } clients[MAX_CLIENTS];
 
-enum kind { MEMORY, PIPE_OUT, PIPE_IN, EVENT };
+enum kind { MEMORY, PIPE_OUT, PIPE_IN };
 static struct thing {		/* a descriptor with a number */
 	uint32_t id;
 	enum kind kind;
@@ -67,7 +67,6 @@ static struct thing {		/* a descriptor with a number */
 
 static uint32_t next_id = 1;
 static char dir[64];
-static int gpu_fd = -1;		/* the listening socket for Venus */
 
 /* X11, for programs that know nothing else: two sockets, as X has them, and on
  * the first connection xwayland-satellite, which starts the environment's
@@ -407,7 +406,8 @@ static int client_read(struct client *c)
 			memcpy(&fd, CMSG_DATA(h) + i * sizeof(int), sizeof(fd));
 			fstat(fd, &st);
 			uint32_t id = next_id++ & 0x7fffffff;
-			if (S_ISREG(st.st_mode)) {
+			/* a dma-buf says its size, but not that it is a file */
+			if (S_ISREG(st.st_mode) || (!(st.st_mode & S_IFMT) && st.st_size > 0)) {
 				share(thing(id, MEMORY, fd), c->id, (uint64_t)st.st_size);
 			} else {
 				fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -1511,10 +1511,6 @@ static void handle(struct win_frame *f, char *p)
 		return;
 	}
 	case W_GONE:
-		/* Without its GPU a program cannot go on, and Mesa would end
-		 * it; but if it is reading, Mesa reads for ever. */
-		if (c && c->gpu && c->pid > 1)
-			kill(c->pid, SIGABRT);
 		if (c)
 			drop(c, 0);
 		return;
@@ -1526,43 +1522,8 @@ static void handle(struct win_frame *f, char *p)
 		}
 		return;
 	case W_CLOSE:
-		if (f->id == W_GPU_IDS)
-			for (struct thing *n, *i = things; i; i = n) {
-				n = i->next;
-				if (i->id > W_GPU_IDS)
-					forget(i);
-			}
-		else if (t)
+		if (t)
 			forget(t);
-		return;
-	case W_ALLOC: {
-		uint64_t size;
-		if (t || f->len != 8)
-			return;
-		memcpy(&size, p, 8);
-		int fd = memfd_create("linoxs-gpu", MFD_CLOEXEC);
-		if (fd >= 0 && ftruncate(fd, (off_t)size))
-			size = 0;
-		share(thing(f->id, MEMORY, fd), 0, size);
-		return;
-	}
-	case W_GIVE:
-		if (t && c)
-			hold(c, fcntl(t->fd, F_DUPFD_CLOEXEC, 3));
-		return;
-	case W_EVENT: {
-		int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-		if (t || fd < 0)
-			return;
-		thing(f->id, EVENT, fd);
-		hold(c, fcntl(fd, F_DUPFD_CLOEXEC, 3));
-		return;
-	}
-	case W_SIGNAL:
-		if (t && t->kind == EVENT) {
-			eventfd_write(t->fd, 1);
-			forget(t);
-		}
 		return;
 	case W_WRITE:
 		if (!t || t->kind != PIPE_OUT || t->last)
@@ -1987,17 +1948,16 @@ static void serve(int listener, pid_t prog)
 			}
 		int ib = n + nt;
 		pf[ib] = (struct pollfd){ .fd = bus_fd, .events = POLLIN };
-		pf[ib + 1] = (struct pollfd){ .fd = gpu_fd, .events = POLLIN };
 		for (int i = 0; i < 2; i++)
-			pf[ib + 2 + i] = (struct pollfd){ .fd = x_is == X_WAITS ? x_fd[i] : -1, .events = POLLIN };
-		pf[ib + 4] = (struct pollfd){ .fd = open_fd, .events = POLLIN };
+			pf[ib + 1 + i] = (struct pollfd){ .fd = x_is == X_WAITS ? x_fd[i] : -1, .events = POLLIN };
+		pf[ib + 3] = (struct pollfd){ .fd = open_fd, .events = POLLIN };
 		for (int h = 0; h < MAX_HELD; h++)
-			pf[ib + 5 + h] = (struct pollfd){ .fd = held[h].fd > 0 ? held[h].lfd : -1, .events = POLLIN };
-		pf[ib + 5 + MAX_HELD] = (struct pollfd){ .fd = adopt_ctl, .events = POLLIN };
+			pf[ib + 4 + h] = (struct pollfd){ .fd = held[h].fd > 0 ? held[h].lfd : -1, .events = POLLIN };
+		pf[ib + 4 + MAX_HELD] = (struct pollfd){ .fd = adopt_ctl, .events = POLLIN };
 		/* a child may end between waitpid and here: look again soon */
-		if (poll(pf, (nfds_t)(ib + 6 + MAX_HELD), status < 0 ? 1000 : 100) < 0)
+		if (poll(pf, (nfds_t)(ib + 5 + MAX_HELD), status < 0 ? 1000 : 100) < 0)
 			continue;
-		if (pf[ib + 5 + MAX_HELD].revents) {
+		if (pf[ib + 4 + MAX_HELD].revents) {
 			/* another connection of the program we took on */
 			pid_t ap;
 			int got = recv_fds(adopt_ctl, &ap, adopt_fds, 1 + MAX_MORE);
@@ -2012,11 +1972,11 @@ static void serve(int listener, pid_t prog)
 			continue;
 		}
 		for (int h = 0; h < MAX_HELD; h++)
-			if (pf[ib + 5 + h].revents && held[h].fd > 0)
+			if (pf[ib + 4 + h].revents && held[h].fd > 0)
 				hand_over(&held[h]);
-		if (pf[ib + 4].revents)
+		if (pf[ib + 3].revents)
 			read_links();
-		if (pf[ib + 2].revents || pf[ib + 3].revents) {
+		if (pf[ib + 1].revents || pf[ib + 2].revents) {
 			x_is = X_ASKED;
 			frame(W_X11, 0, 0, NULL, 0);
 		}
@@ -2057,10 +2017,8 @@ static void serve(int listener, pid_t prog)
 				n_clients--;
 			}
 		}
-		for (int gpu = 0; gpu < 2; gpu++) {
-			if (!pf[gpu ? ib + 1 : 1].revents)
-				continue;
-			int s = accept4(gpu ? gpu_fd : listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK), i;
+		if (pf[1].revents) {
+			int s = accept4(listener, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK), i;
 			for (i = 0; i < MAX_CLIENTS && clients[i].fd >= 0; i++)
 				;
 			if (s >= 0 && i == MAX_CLIENTS) {
@@ -2069,9 +2027,9 @@ static void serve(int listener, pid_t prog)
 				struct ucred who = { 0 };
 				socklen_t wl = sizeof(who);
 				getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl);
-				if (!gpu && split_off(s, who.pid))
-					continue;		/* held, for another Mac app */
-				clients[i] = (struct client){ .id = next_client++, .fd = s, .gpu = gpu };
+				if (split_off(s, who.pid))
+					goto held;	/* for another Mac app */
+				clients[i] = (struct client){ .id = next_client++, .fd = s };
 				n_clients++;
 				had = 1;
 				clients[i].pid = who.pid;
@@ -2080,11 +2038,11 @@ static void serve(int listener, pid_t prog)
 				 * `linoxs desktop` gives a nested desktop, which takes
 				 * the size it is given and has no other way to say */
 				char want[256] = "";
-				if (!gpu)
-					wanted_size(who.pid, want, sizeof(want));
-				frame(gpu ? W_GPU : W_CLIENT, clients[i].id, (uint32_t)who.pid, want, (uint32_t)strlen(want));
+				wanted_size(who.pid, want, sizeof(want));
+				frame(W_CLIENT, clients[i].id, (uint32_t)who.pid, want, (uint32_t)strlen(want));
 			}
 		}
+held:
 		if (pf[0].revents) {
 			ssize_t r = read(0, in + len, sizeof(in) - len);
 			if (r == 0 || (r < 0 && errno != EINTR && errno != EAGAIN))
@@ -2239,30 +2197,19 @@ char **start_windows(char **env, char ***argvp, int bus)
 	for (int i = 0; i < MAX_CLIENTS; i++)
 		clients[i].fd = -1;
 	if (serve_gpu) {
-		/* Mesa's Vulkan driver for virtual machines, Venus, over the
-		 * socket that it has for tests (decision 0014) */
-		gpu_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-		snprintf(a.sun_path, sizeof(a.sun_path), "%s/gpu-0", dir);
-		if (gpu_fd < 0 || bind(gpu_fd, (struct sockaddr *)&a, sizeof(a)) || listen(gpu_fd, 16)) {
-			fprintf(stderr, "linoxs: %s: %s\n", a.sun_path, strerror(errno));
-			_exit(126);
-		}
-		env = with(env, "VN_DEBUG", "vtest", 0);
-		env = with(env, "VTEST_SOCKET_NAME", a.sun_path, 1);
-		/* A third of the CPU time that GTK 4 takes with cairo */
+		/* Mesa's Vulkan driver for virtual machines, Venus, finds
+		 * /dev/dri/renderD128 by itself (gpu.c, decision 0025).
+		 * A third of the CPU time that GTK 4 takes with cairo: */
 		if (has_venus() && gtk4_minor() >= 14)
 			env = with(env, "GSK_RENDERER", "vulkan", 0);
-		if (gl_on_gpu(env) && has_venus()) {
-			/* OpenGL through Vulkan. With LIBGL_ALWAYS_SOFTWARE,
-			 * as otherwise Mesa wants a /dev/dri: linoxs-gpu tells
-			 * Zink that it is a CPU (gpu/vulkan.c), and the real
-			 * one, llvmpipe, must not be found before it. */
-			env = with(env, "LIBGL_ALWAYS_SOFTWARE", "1", 1);
+		if (gl_on_gpu(env) && has_venus()) {	/* OpenGL through Vulkan */
+			env = with(env, "LIBGL_ALWAYS_SOFTWARE", "0", 0);
 			env = with(env, "MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
-			env = with(env, "VK_LOADER_DRIVERS_DISABLE", "*lvp*", 0);
 			env = with(env, "ZINK_INLINE_UNIFORMS", "0", 0);
 		}
-
+	} else {
+		/* Another program may have brought the device */
+		env = with(env, "VK_LOADER_DRIVERS_DISABLE", "*virtio*", 0);
 	}
 	if (logged_in) {	/* that directory is the login's, for all of them */
 		snprintf(a.sun_path, sizeof(a.sun_path), "%s/wayland-0", dir);
@@ -2313,7 +2260,7 @@ char **start_windows(char **env, char ***argvp, int bus)
 			close(waits[0]);
 		open_wait = waits[1];
 		for (int i = 3; i < 1024; i++)
-			if (i != s && i != open_wait && i != bus_fd && i != gpu_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd && i != adopt_ctl && !is_adopted(i))
+			if (i != s && i != open_wait && i != bus_fd && i != open_fd && i != x_fd[0] && i != x_fd[1] && i != lock_fd && i != adopt_ctl && !is_adopted(i))
 				close(i);
 		prctl(PR_SET_CHILD_SUBREAPER, 1);
 		send_entry();

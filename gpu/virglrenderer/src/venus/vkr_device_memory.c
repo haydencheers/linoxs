@@ -9,6 +9,7 @@
 
 #include "vkr_device_memory_gen.h"
 #include "vkr_physical_device.h"
+#include "../../../gpu.h"	/* linoxs */
 
 static bool
 vkr_get_fd_info_from_resource_info(struct vkr_context *ctx,
@@ -37,6 +38,7 @@ vkr_get_fd_info_from_resource_info(struct vkr_context *ctx,
    int fd = os_dupfd_cloexec(res->u.fd);
    if (fd < 0)
       return false;
+   gpu_importing = res->res_id;	/* linoxs: what the descriptor stands for */
 
    *out = (VkImportMemoryFdInfoKHR){
       .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,

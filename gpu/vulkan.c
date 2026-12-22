@@ -31,6 +31,7 @@
 enum { TYPE_OWN, TYPE_SHARED };		/* our memory types */
 
 _Thread_local struct gpu_memory *gpu_exported;
+_Thread_local uint32_t gpu_importing;
 
 static PFN_vkGetInstanceProcAddr driver;
 
@@ -122,43 +123,12 @@ static void *cut(const void *head, VkStructureType t)
 
 /* ---- instance ---- */
 
-/*
- * Zink, Mesa's OpenGL on Vulkan, wants a /dev/dri for a window, unless it is
- * told to draw with the CPU (LIBGL_ALWAYS_SOFTWARE, which the relay sets). Then
- * it takes the first device that says that it is a CPU. So ours says that, to
- * Zink only.
- */
-enum { ZINKS = 256 };
-static pthread_mutex_t zink_lock = PTHREAD_MUTEX_INITIALIZER;
-static void *zinks[ZINKS];	/* instances and physical devices */
-
-static int zink(void *h, int set)	/* SET: 1, 0, or -1 to ask */
-{
-	int at = -1, room = -1;
-
-	pthread_mutex_lock(&zink_lock);
-	for (int i = 0; i < ZINKS; i++)
-		if (zinks[i] == h)
-			at = i;
-		else if (!zinks[i] && room < 0)
-			room = i;
-	if (set == 1 && at < 0 && room >= 0)
-		zinks[room] = h;
-	if (set == 0 && at >= 0)
-		zinks[at] = NULL;
-	pthread_mutex_unlock(&zink_lock);
-	return at >= 0;
-}
-
 VkResult vkCreateInstance(const VkInstanceCreateInfo *c, const VkAllocationCallbacks *a, VkInstance *i)
 {
 	VkResult r = ((PFN_vkCreateInstance)driver(NULL, "vkCreateInstance"))(c, a, i);
 
-	if (!r) {
-		const VkApplicationInfo *app = c->pApplicationInfo;
+	if (!r)
 		find_phys(*i);
-		zink(*i, app && app->pEngineName && !strcmp(app->pEngineName, "mesa zink"));
-	}
 	return r;
 }
 
@@ -169,31 +139,22 @@ VkResult vkEnumerateInstanceVersion(uint32_t *v)
 
 void vkDestroyInstance(VkInstance i, const VkAllocationCallbacks *a)
 {
-	zink(i, 0);
 	PHYS(vkDestroyInstance)(i, a);
 }
 
 void vkGetPhysicalDeviceProperties(VkPhysicalDevice p, VkPhysicalDeviceProperties *o)
 {
 	PHYS(vkGetPhysicalDeviceProperties)(p, o);
-	if (zink(p, -1))
-		o->deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
 }
 
 void vkGetPhysicalDeviceProperties2(VkPhysicalDevice p, VkPhysicalDeviceProperties2 *o)
 {
 	PHYS(vkGetPhysicalDeviceProperties2)(p, o);
-	if (zink(p, -1))
-		o->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
 }
 
 VkResult vkEnumeratePhysicalDevices(VkInstance i, uint32_t *n, VkPhysicalDevice *p)
 {
-	VkResult r = PHYS(vkEnumeratePhysicalDevices)(i, n, p);
-
-	for (uint32_t k = 0; p && r >= 0 && k < *n; k++)
-		zink(p[k], zink(i, -1));
-	return r;
+	return PHYS(vkEnumeratePhysicalDevices)(i, n, p);
 }
 
 VkResult vkEnumeratePhysicalDeviceGroups(VkInstance i, uint32_t *n, VkPhysicalDeviceGroupProperties *p)
@@ -298,20 +259,6 @@ void vkDestroyDevice(VkDevice d, const VkAllocationCallbacks *a)
 
 /* ---- memory ---- */
 
-static uint64_t own;			/* bytes of the driver's own */
-
-/* Memory of the Mac's, beyond the machine's: a quarter of what the Mac has */
-static uint64_t own_limit(void)
-{
-	static _Atomic uint64_t limit;
-	uint64_t all = 0;
-	size_t n = sizeof(all);
-
-	if (!limit && !sysctlbyname("hw.memsize", &all, &n, NULL, 0))
-		limit = all / 4;
-	return limit;
-}
-
 void vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMemoryProperties *o)
 {
 	VkPhysicalDeviceMemoryProperties real;
@@ -320,9 +267,9 @@ void vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMem
 	memset(o, 0, sizeof(*o));
 	o->memoryTypeCount = o->memoryHeapCount = 2;
 	o->memoryHeaps[TYPE_OWN] = real.memoryHeaps[0];
-	if (o->memoryHeaps[TYPE_OWN].size > own_limit())
-		o->memoryHeaps[TYPE_OWN].size = own_limit();
-	o->memoryHeaps[TYPE_SHARED] = (VkMemoryHeap){ gpu_machine_size() / 2, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+	if (o->memoryHeaps[TYPE_OWN].size > gpu_own_limit())
+		o->memoryHeaps[TYPE_OWN].size = gpu_own_limit();
+	o->memoryHeaps[TYPE_SHARED] = (VkMemoryHeap){ gpu_memory_limit(), VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
 	/* The one with fewer properties has to be first */
 	o->memoryTypes[TYPE_OWN] = (VkMemoryType){ VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, TYPE_OWN };
 	o->memoryTypes[TYPE_SHARED] = (VkMemoryType){ real.memoryTypes[0].propertyFlags, TYPE_SHARED };
@@ -337,7 +284,7 @@ void vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice p, VkPhysicalDeviceMe
 	b = find(o->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
 	if (b) {
 		b->heapBudget[TYPE_OWN] = o->memoryProperties.memoryHeaps[TYPE_OWN].size;
-		b->heapUsage[TYPE_OWN] = own;
+		b->heapUsage[TYPE_OWN] = gpu_own_used();
 		b->heapBudget[TYPE_SHARED] = o->memoryProperties.memoryHeaps[TYPE_SHARED].size;
 		b->heapUsage[TYPE_SHARED] = gpu_memory_used();
 	}
@@ -360,26 +307,16 @@ static VkResult allocate_own(VkDevice d, const VkMemoryAllocateInfo *i, const Vk
 {
 	struct known *k = calloc(1, sizeof(*k));
 	uint64_t size = i->allocationSize;
-	static _Atomic int said;
-	int room;
 	VkResult r;
 
-	pthread_mutex_lock(&known_lock);
-	room = k && size <= own_limit() && own <= own_limit() - size;
-	if (room)
-		own += size;
-	pthread_mutex_unlock(&known_lock);
-	if (!room) {
+	if (!k || !gpu_own_more(size)) {
 		free(k);
-		if (!said++)
-			fprintf(stderr, "linoxs: no more memory for the GPU: it can have a quarter of the Mac's, %llu MB\n",
-				(unsigned long long)(own_limit() >> 20));
 		return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 	}
 	r = DEVICE(vkAllocateMemory)(d, i, a, o);
 	pthread_mutex_lock(&known_lock);
 	if (r) {
-		own -= size;
+		gpu_own_less(size);
 		free(k);
 	} else {
 		*k = (struct known){ *o, NULL, size, known };
@@ -397,15 +334,22 @@ static VkResult allocate(VkDevice d, const VkMemoryAllocateInfo *c, const VkAllo
 	int shared = i->memoryTypeIndex == TYPE_SHARED || (e && e->handleTypes & DMA_BUF);
 	VkResult r;
 
-	if (fd) {	/* the driver in the machine cannot do this over a socket */
-		close(fd->fd);
-		return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-	}
-	i->memoryTypeIndex = 0;
-	if (!shared)
-		return allocate_own(d, i, a, o);
+	struct gpu_memory *m = NULL;
 
-	struct gpu_memory *m = gpu_memory_new(i->allocationSize, 0);
+	i->memoryTypeIndex = 0;
+	if (fd) {	/* another's picture: the memory of a resource */
+		close(fd->fd);
+		m = gpu_memory_of(gpu_importing);
+		if (!m || i->allocationSize > m->size) {
+			gpu_memory_free(m);
+			return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+		}
+	} else if (shared) {
+		m = gpu_memory_new(i->allocationSize, 0);
+	} else {
+		return allocate_own(d, i, a, o);
+	}
+
 	struct known *k = calloc(1, sizeof(*k));
 	if (!m || !k) {
 		/* Too late to say so: Venus has told the program that it has
@@ -445,7 +389,7 @@ static struct gpu_memory *memory_of(VkDeviceMemory vk, int forget)
 			m = k->m;
 			if (forget) {
 				*p = k->next;
-				own -= k->size;
+				gpu_own_less(k->size);
 				free(k);
 			}
 			break;
@@ -475,13 +419,18 @@ static void make_token(void)
 		perror("linoxs-gpu: ftruncate");
 }
 
+int gpu_token(void)
+{
+	return fcntl(token, F_DUPFD_CLOEXEC, 3);
+}
+
 static VkResult get_fd(VkDevice d, const VkMemoryGetFdInfoKHR *i, int *fd)
 {
 	(void)d;
 	gpu_exported = memory_of(i->memory, 0);
 	if (!gpu_exported)
 		return VK_ERROR_OUT_OF_HOST_MEMORY;
-	*fd = fcntl(token, F_DUPFD_CLOEXEC, 3);
+	*fd = gpu_token();
 	return *fd < 0 ? VK_ERROR_TOO_MANY_OBJECTS : VK_SUCCESS;
 }
 

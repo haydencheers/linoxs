@@ -84,6 +84,7 @@ extern int linoxs_quiet;
 
 /* irq.c: started once by main before the kernel runs. */
 int linoxs_irq_init(void);
+int linoxs_gpu_start(void);
 
 /* vm.c: 1 while this CPU runs a Linux program */
 int linoxs_vm_in_guest(void);

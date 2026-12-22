@@ -186,6 +186,8 @@ int os_connect_socket(const char *name)
 	struct sockaddr_un sock = { .sun_family = AF_UNIX };
 	int fd, err;
 
+	if (!strcmp(name, "linoxs-gpu"))
+		return linoxs_gpu_start();
 	snprintf(sock.sun_path, sizeof(sock.sun_path), "%s", name);
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0)
@@ -508,7 +510,7 @@ int os_falloc_zeroes(int fd, unsigned long long offset, int len)
 	return os_falloc_punch(fd, offset, len);
 }
 
-/* vhost-user only; not built. */
+/* vhost-user only, which does without: kicks go over its socket. */
 int os_eventfd(unsigned int initval, int flags)
 {
 	(void)initval; (void)flags;
@@ -535,6 +537,8 @@ int os_sendmsg_fds(int fd, const void *buf, unsigned int len, const int *fds,
 
 	if (fds_num > OS_SENDMSG_MAX_FDS)
 		return -LINUX_EINVAL;
+	if (!fds_num)
+		return os_write_file(fd, buf, (int)len);
 	memset(u.control, 0, sizeof(u.control));
 	cmsg = CMSG_FIRSTHDR(&msg);
 	cmsg->cmsg_level = SOL_SOCKET;

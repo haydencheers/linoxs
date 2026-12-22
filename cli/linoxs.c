@@ -507,6 +507,15 @@ void image_platform(struct opts *o, const char *dir)
 			"host platform (linux/arm64/v8) and no specific platform was requested\n");
 }
 
+static unsigned long long mac_memory(void)
+{
+	unsigned long long all = 0;
+	size_t n = sizeof(all);
+
+	sysctlbyname("hw.memsize", &all, &n, NULL, 0);
+	return all;
+}
+
 void kernel_words(struct buf *cmd, const char *mem, const char *cpus, const char *emulate)
 {
 	int amd64 = emulate && !strcmp(emulate, "amd64");
@@ -517,6 +526,10 @@ void kernel_words(struct buf *cmd, const char *mem, const char *cpus, const char
 		fail("%s: the initramfs path must not contain spaces", initrd);
 	puts_(cmd, "mem=");
 	puts_(cmd, mem);
+	/* Address space for the memory that programs share with the GPU
+	 * (docs/gpu.md): twice what linoxs-gpu gives them, a quarter of the
+	 * Mac's memory. It takes none until then. */
+	puts_(cmd, xasprintf(" window=%lluM", mac_memory() / 2 >> 20));
 	puts_(cmd, xasprintf(" ncpus=%d", cpu_count(cpus)));
 	/* With several CPUs, starting and stopping waits several times until each
 	 * has passed a quiet point; ask them instead of waiting for their ticks

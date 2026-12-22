@@ -96,7 +96,7 @@ servers that make many small calls (nginx, Redis) are slower. See below.
 
 - **A Mac app**, `build/host/Linoxs.app`: environments in a window, to start
   and stop, open a shell or a desktop, share a folder or your Mac files, make
-  new ones.
+  new ones; and in the menu bar, what runs, to open or stop.
 
 **[Examples of every feature](docs/examples.md)** ·
 **[Build](BUILDING.md)** ·

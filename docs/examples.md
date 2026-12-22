@@ -444,6 +444,11 @@ shell in Terminal or a desktop, make their apps, share a folder or file, delete
 them; make new environments and desktops, with what the command prints as it
 works.
 
+While it runs, its icon in the menu bar (filled when something runs) lists the
+environments, those that run first with their programs and memory: each has
+Terminal, its desktop if it has one, and Stop or Start; then Stop All, Open
+Linoxs and Quit. The list is fresh every 5 seconds.
+
 ```sh
 open build/host/Linoxs.app
 ```

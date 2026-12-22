@@ -389,6 +389,84 @@ struct NewSheet: View {
     }
 }
 
+// MARK: - the menu bar
+
+/// What the menu bar's menu offers: running environments first, each with
+/// what can be done with it. A plain list, so that tests can print it.
+enum MenuItem: Equatable {
+    case header(String)
+    case env(name: String, label: String, actions: [String])	// actions' titles, in order
+    case divider
+    case button(String)
+}
+
+func menuItems(_ envs: [Env], loaded: Bool) -> [MenuItem] {
+    var items: [MenuItem] = []
+    let running = envs.filter(\.running), stopped = envs.filter { !$0.running }
+    if envs.isEmpty { items.append(.header(loaded ? "No environments" : "…")) }
+    for (heading, group) in [("Running", running), ("Stopped", stopped)] where !group.isEmpty {
+        items.append(.header(heading))
+        for e in group {
+            var actions = ["Terminal"]
+            if let d = e.Desktop { actions.append("\(title(d)) Desktop") }
+            actions.append(e.running ? "Stop" : "Start")
+            let label = e.running ? "\(e.Name) — \(e.Programs) program\(e.Programs == 1 ? "" : "s"), \(bytes(e.Memory))" : e.Name
+            items.append(.env(name: e.Name, label: label, actions: actions))
+        }
+    }
+    items.append(.divider)
+    if running.count > 1 { items.append(.button("Stop All")) }
+    items.append(.button("Open Linoxs"))
+    items.append(.button("Quit Linoxs"))
+    return items
+}
+
+struct MenuBar: View {
+    @ObservedObject var model: Model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        ForEach(Array(menuItems(model.envs, loaded: model.loaded).enumerated()), id: \.offset) { _, item in
+            switch item {
+            case .header(let t):
+                Text(t)
+            case .divider:
+                Divider()
+            case .env(let name, let label, let actions):
+                Menu(label) {
+                    ForEach(actions, id: \.self) { a in
+                        Button(a) { act(a, name) }
+                    }
+                }
+            case .button(let t):
+                Button(t) { button(t) }
+            }
+        }
+    }
+
+    func act(_ action: String, _ name: String) {
+        switch action {
+        case "Terminal": Linoxs.shell(name)
+        case "Stop": model.act(name, ["stop", name])
+        case "Start": model.act(name, ["start", name])
+        default: Linoxs.detach(["desktop", name])	// "… Desktop"
+        }
+    }
+
+    func button(_ t: String) {
+        switch t {
+        case "Stop All":
+            let names = model.envs.filter(\.running).map(\.Name)
+            model.act(names.first ?? "", ["stop"] + names)
+        case "Open Linoxs":
+            openWindow(id: "main")
+            NSApp.activate()
+        default:
+            NSApp.terminate(nil)
+        }
+    }
+}
+
 // MARK: - the app
 
 @main
@@ -397,6 +475,21 @@ struct LinoxsApp: App {
 
     init() {
         let a = CommandLine.arguments
+        if a.contains("--menu") {	// tests: the menu bar's menu, as text
+            Task { @MainActor in
+                let m = Model()
+                await m.refresh()
+                for item in menuItems(m.envs, loaded: m.loaded) {
+                    switch item {
+                    case .header(let t): print("# \(t)")
+                    case .env(_, let label, let actions): print("\(label): \(actions.joined(separator: ", "))")
+                    case .divider: print("--")
+                    case .button(let t): print("[\(t)]")
+                    }
+                }
+                exit(0)
+            }
+        }
         if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count {
             let detail = a.firstIndex(of: "--detail").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
             let new = a.firstIndex(of: "--new").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -405,10 +498,33 @@ struct LinoxsApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Linoxs") {
+        WindowGroup("Linoxs", id: "main") {
             Main(model: model).frame(minWidth: 640, minHeight: 420)
         }
         .commands { CommandGroup(replacing: .newItem) {} }
+        // What runs, at a glance, also with the window closed
+        MenuBarExtra {
+            MenuBar(model: model)
+        } label: {
+            MenuBarLabel(model: model)
+        }
+    }
+}
+
+/// The menu bar's icon; it keeps the list fresh while the app runs
+struct MenuBarLabel: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        let n = model.envs.filter(\.running).count
+        Image(systemName: n > 0 ? "terminal.fill" : "terminal")
+            .accessibilityLabel(n > 0 ? "Linoxs: \(n) running" : "Linoxs")
+            .task {
+                while !Task.isCancelled {
+                    await model.refresh()
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
     }
 }
 

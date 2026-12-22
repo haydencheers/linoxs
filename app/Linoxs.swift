@@ -5,7 +5,8 @@
 // does too, and it shows the command for each.
 //
 //   start, stop, a shell in Terminal, a desktop (decision 0019), the Linux
-//   programs as Mac apps, folders of the Mac shared, a larger disk, delete; new environments
+//   programs as Mac apps, folders of the Mac shared, memory, CPUs, a larger disk,
+//   delete; new environments
 //   and new desktops, with what the command prints while it works.
 //
 // LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
@@ -13,6 +14,7 @@
 // --detail NAME, that environment's page; with --new env|desktop, the sheet
 // that makes one; with --detail NAME --new resize, the sheet for a larger
 // disk. --resize NAME GB (tests): what that sheet's button does, then end.
+// --machine NAME MB CPUS (tests): what the Memory and CPUs menus do.
 import AppKit
 import SwiftUI
 
@@ -111,6 +113,8 @@ struct Env: Decodable, Identifiable, Hashable {
     let Memory: Int64
     let Disk: Int64         // what it takes on the Mac
     let DiskSize: Int64?    // how far it can fill
+    let MemorySize: Int64?  // what it has when it starts (update -m, --cpus)
+    let Cpus: Int?
     let Desktop: String?
     let Systemd: Bool
     let MacFiles: Bool?     // the Mac's home folder and drives (decision 0024)
@@ -157,6 +161,22 @@ final class Model: ObservableObject {
         return r.status == 0 ? nil : r.err.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+/// What can be chosen for an environment's memory, in MB: up to the Mac's, and
+/// what it has now, if that is something else
+func memoryChoices(now: Int) -> [Int] {
+    let mac = Int(ProcessInfo.processInfo.physicalMemory >> 20)
+    return Set([512, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072]
+        .filter { $0 <= mac } + (now > 0 ? [now] : [])).sorted()
+}
+func memoryTitle(_ mb: Int) -> String { mb % 1024 == 0 ? "\(mb / 1024) GB" : "\(mb) MB" }
+
+func cpuChoices(now: Int) -> [Int] {
+    Array(1...max(ProcessInfo.processInfo.processorCount, now, 1))
+}
+
+func memoryWords(_ name: String, _ mb: Int) -> [String] { ["update", "-m", "\(mb)M", name] }
+func cpuWords(_ name: String, _ n: Int) -> [String] { ["update", "--cpus", "\(n)", name] }
 
 func resizeWords(_ name: String, _ gb: Int) -> [String] { ["update", "--size", "\(gb)G", name] }
 
@@ -241,7 +261,18 @@ struct Detail: View {
             Section {
                 LabeledContent("State", value: env.running ? "running, \(env.Programs) program\(env.Programs == 1 ? "" : "s")" : env.State)
                 LabeledContent("Image", value: env.Image ?? "–")
-                LabeledContent("Memory", value: env.running ? bytes(env.Memory) : "–")
+                Picker(selection: Binding(get: { memory }, set: { model.act(env.Name, memoryWords(env.Name, $0)) })) {
+                    ForEach(memoryChoices(now: memory), id: \.self) { Text(memoryTitle($0)).tag($0) }
+                } label: {
+                    Text("Memory")
+                    Text(env.running ? "\(bytes(env.Memory)) used now. A change counts from its next start." : "At most; what it does not use stays the Mac's.")
+                }.disabled(model.busy.contains(env.Name))
+                Picker(selection: Binding(get: { env.Cpus ?? 1 }, set: { model.act(env.Name, cpuWords(env.Name, $0)) })) {
+                    ForEach(cpuChoices(now: env.Cpus ?? 1), id: \.self) { Text("\($0)").tag($0) }
+                } label: {
+                    Text("CPUs")
+                    if env.running { Text("A change counts from its next start.") }
+                }.disabled(model.busy.contains(env.Name))
                 LabeledContent("Disk") {
                     HStack {
                         VStack(alignment: .trailing) {
@@ -310,6 +341,7 @@ struct Detail: View {
         }
     }
 
+    var memory: Int { Int((env.MemorySize ?? 0) >> 20) }	// MB
     var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
 
     /// A folder of the Mac in the running machine, at its own path (linoxs share)
@@ -584,6 +616,19 @@ struct LinoxsApp: App {
                 let m = Model(), bad = await m.resize(a[i + 1], to: gb)
                 print(bad ?? "\(a[i + 1]): \(m.envs.first { $0.Name == a[i + 1] }?.diskGB ?? 0) GB")
                 exit(bad == nil ? 0 : 1)
+            }
+        }
+        if let i = a.firstIndex(of: "--machine"), i + 3 < a.count, let mb = Int(a[i + 2]), let n = Int(a[i + 3]) {
+            Task { @MainActor in
+                for words in [memoryWords(a[i + 1], mb), cpuWords(a[i + 1], n)] {
+                    let r = await Linoxs.run(words)
+                    if r.status != 0 { print(r.err); exit(1) }
+                }
+                let m = Model()
+                await m.refresh()
+                let e = m.envs.first { $0.Name == a[i + 1] }
+                print("\(a[i + 1]): \(memoryTitle(Int((e?.MemorySize ?? 0) >> 20))), \(e?.Cpus ?? 0) CPUs")
+                exit(0)
             }
         }
         if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count {

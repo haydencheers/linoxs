@@ -2511,6 +2511,11 @@ static int env_ls_json(void)
 		js_set(e, "Desktop", desk ? js_str(desk) : js_null());
 		struct opts o = { 0 };
 		saved_options(n, &o);
+		/* What it has from its next start (update -m, --cpus). Not
+		 * cpu_count() for what is saved: it fails for more than there are */
+		double cpus = o.cpus ? strtod(o.cpus, NULL) : cpu_count(NULL);
+		js_set(e, "MemorySize", js_num(mem_bytes(o.mem ? o.mem : DEFAULT_MEM)));
+		js_set(e, "Cpus", js_num((long)cpus + (cpus > (long)cpus)));
 		js_set(e, "Systemd", js_bool(o.systemd));
 		js_set(e, "MacFiles", js_bool(o.mac_files > 0));
 		js_add(all, e);

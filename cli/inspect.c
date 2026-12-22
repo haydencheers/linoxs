@@ -225,7 +225,7 @@ static struct js *volume(const char *w)
 
 /* ---- containers and environments ---- */
 
-static long long bytes(const char *s)
+long long mem_bytes(const char *s)
 {
 	char *e;
 	double v = s ? strtod(s, &e) : 0;
@@ -462,7 +462,7 @@ static struct js *container(const char *w)
 	js_set(h, "SecurityOpt", settings(&o, "security-opt"));
 	if (tmpfs->n)
 		js_set(h, "Tmpfs", tmpfs);
-	js_set(h, "Memory", js_num(bytes(o.mem)));
+	js_set(h, "Memory", js_num(mem_bytes(o.mem)));
 	js_set(h, "NanoCpus", js_num(o.cpus ? (long long)(strtod(o.cpus, NULL) * 1e9) : 0));
 	js_set(c, "HostConfig", h);
 	js_set(c, "Mounts", mounts);

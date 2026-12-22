@@ -81,15 +81,3 @@ command lines with real docker and with linoxs and compares their output.
 | Swap: `--memory-swap`, `--memory-swappiness` | No swap |
 | Published UDP ports with `-P` | `-p` with the port given |
 | Intel Macs, macOS before 26 | No |
-
-## Moving from docker
-
-Most command lines work by replacing `docker` with `linoxs`:
-
-```sh
-alias docker=linoxs     # for one shell, to try scripts unchanged
-```
-
-Images built for docker run unchanged if they are `linux/arm64`, as nearly all
-official images are. Compose files run with `linoxs compose`; only those that build images need
-the image built first, or Docker inside an environment.

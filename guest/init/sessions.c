@@ -6,6 +6,7 @@
  * (/dev/hostfd0 and 1), fd 2 is the environment's log.
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -176,7 +177,11 @@ static void read_links(void)
  * goes where it looks, once it is installed; a session may install it.
  */
 #define SOUND_CONF "/etc/pipewire/pipewire.conf.d/50-linoxs.conf"
-static int sound_fd = -1;
+static int sound_fd = -1;	/* /dev/linoxs/sound-out: stream 0, of PipeWires set up before */
+#define SOUND_PIPE "linoxs-sound-out"	/* in each PipeWire's own folder */
+#define MAX_SOUND 8
+static struct { int fd; dev_t dev; ino_t ino; } sounds[MAX_SOUND];	/* streams 1 on */
+static long long sound_scanned, sound_eager;	/* until then, look often */
 
 /*
  * The microphone: PipeWire's pipe source reads /dev/linoxs/sound-in, but only
@@ -260,7 +265,8 @@ static void make_sound(void)
 		"# remove it, and linoxs makes it again.\n"
 		"context.modules = [\n"
 		"  { name = libpipewire-module-pipe-tunnel\n"
-		"    args = { tunnel.mode = sink pipe.filename = \"" LINKS "/sound-out\"\n"
+		/* where it runs: its own pipe for each PipeWire (see scan_sound) */
+		"    args = { tunnel.mode = sink pipe.filename = \"" SOUND_PIPE "\"\n"
 		"      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
 		"      node.name = linoxs-mac node.description = \"The Mac\" stream.props = { priority.session = 2000 } } }\n"
 		/* The microphone, parked (decision 0018): with this the recording is
@@ -289,6 +295,25 @@ static void make_sound(void)
 	snprintf(path, sizeof(path), "%s/usr/bin/pipewire", r);
 	if (sound_fd < 0 || access(path, X_OK))
 		return;
+	/* Users' own PipeWire (with systemd) runs in their /run/user/UID */
+	static const char unit[] = "# linoxs (decision 0018): PipeWire's pipe to the Mac is in this folder\n"
+				   "[Service]\nWorkingDirectory=%t\n";
+	snprintf(path, sizeof(path), "%s/etc/systemd/user/pipewire.service.d/50-linoxs.conf", r);
+	if (access(path, F_OK)) {
+		char dir[128];
+		snprintf(dir, sizeof(dir), "%s/etc/systemd", r);
+		mkdir(dir, 0755);
+		snprintf(dir, sizeof(dir), "%s/etc/systemd/user", r);
+		mkdir(dir, 0755);
+		snprintf(dir, sizeof(dir), "%s/etc/systemd/user/pipewire.service.d", r);
+		mkdir(dir, 0755);
+		int u = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (u >= 0) {
+			if (write(u, unit, sizeof(unit) - 1) < 0)
+				unlink(path);
+			close(u);
+		}
+	}
 	snprintf(path, sizeof(path), "%s" SOUND_CONF, r);
 	char was[sizeof(conf) + 1];
 	int old = open(path, O_RDONLY | O_CLOEXEC);
@@ -316,9 +341,9 @@ static void make_sound(void)
  * where it is. With systemd, each user's own systemd starts one, as the
  * distribution means it to, but not for root (ConditionUser=!root in its
  * units): there ours is for root's sessions only. The setting above is the
- * same for all. Two that play at once both write to the pipe, and the sound
- * is spoilt: one PipeWire for each environment would need the users' own
- * switched off.
+ * same for all, and names a pipe in the folder PipeWire runs in: ours in
+ * /run/linoxs-sound, a user's in /run/user/UID (a systemd drop-in). Each is
+ * read on its own and sent as a stream of its own; the keeper mixes them.
  */
 #define SOUND_RUN "/run/linoxs-sound"
 static pid_t sound_pids[3];
@@ -374,6 +399,8 @@ static void start_sound(void)
 			if (sysd.state == SYSD_UP ? systemd_enter() : *r && (chroot(r) || chdir("/")))
 				_exit(127);
 			mkdir(SOUND_RUN, 0755);
+			if (chdir(SOUND_RUN))	/* its pipe is made here */
+				_exit(127);
 			setsid();
 			umask(0);		/* its sockets are for all */
 			int null = open("/dev/null", O_RDWR);
@@ -415,13 +442,73 @@ static char **sound_env(char **env, int *ne, const char *user)
 	return env;
 }
 
+/* A PipeWire's pipe, if it is one not read yet */
+static void sound_pipe(const char *path)
+{
+	struct stat st;
+	int free_slot = -1;
+
+	if (stat(path, &st) || !S_ISFIFO(st.st_mode))
+		return;
+	for (int i = 1; i < MAX_SOUND; i++) {
+		if (sounds[i].fd > 0 && sounds[i].dev == st.st_dev && sounds[i].ino == st.st_ino)
+			return;
+		if (sounds[i].fd <= 0 && free_slot < 0)
+			free_slot = i;
+	}
+	if (free_slot < 0)
+		return;
+	int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+		return;
+	sounds[free_slot].fd = fd;
+	sounds[free_slot].dev = st.st_dev;
+	sounds[free_slot].ino = st.st_ino;
+}
+
+/* Look for PipeWires' pipes: ours, and with systemd the users' own. Those
+ * whose pipe has gone (a user's /run/user went) are let go. */
+static void scan_sound(void)
+{
+	char path[320];
+
+	sound_scanned = now_ms();
+	for (int i = 1; i < MAX_SOUND; i++) {
+		struct stat st;
+		if (sounds[i].fd > 0 && (fstat(sounds[i].fd, &st) || !st.st_nlink)) {
+			close(sounds[i].fd);
+			sounds[i].fd = 0;
+		}
+	}
+	if (sound_pids[0] > 0) {
+		snprintf(path, sizeof(path), "/proc/%d/root" SOUND_RUN "/" SOUND_PIPE, (int)sound_pids[0]);
+		sound_pipe(path);
+	}
+	if (sysd.state != SYSD_UP || sysd.pid <= 0)
+		return;
+	snprintf(path, sizeof(path), "/proc/%d/root/run/user", (int)sysd.pid);
+	DIR *d = opendir(path);
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] < '0' || e->d_name[0] > '9')
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/root/run/user/%s/" SOUND_PIPE, (int)sysd.pid, e->d_name);
+		sound_pipe(path);
+	}
+	if (d)
+		closedir(d);
+}
+
 static void read_sound(void)
 {
 	static char b[SES_CHUNK];
 	ssize_t r;
 
-	while ((r = read(sound_fd, b, sizeof(b))) > 0)
+	while (sound_fd >= 0 && (r = read(sound_fd, b, sizeof(b))) > 0)
 		send_frame(0, S_SOUND, 0, b, (uint32_t)r);
+	for (int i = 1; i < MAX_SOUND; i++)
+		while (sounds[i].fd > 0 && (r = read(sounds[i].fd, b, sizeof(b))) > 0)
+			send_frame(0, S_SOUND, (uint32_t)i, b, (uint32_t)r);
 }
 
 /* "+PORT" and "-PORT" lines from ports.c, to the keeper */
@@ -502,6 +589,8 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 
 	if (!why) {
 		start_sound();
+		scan_sound();
+		sound_eager = now_ms() + 15000;
 		env = sound_env(env, &ne, user);
 	}
 	if (!why && (flags & SES_LINKS)) {
@@ -825,7 +914,7 @@ static void on_child(int sig)
 void serve_sessions(void)
 {
 	static char *buf;
-	static struct pollfd pf[6 + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound, microphone, ports */
+	static struct pollfd pf[6 + MAX_SOUND + 4 * MAX_SESSIONS];	/* stdin, systemd, links, sound, microphone, ports */
 	size_t len = 0, cap = sizeof(struct ses_frame) + SES_MAX;
 	struct sigaction sa = { .sa_handler = on_child };
 	sigset_t block, open_mask;
@@ -882,6 +971,25 @@ void serve_sessions(void)
 			pf[n++] = (struct pollfd){ .fd = links_fd, .events = POLLIN };
 		if (sound_fd >= 0)
 			pf[n++] = (struct pollfd){ .fd = sound_fd, .events = POLLIN };
+		for (int i = 1; i < MAX_SOUND; i++)
+			if (sounds[i].fd > 0)
+				pf[n++] = (struct pollfd){ .fd = sounds[i].fd, .events = POLLIN };
+		/* While programs run, a new PipeWire may start: look every 2 s, and
+		 * soon after a session begins every 100 ms. A user's own starts
+		 * when a program first plays, and its pipe holds only ~170 ms. */
+		int any = 0;
+		for (int i = 0; i < MAX_SESSIONS && !any; i++)
+			any = ses[i] != NULL;
+		if (any && sound_fd >= 0) {
+			long long every = now_ms() < sound_eager ? 100 : 2000;
+			long long due = sound_scanned + every - now_ms();
+			if (due <= 0) {
+				scan_sound();
+				due = every;
+			}
+			if (wait_ms < 0 || wait_ms > due)
+				wait_ms = (int)due;
+		}
 		if (ports_fd >= 0)
 			pf[n++] = (struct pollfd){ .fd = ports_fd, .events = POLLIN };
 		if (mic_fd >= 0 && !mic_on)	/* room in it: recording begins */
@@ -925,8 +1033,7 @@ void serve_sessions(void)
 		reap();
 		if (links_fd >= 0)	/* now: before a client hears of an end */
 			read_links();
-		if (sound_fd >= 0)
-			read_sound();
+		read_sound();
 		if (ports_fd >= 0)
 			read_ports(ports_fd);
 		mic_check();

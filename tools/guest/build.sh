@@ -8,6 +8,9 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out="${OUT:-$root/build/guest}"	# OUT: build elsewhere
 mkdir -p "$out"
+# The status is kept apart: through a pipe it would be lost (a stopped
+# container service once left the old init in place with status 0)
+st=0
 container run --rm -v "$out:/out" -v "$root/guest:/guest:ro" -v "$root/kernel/overlay:/kernel/overlay:ro" debian:13 /bin/sh -c '
 set -e
 export DEBIAN_FRONTEND=noninteractive
@@ -19,5 +22,7 @@ gcc -static -O2 -Wall -Wextra -Wno-unused-result -o $T/init /guest/init/*.c
 gcc -static -O2 -Wall -Wextra -Wno-unused-result -o /out/linoxs-compose /guest/compose/linoxs-compose.c
 mknod -m 600 $T/dev/console c 5 1
 cd $T && find . | sort | cpio -o -H newc --owner 0:0 --quiet > /out/initramfs.cpio
-' 2>&1 | { grep -v '^\[' || true; }
+' >"$out/build.log" 2>&1 || st=$?
+grep -v '^\[' "$out/build.log" || true
+[ "$st" = 0 ] || { echo "guest build failed ($st): nothing new in $out" >&2; exit "$st"; }
 ls -l "$out/initramfs.cpio"

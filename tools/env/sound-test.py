@@ -13,7 +13,9 @@ whole in what `parec` records from the default source; afterwards the
 microphone is off again (process 1 has filled its pipe with silence). Only with
 --record: recording is parked, the microphone is left out of PipeWire's setting. Without systemd linoxs starts
 PipeWire for all; with it, for root only, and the user's own systemd starts the
-user's. Also: process 1 writes PipeWire's setting again when it has gone.
+user's. Also: process 1 writes PipeWire's setting again when it has gone. With
+systemd, root's and the user's PipeWire play at the same moment (440 and 660
+Hz), and each arrives whole as a stream of its own, which the keeper mixes.
 Run from the repository; LINOXS_HOME is the store."""
 import math, os, struct, subprocess, sys, tempfile, time
 
@@ -81,7 +83,7 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
     check(f'{E}: it starts with the keeper in test mode', r.returncode == 0, r.stderr)
 
     r = run('run', E, 'cat', '/etc/pipewire/pipewire.conf.d/50-linoxs.conf')
-    check(f"{E}: PipeWire's setting is there again", 'pipe-tunnel' in r.stdout and '/dev/linoxs/sound-out' in r.stdout, r.stdout + r.stderr)
+    check(f"{E}: PipeWire's setting is there again", 'pipe-tunnel' in r.stdout and 'linoxs-sound-out' in r.stdout, r.stdout + r.stderr)
 
     for who, user in ('root', []), ('ordinary', ['--user', 'ordinary']):
         who = f'{E}, {who}'
@@ -102,5 +104,23 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
         r = run('run', E, 'perl', '-e', 'open(F, "<", "/dev/linoxs/sound-in") or die; $b = pack("L", 0); '
                 'ioctl(F, 0x541B, $b); print unpack("L", $b)')
         check(f'{who}: the microphone is off again', r.stdout.strip().isdigit() and int(r.stdout) >= 100000, r.stdout + r.stderr)
+    if init:	# two PipeWires at once: root's and ordinary's own
+        streams = lambda: {f: os.path.getsize(f) for f in (out + '.%d' % i for i in range(8)) if os.path.exists(f)}
+        was = streams()
+        both = r"""sox -n -r 48000 -c 2 -b 16 /tmp/t$1.wav synth 2 sine $1 vol 0.5; paplay /tmp/t$1.wav; echo "paplay $?" """
+        ps = [subprocess.Popen([X, 'run', *u, E, 'sh', '-c', both, '-', hz], stdout=subprocess.PIPE, text=True)
+              for u, hz in (([], '440'), (['--user', 'ordinary'], '660'))]
+        outs = [p.communicate(timeout=120)[0] for p in ps]
+        check(f'{E}: both play at once', all('paplay 0' in o for o in outs), outs)
+        time.sleep(0.5)
+        got = {f: open(f, 'rb').read()[was.get(f, 0):] for f in streams()}
+        got = {f: d for f, d in got.items() if len(d) > 48000}
+        check(f'{E}: two streams, one for each PipeWire', len(got) == 2, {f: len(d) for f, d in got.items()})
+        for (f, d) in sorted(got.items(), key=lambda x: x[0]):
+            L = struct.unpack('<%df' % (len(d) // 4), d[:len(d) // 4 * 4])[0::2]
+            nz = [i for i, v in enumerate(L) if abs(v) > 1e-6]
+            cycles = sum(1 for i in range(nz[0] + 1, nz[-1] + 1) if L[i - 1] < 0 <= L[i]) if nz else 0
+            hz = 440 if abs(cycles / 2 - 440) < abs(cycles / 2 - 660) else 660
+            tone(f'{E}, both at once, the {hz} Hz stream', d, hz)
     run('stop', E)
 sys.exit(1 if bad else 0)

@@ -60,7 +60,7 @@ void read_args(const char *path, struct list *l);
 const char *exe_dir(void);
 char *image_dir(const char *image);
 extern const char *detach_with;	/* --detach-keys (env.c) */
-void sound_play(const char *p, size_t n);	/* sound.c */
+void sound_play(unsigned stream, const char *p, size_t n);	/* sound.c */
 void sound_mic(int on);
 int sound_mic_fd(void);
 void settle_options(struct opts *o);		/* env.c */

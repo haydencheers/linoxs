@@ -671,7 +671,7 @@ static void keeper(const char *name, int listener, const struct opts *o, struct 
 			while (get_frame(&in, at, &f, &p) > 0) {
 				at += sizeof(f) + f.len;
 				if (f.type == S_SOUND) {
-					sound_play(p, f.len);
+					sound_play(f.arg, p, f.len);
 					continue;
 				}
 				if (f.type == S_MIC) {

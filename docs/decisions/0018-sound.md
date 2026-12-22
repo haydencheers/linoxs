@@ -93,8 +93,21 @@ So nothing in the kernel or in process 1 is needed for this half.
   (`ConditionUser=!root`).
 - The pipe is open to all for reading and writing (0666): PipeWire opens it
   both ways, and with 0622 a user's own PipeWire could not start.
-- **Limit:** two PipeWires that play at the same moment (root's and a user's
-  under systemd) both write to the one pipe, and the sound is spoilt.
+- **Several PipeWires** (22 Dec 2026). Under systemd root's and each user's
+  PipeWire play at once; into one pipe their sound was spoilt. Now each has
+  a pipe of its own: the setting names it without a folder
+  (`linoxs-sound-out`), and each PipeWire runs in its own folder, ours in
+  `/run/linoxs-sound`, a user's in `/run/user/UID` (a systemd drop-in,
+  `WorkingDirectory=%t`). PipeWire does not expand variables in its
+  setting, so this was the way. Process 1 looks for new pipes every 2 s
+  while programs run, every 100 ms in the 15 s after one starts (a user's
+  PipeWire starts when a program first plays, and a pipe holds about
+  170 ms), and sends each as a stream of its own (`S_SOUND`'s arg). The
+  keeper keeps a ring for each and adds them together. Tested: 440 and
+  660 Hz played at once by root and by a user each arrive whole, in a stream
+  of their own (`sound-test.py`, 34 checks). The adding was not measured.
+  A PipeWire started by hand elsewhere makes its pipe where it runs, and is
+  not heard.
 - **Tested** (`tools/env/sound-test.py`, three rounds, all pass): in an
   environment with and one without systemd, as root and as an ordinary user,
   the tone arrives sample for sample.

@@ -2,13 +2,16 @@
 /*
  * Sound from the machine, played on the Mac (decision 0018). The keeper gets
  * S_SOUND frames from process 1: what PipeWire's pipe sink wrote, 48 kHz, two
- * channels, 32-bit float. Core Audio's queue asks for 10 ms at a time on a
- * thread of its own; between the two is a ring of at most 200 ms, beyond which
- * the oldest is dropped, so that sound never falls behind the picture. The
+ * channels, 32-bit float, from each of the machine's PipeWires (a stream
+ * each: root's and, with systemd, each user's own). Core Audio's queue asks
+ * for 10 ms at a time on a thread of its own; between the two is a ring for
+ * each stream of at most 200 ms, beyond which the oldest is dropped, so that
+ * sound never falls behind the picture. The streams are added together. The
  * queue starts with the first sound and pauses after 2 s without, so that an
  * environment that is quiet keeps nothing of the Mac's sound busy.
  *
- * LINOXS_SOUND=FILE (tests): the samples are added to FILE instead.
+ * LINOXS_SOUND=FILE (tests): the samples are added to FILE instead, and
+ * each stream's to FILE.N too.
  */
 #include <AudioToolbox/AudioToolbox.h>
 #include <pthread.h>
@@ -25,34 +28,42 @@
 #define RING	(RATE / 5 * FRAME)	/* 200 ms */
 #define QUIET	200			/* chunks of silence before it pauses */
 
+#define STREAMS	8
+
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static char ring[RING];
-static size_t head, used;		/* under lock */
+static struct { char ring[RING]; size_t head, used; } st[STREAMS];	/* under lock */
 static AudioQueueRef queue;
 static int playing, quiet;		/* under lock */
-static FILE *test;
+static FILE *test, *tests[STREAMS];
 
 static void fill(void *ud, AudioQueueRef q, AudioQueueBufferRef b)
 {
 	(void)ud;
-	char *to = b->mAudioData;
-	size_t n;
+	float *to = b->mAudioData;
+	static float piece[CHUNK / sizeof(float)];
+	size_t most = 0;
 
+	memset(to, 0, CHUNK);
 	pthread_mutex_lock(&lock);
-	n = used < CHUNK ? used : CHUNK;
-	for (size_t k = 0; k < n; ) {
-		size_t part = RING - head < n - k ? RING - head : n - k;
-		memcpy(to + k, ring + head, part);
-		head = (head + part) % RING;
-		k += part;
+	for (int s = 0; s < STREAMS; s++) {
+		size_t n = st[s].used < CHUNK ? st[s].used : CHUNK;
+		for (size_t k = 0; k < n; ) {
+			size_t part = RING - st[s].head < n - k ? RING - st[s].head : n - k;
+			memcpy((char *)piece + k, st[s].ring + st[s].head, part);
+			st[s].head = (st[s].head + part) % RING;
+			k += part;
+		}
+		st[s].used -= n;
+		for (size_t i = 0; i < n / sizeof(float); i++)	/* mixed: added */
+			to[i] += piece[i];
+		if (n > most)
+			most = n;
 	}
-	used -= n;
-	quiet = n ? 0 : quiet + 1;
+	quiet = most ? 0 : quiet + 1;
 	int pause = quiet >= QUIET && playing;
 	if (pause)
 		playing = 0;
 	pthread_mutex_unlock(&lock);
-	memset(to + n, 0, CHUNK - n);
 	b->mAudioDataByteSize = CHUNK;
 	AudioQueueEnqueueBuffer(q, b, 0, NULL);
 	if (pause)
@@ -80,17 +91,23 @@ static int open_queue(void)
 	return 0;
 }
 
-void sound_play(const char *p, size_t n)
+void sound_play(unsigned s, const char *p, size_t n)
 {
 	static int failed;
 
-	if (failed || !n)
+	if (failed || !n || s >= STREAMS)
 		return;
 	if (!test && getenv("LINOXS_SOUND") && !(test = fopen(getenv("LINOXS_SOUND"), "a")))
 		failed = 1;
 	if (test) {
 		fwrite(p, 1, n, test);
 		fflush(test);
+		if (!tests[s])
+			tests[s] = fopen(xasprintf("%s.%u", getenv("LINOXS_SOUND"), s), "a");
+		if (tests[s]) {
+			fwrite(p, 1, n, tests[s]);
+			fflush(tests[s]);
+		}
 		return;
 	}
 	if (!queue && open_queue()) {
@@ -104,15 +121,15 @@ void sound_play(const char *p, size_t n)
 		n = RING;
 	}
 	pthread_mutex_lock(&lock);
-	if (used + n > RING) {		/* the oldest goes */
-		size_t drop = used + n - RING;
-		head = (head + drop) % RING;
-		used -= drop;
+	if (st[s].used + n > RING) {		/* the oldest goes */
+		size_t drop = st[s].used + n - RING;
+		st[s].head = (st[s].head + drop) % RING;
+		st[s].used -= drop;
 	}
 	for (size_t k = 0; k < n; ) {
-		size_t at = (head + used) % RING, part = RING - at < n - k ? RING - at : n - k;
-		memcpy(ring + at, p + k, part);
-		used += part;
+		size_t at = (st[s].head + st[s].used) % RING, part = RING - at < n - k ? RING - at : n - k;
+		memcpy(st[s].ring + at, p + k, part);
+		st[s].used += part;
 		k += part;
 	}
 	quiet = 0;

@@ -31,7 +31,8 @@ from that:
   runs on the Mac's GPU, sound plays through the Mac's output. A program that
   another starts gets its own Dock icon too. `linoxs apps` puts them all in
   Spotlight and Launchpad. Files drag between Linux programs and the Finder,
-  onto Dock icons, and open from the Finder's Open With.
+  onto Dock icons, and open from the Finder's Open With, edited where they
+  are on the Mac.
 - **Whole Linux desktops**, Xfce, KDE Plasma or GNOME, each in one Mac window,
   with one command.
 - **docker's commands, the same output**, for running images: most scripts and
@@ -67,7 +68,11 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   linoxs create dev --image debian:13 -v ~/src:/src
   linoxs shell dev
   linoxs ssh --config && ssh dev.linoxs      # for editors
+  linoxs share dev ~/Documents               # while it runs, at the same path
   ```
+
+  A machine reaches only the Mac folders it is given, even as root in it
+  ([why and how](docs/decisions/0023-mac-files.md)).
 
 - **Linux programs as Mac apps**, and whole desktops:
 
@@ -143,7 +148,7 @@ build/host/linoxs run -it alpine:3 sh
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (31 of them, at the same
+`tools/test-all.sh` runs every regression set (38 of them, at the same
 time). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.

@@ -137,7 +137,11 @@ Mac, and ends with it.
 - **Mac folders** are UML's hostfs, ported to macOS. Linux owners are kept
   apart from the Mac's, so files stay yours on the Mac
   ([0006](decisions/0006-linoxs-run.md)). Changes on the Mac reach inotify
-  through FSEvents.
+  through FSEvents. A machine reaches only the folders it was given (`-v`,
+  `--root`, `linoxs share`), also as root in it: `linoxs-vm` keeps the list
+  and refuses symbolic links that lead out. Files opened from the Dock or
+  with Open With have their folder shared at the same path, so they are
+  edited in place ([0023](decisions/0023-mac-files.md)).
 - **Network:** outgoing connections through libslirp in `linoxs-net`.
   Published TCP ports are sockets that linoxs-vm holds itself, without the
   NAT, which made them 7 times faster.

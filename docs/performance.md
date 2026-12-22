@@ -70,6 +70,11 @@ Limits of these figures:
 | make -j4, 40 C files | 7.3 s | 7.4 s | 1.8 s | hangs |
 | git status, 2,000 files | 4.4 ms | 1.1 ms | 1.0 ms | not reached |
 
+The Mac-directory figures were measured before a machine's reach was limited
+to the folders it is given (22 Dec 2026, decision 0023). That check costs
+0–10% on hostfs calls in its own before-and-after measurement there; the
+table was not measured again.
+
 ## Why linoxs is slow where it is
 
 1. **Every system call leaves the VM** and comes back: about 700 of the

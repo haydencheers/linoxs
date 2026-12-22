@@ -9,7 +9,11 @@
  *   and Darwin's telldir() cookies only mean something to the stream that
  *   made them (a foreign one makes seekdir() a no-op, so the listing starts
  *   over forever). The position is the entry index instead: seek_dir(n)
- *   rewinds and skips n entries;
+ *   rewinds and skips n entries. The kernel keeps a stream open between
+ *   calls and seeks only when the program does, so deleting what has been
+ *   listed (rm -r) skips nothing (decision 0023);
+ * - only the paths the machine was given are reached, and no symbolic link
+ *   anywhere in them is followed (grant.c, decision 0023);
  * - no statx: lstat/fstat, with st_birthtimespec as btime;
  * - renameat2 flags map to renamex_np (RENAME_EXCL, RENAME_SWAP);
  * - utimensat/futimens keep nanoseconds, which utimes() dropped;

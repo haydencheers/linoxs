@@ -58,6 +58,18 @@ check "its folder: not listed; only the file reached, nothing new made" "$(line 
 check "the Mac's files are as they were" "$(cat "$tmp/outside/secret" "$tmp/ro/a" | tr '\n' ' ')$(ls "$tmp/files" | tr '\n' ' ')$(stat -f %Lp "$tmp/ro/a")" \
 	"secret ro one two 644"
 
+# ---- deleting what has been listed (rm -r): nothing is skipped ----
+mkdir -p "$tmp/del"
+got=$(L run --rm --no-cwd -v "$tmp/del:/s" alpine:3.21 sh -c '
+	mk() { mkdir -p /s/$1/sub; for i in $(seq 1 400); do echo x >/s/$1/f$i; echo y >/s/$1/sub/g$i; done; }
+	mk a; echo "count: $(ls /s/a | wc -l) $(find /s/a | wc -l)"
+	echo "rm: $(rm -r /s/a 2>&1 && echo ok)"
+	mk b; echo "delete: $(find /s/b -delete 2>&1 && echo ok)"' 2>&1)
+check "a listing has every entry" "$(line count)" "401 802"
+check "rm -r of 800 files in a share" "$(line rm)" "ok"
+check "find -delete too" "$(line delete)" "ok"
+check "and the Mac's folder is empty" "$(ls -A "$tmp/del")" ""
+
 # ---- --root: the folder is read-only, whatever mounts it ----
 mkdir -p "$tmp/root"
 L run --rm --no-cwd -v "$tmp/root:/out" alpine:3.21 sh -c 'cp -a /bin /lib /sbin /usr /etc /out/' >/dev/null 2>&1

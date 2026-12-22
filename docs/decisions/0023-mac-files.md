@@ -12,6 +12,12 @@ have all capabilities within their machine (`--privileged` is always so),
 so nothing inside a machine can be the boundary. It has to be `linoxs-vm`,
 the Mac process that does what hostfs asks.
 
+Upstream UML knows this: its help for the kernel option `hostfs=DIR` says
+that without it "a user inside UML can mount anything" the running user
+can. That option was not enough here: it confines all mounts to one folder,
+where a machine has several (`-v`, its working directory, `--root`), and a
+symbolic link on the Mac inside that folder still leads out of it.
+
 Files opened from the Dock or with the Finder's Open With were copied into
 `~/Dropped`, so what a program saved stayed in the copy (the owner, 22 Dec
 2026: "changes aren't saved").
@@ -41,7 +47,8 @@ link while a call runs is refused too. The few calls with no such flag
 its folder, opened so. A link that a program makes is still a link: it is
 followed in the machine, by Linux, among the machine's own files.
 
-The FSEvents watches (`watch.c`) are checked the same way.
+The FSEvents watches (`watch.c`) are checked the same way: a folder is
+watched only where it really is (`realpath()`), and only if that is a grant.
 
 **`linoxs share`** grants a folder to a running machine, then has init
 mount it at the same path (`share`, one of init's own programs, `own.c`), in
@@ -74,6 +81,29 @@ A first version opened each path's folder (6 µs a call, against 0.55 µs for
 `lstat`): `stat` took 6 times as long. The flags above cost nothing that
 was measured; the folder is opened only for the four calls named.
 
+## Deleting what was listed (`rm -r`)
+
+Found while measuring the above, and older than it: `rm -r` (busybox's) of
+a folder in a share stopped with "Directory not empty" once it had more
+files than one `getdents` call returns. hostfs's kernel half opened the Mac
+folder again for each `getdents` and skipped as many entries as its
+position; macOS's `telldir()` cookies mean nothing to a new stream, so the
+port's positions are counts (`seek_dir`). A program that deletes what it
+has read then skipped as many entries as it had deleted. Neither
+`readdir()` nor `getdirentries64()` gives a cookie for each entry on APFS
+(`d_seekoff` is 0), so the Mac side cannot do better.
+
+So the kernel keeps each open directory's Mac stream until the directory is
+closed (kernel fork, `hostfs: keep a directory's host stream between
+readdirs`, in `kernel/patches/`). It opens it again, and skips, only when a
+program seeks elsewhere (`rewinddir`, `seekdir`). An entry that does not
+fit in the program's buffer is kept for its next call. busybox's `rm -r`
+and `find -delete`, and Debian's `rm -r` and `find -delete`, now empty a
+folder of 800 files.
+
+A program that seeks back to a position after deleting may still see the
+skip; none that was tried does.
+
 ## Limits
 
 - Files in a shared folder are the Mac user's (uid 501 here). A program
@@ -85,5 +115,6 @@ was measured; the folder is opened only for the four calls named.
   case-insensitive disk, a path written with other capitals is refused, not
   let through.
 
-Checked by `tools/env/hostfs-test.sh` (23 checks: a container, `--root`, an
-environment, Compose) and `tools/window/drop-test.py`.
+Checked by `tools/env/hostfs-test.sh` (27 checks: a container, `--root`,
+deleting a listed folder, an environment, Compose) and
+`tools/window/drop-test.py` (13 checks).

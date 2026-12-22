@@ -7,6 +7,7 @@ case $1 in
 name) vulkaninfo --summary 2>/dev/null | grep deviceName;;
 scenes) for s in read shade tris calls; do ./draw Apple $s 1 g-$s.ppm && ./draw llvmpipe $s 1 c-$s.ppm; done;;
 rough)
+	./draw Apple full 1 x	# how much there is, before and after
 	./draw Apple read 1 k.ppm >/dev/null
 	a=$(free)
 	for i in 1 2 3 4 5 6 7 8; do

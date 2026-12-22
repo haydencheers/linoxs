@@ -1155,7 +1155,7 @@ static void tell_bus(char **env)
 		environ = env;
 		execl(prog, prog, "--systemd", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND",
 		      "QT_QPA_PLATFORM", "GSK_RENDERER", "LIBGL_ALWAYS_SOFTWARE", "GTK_MODULES", "NO_AT_BRIDGE",
-		      "GTK_A11Y", "BROWSER", "XDG_DATA_DIRS", "VN_DEBUG", "VTEST_SOCKET_NAME", (char *)NULL);
+		      "GTK_A11Y", "BROWSER", "XDG_DATA_DIRS", (char *)NULL);
 		_exit(127);
 	}
 	if (pid > 0)

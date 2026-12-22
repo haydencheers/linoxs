@@ -47,6 +47,8 @@ int linoxs_gpu_start(void)
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, s))
 		return NEG_ERRNO();
 	fcntl(s[0], F_SETFD, FD_CLOEXEC);
+	/* If it dies, the machine loses its GPU, no more */
+	setsockopt(s[0], SOL_SOCKET, SO_NOSIGPIPE, &(int){ 1 }, sizeof(int));
 	snprintf(fd, sizeof(fd), "%d", 3);
 	char *argv[] = { exe, "--device", fd, (char *)driver, NULL };
 

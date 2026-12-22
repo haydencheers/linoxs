@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # browser-test.sh runs this in the environment, beside a Chromium started with
 # --remote-debugging-port=PORT: it asks that what it does with the GPU and how
-# fast it draws, and ends it. Prints JSON.
+# fast it draws, and ends it. Prints JSON, and @WHAT begin and end to stderr.
 #
 #   browser.py PORT WHAT[,WHAT...]     WHAT: gpu scroll webgl shot
 import json, os, shutil, socket, struct, sys, tempfile, time, urllib.request
@@ -89,12 +89,6 @@ class Page:
                 return time.sleep(1)
 
 
-def cpu():
-    """Seconds of CPU that all programs here have used"""
-    v = [int(x) for x in open('/proc/stat').readline().split()[1:]]
-    return (sum(v[:3]) + sum(v[5:7])) / os.sysconf('SC_CLK_TCK')
-
-
 def main():
     port, what, out, page = int(sys.argv[1]), sys.argv[2].split(','), {}, None
     home = tempfile.mkdtemp()
@@ -121,9 +115,9 @@ def main():
                 out['shot'] = page.call('Page.captureScreenshot')['data']
             else:
                 page.go(f'file://{home}/{w}.html')
-                c, t = cpu(), time.time()
+                print(f'@{w} begin', file=sys.stderr, flush=True)
                 out[w] = page.js(COUNT % ('y+=12;scrollTo(0,y%8000);' if w == 'scroll' else '', 6000))
-                out[w]['cpu'] = (cpu() - c) / (time.time() - t)
+                print(f'@{w} end', file=sys.stderr, flush=True)
                 if w == 'webgl':
                     out[w]['renderer'] = page.js('window.renderer')
                     out[w]['shot'] = page.call('Page.captureScreenshot')['data']

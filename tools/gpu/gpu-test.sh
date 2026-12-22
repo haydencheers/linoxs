@@ -43,20 +43,27 @@ P
 )" "same same same same "
 out=$(G /opt/draw/in-linux.sh rough)
 check "killed programs leave no memory behind" "$(grep -E 'lost|run' <<<"$out")" "lost: no"
+check "nor any of the GPU's" "$(grep -c 'full after' <<<"$out") $(awk '/full after/{print $3}' <<<"$out" | sort -u | wc -l | tr -d ' ')" "2 1"
 check "six at once" "$(grep same <<<"$out")" "same: 5"
-check "no more than half of the machine" "$(grep 'full after [1-9]' <<<"$out")" "*error -5"
+check "no more than a quarter of the Mac" "$(grep 'full after [1-9]' <<<"$out" | tail -1)" "*error -*"
 check "and then it is free again" "$(grep 'after full' <<<"$out")" "after full: 0"
 
 out=$(G /opt/draw/in-linux.sh own)
-check "memory that only the GPU uses: a quarter of the Mac's" "$(tr '\n' ' ' <<<"$out")" "*no more memory for the GPU: it can have a quarter*after own: 0*"
+check "memory that only the GPU uses: a quarter of the Mac's" "$(grep -c "no more memory for the GPU: it can have a quarter" "$LINOXS_HOME/envs/gpu/log") $(tr '\n' ' ' <<<"$out")" "[1-9]*after own: 0*"
 
-# End linoxs-gpu in the middle: ours, found from the program that we start
-tools/lib/timeout.pl 60 "$X" gui -u root gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!
-under() { for c in $(pgrep -P "$1"); do [ "$(basename "$(ps -o comm= -p "$c")")" = linoxs-gpu ] && echo "$c"; under "$c"; done; }
-for _ in $(seq 300); do grep -q READY "$tmp/crash" && break; sleep 0.1; done
-g=$(under $p)
+# linoxs-gpu: the device, a child of our machine, and below it a process for
+# each program. End them in the middle, first the program's, then the device.
+vm() { pgrep -f "^$root/build/host/linoxs-vm .*$LINOXS_HOME/envs/gpu/"; }
+under() { for c in $(pgrep -P "$1"); do ps -o command= -p "$c" | grep -q "/linoxs-gpu --$2 " && echo "$c"; under "$c" "$2"; done; }
+crash() { # RENDERER-OR-DEVICE: leaves $g, its process, and $tmp/crash
+	tools/lib/timeout.pl 60 "$X" gui -u root gpu /opt/draw/in-linux.sh crash </dev/null >"$tmp/crash" 2>&1 & p=$!
+	for _ in $(seq 300); do grep -q READY "$tmp/crash" && break; sleep 0.1; done
+	g=$(under "$(vm)" "$1" | tail -1); d=$(under "$(vm)" device | sed -n 1p)
+}
+crash renderer
+for w in "$g" "$d"; do
 # What may it read? Asks macOS about that process (libsystem's sandbox_check)
-check "linoxs-gpu is in a sandbox" "$(python3 -I - "${g:-0}" "$root/README.md" /System/Library/CoreServices/SystemVersion.plist <<'P'
+check "$([ "$w" = "$g" ] && echo "the driver's process" || echo "the device") is in a sandbox" "$(python3 -I - "${w:-0}" "$root/README.md" /System/Library/CoreServices/SystemVersion.plist <<'P'
 import ctypes, sys
 c = ctypes.CDLL(None).sandbox_check
 c.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]	# the path is a variable argument
@@ -64,11 +71,15 @@ for op, path in (b'file-read-data', sys.argv[2]), (b'file-read-data', sys.argv[3
     print('no' if c(int(sys.argv[1]), op, 1, ctypes.c_char_p(path.encode())) else 'yes', end=' ')
 print('no' if c(int(sys.argv[1]), b'network-outbound', 0) else 'yes', 'no' if c(int(sys.argv[1]), b'process-exec', 0) else 'yes')
 P
-)" "no yes no no no"
-[ -n "$g" ] && kill -9 $g
+)" "$([ "$w" = "$g" ] && echo no yes no no no || echo no no no no no)"
+done
+[ -n "$g" ] && kill -9 "$g"
 wait $p
-check "linoxs-gpu dies: so does its program" "${g:+found }$(grep ended "$tmp/crash")" "found ended: 1"
+check "the driver's process dies: so does its program" "${g:+found }$(grep ended "$tmp/crash")" "found ended: 1"
 check "and the next one draws" "$(grep next "$tmp/crash")" "next: 0"
+crash device; kill -9 "$d"; wait $p
+check "the device dies: so does its program" "$(grep ended "$tmp/crash")" "ended: 1"
+check "and the next one has a new device" "$(G /opt/draw/in-linux.sh name)" "*Venus (Apple M*"
 
 out=$(G /opt/draw/in-linux.sh cube)
 check "vkcube draws in a window" "$(tr '\n' ' ' <<<"$out")" "*Venus (Apple M*status 0*"
@@ -78,5 +89,7 @@ out=$(G -e LINOXS_OPENGL=gpu /opt/draw/in-linux.sh gl)
 check "OpenGL on the Mac's GPU, when asked for" "$(tr '\n' ' ' <<<"$out")" "*zink*Venus (Apple M*ended 1*"
 check "OpenGL on the CPU otherwise" "$(G /opt/draw/in-linux.sh gl | grep -c llvmpipe)" 1
 check "a forbidden system call says where it was (Chromium's sandbox)" "$(G /opt/draw/in-linux.sh trap)" "ok"
-check "no linoxs-gpu is left" "$(under $$)" ""
+d=$(under "$(vm)" device; under "$(vm)" renderer)
+"$X" stop gpu >/dev/null 2>&1; sleep 0.5
+check "no linoxs-gpu is left" "$(wc -w <<<"$d" | tr -d ' ') $(for i in $d; do ps -o command= -p "$i"; done)" "[1-9] "
 [ $fails = 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }

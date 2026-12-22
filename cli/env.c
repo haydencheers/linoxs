@@ -2506,6 +2506,8 @@ static int env_ls_json(void)
 		js_set(e, "Memory", js_num(up && !proc_pid_rusage(inf.vm_pid, RUSAGE_INFO_V4, (rusage_info_t *)&ru) ?
 					   (long long)ru.ri_phys_footprint : 0));
 		js_set(e, "Disk", js_num(own_bytes(file_of(n, "disk.ext4"))));
+		struct stat ds;		/* how far it can fill: --size */
+		js_set(e, "DiskSize", js_num(stat(file_of(n, "disk.ext4"), &ds) ? 0 : ds.st_size));
 		js_set(e, "Desktop", desk ? js_str(desk) : js_null());
 		struct opts o = { 0 };
 		saved_options(n, &o);

@@ -34,7 +34,15 @@ if [ -n "$first" ]; then
 	tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --snapshot "$t/detail.png" --detail "$first" >/dev/null
 	check "an environment's page draws" "$? $(test -s "$t/detail.png" && echo yes)" "0 yes"
 fi
-check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","Desktop","Systemd","MacFiles"} <= set(e) for e in l))')" True
+check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","DiskSize","Desktop","Systemd","MacFiles"} <= set(e) for e in l))')" True
+# A larger disk: the sheet, and what its button does
+r=appr$$; app=build/host/Linoxs.app/Contents/MacOS/Linoxs
+tools/lib/timeout.pl 60 build/host/linoxs create $r --image alpine:3 >/dev/null 2>&1
+tools/lib/timeout.pl 60 $app --snapshot "$t/resize.png" --detail $r --new resize >/dev/null
+check "the Resize sheet draws" "$? $(test -s "$t/resize.png" && echo yes)" "0 yes"
+check "resized: to 24 GB" "$(tools/lib/timeout.pl 60 $app --resize $r 24)" "$r: 24 GB"
+check "a smaller one: says why not" "$(tools/lib/timeout.pl 60 $app --resize $r 20 | sed 's/.*: //')" "its disk is 24.0G, and can only grow"
+tools/lib/timeout.pl 60 build/host/linoxs rm $r >/dev/null 2>&1
 # The menu bar's menu (--menu prints it): two that run, at the top, with
 # Stop; Stop All, as more than one runs
 a=appm$$a b=appm$$b

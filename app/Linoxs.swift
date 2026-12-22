@@ -5,13 +5,14 @@
 // does too, and it shows the command for each.
 //
 //   start, stop, a shell in Terminal, a desktop (decision 0019), the Linux
-//   programs as Mac apps, folders of the Mac shared, delete; new environments
+//   programs as Mac apps, folders of the Mac shared, a larger disk, delete; new environments
 //   and new desktops, with what the command prints while it works.
 //
 // LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
 // (tests): draw the window once the list has come, as a PNG, and end; with
 // --detail NAME, that environment's page; with --new env|desktop, the sheet
-// that makes one.
+// that makes one; with --detail NAME --new resize, the sheet for a larger
+// disk. --resize NAME GB (tests): what that sheet's button does, then end.
 import AppKit
 import SwiftUI
 
@@ -108,12 +109,14 @@ struct Env: Decodable, Identifiable, Hashable {
     let State: String
     let Programs: Int
     let Memory: Int64
-    let Disk: Int64
+    let Disk: Int64         // what it takes on the Mac
+    let DiskSize: Int64?    // how far it can fill
     let Desktop: String?
     let Systemd: Bool
     let MacFiles: Bool?     // the Mac's home folder and drives (decision 0024)
     var id: String { Name }
     var running: Bool { State == "running" }
+    var diskGB: Int { Int((DiskSize ?? 0) >> 30) }	// as --size counts
 }
 
 @MainActor
@@ -144,7 +147,18 @@ final class Model: ObservableObject {
             await refresh()
         }
     }
+
+    /// A larger disk for NAME, which must be stopped; what went wrong, or nil
+    func resize(_ name: String, to gb: Int) async -> String? {
+        busy.insert(name)
+        let r = await Linoxs.run(resizeWords(name, gb))
+        busy.remove(name)
+        await refresh()
+        return r.status == 0 ? nil : r.err.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
+
+func resizeWords(_ name: String, _ gb: Int) -> [String] { ["update", "--size", "\(gb)G", name] }
 
 func bytes(_ n: Int64) -> String { n == 0 ? "–" : ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -219,6 +233,7 @@ struct Detail: View {
     @ObservedObject var model: Model
     let env: Env
     @State private var confirmDelete = false
+    @State private var resizing = false
     @State private var size = "1440x900"
 
     var body: some View {
@@ -227,7 +242,18 @@ struct Detail: View {
                 LabeledContent("State", value: env.running ? "running, \(env.Programs) program\(env.Programs == 1 ? "" : "s")" : env.State)
                 LabeledContent("Image", value: env.Image ?? "–")
                 LabeledContent("Memory", value: env.running ? bytes(env.Memory) : "–")
-                LabeledContent("Disk", value: bytes(env.Disk))
+                LabeledContent("Disk") {
+                    HStack {
+                        VStack(alignment: .trailing) {
+                            // 0: all shared with a copy or its image
+                            Text((env.Disk == 0 ? "" : "\(ByteCountFormatter.string(fromByteCount: env.Disk, countStyle: .memory)) used on the Mac, ")
+                                 + "up to \(env.diskGB) GB")
+                            if env.State != "stopped" { Text("Stop it first to resize").font(.caption) }
+                        }
+                        Button("Resize…") { resizing = true }
+                            .disabled(env.State != "stopped" || model.busy.contains(env.Name))
+                    }
+                }
                 LabeledContent("systemd", value: env.Systemd ? "yes" : "no")
                 if let d = env.Desktop { LabeledContent("Desktop", value: title(d)) }
             }
@@ -276,6 +302,7 @@ struct Detail: View {
         }
         .formStyle(.grouped)
         .navigationTitle(env.Name)
+        .sheet(isPresented: $resizing) { ResizeSheet(model: model, env: env) }
         .confirmationDialog("Delete \(env.Name) and everything in it?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { model.act(env.Name, ["rm", "-f", env.Name]) }
         } message: {
@@ -305,6 +332,68 @@ struct Detail: View {
         o.message = "It appears in \(env.Name) under /mnt, from its next start"
         guard o.runModal() == .OK, let u = o.url else { return }
         model.act(env.Name, ["update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
+    }
+}
+
+/// A larger disk (linoxs update --size). Never smaller: that would cut files off
+struct ResizeSheet: View {
+    @ObservedObject var model: Model
+    let env: Env
+    @Environment(\.dismiss) private var dismiss
+    @State private var gb: Int
+    @State private var working = false
+    @State private var problem: String?
+    private let now: Int		// as it was when the sheet opened
+
+    init(model: Model, env: Env) {
+        self.model = model
+        self.env = env
+        now = env.diskGB
+        _gb = State(initialValue: max(env.diskGB * 2, 1))
+    }
+
+    var free: Int {
+        // what is free at once: Linux cannot wait for macOS to clear more
+        let v = try? URL(filePath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return (v?.volumeAvailableCapacity ?? 0) >> 30
+    }
+    var valid: Bool { gb > now && gb <= 9000 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Resize the Disk of \(env.Name)").font(.headline)
+            HStack {
+                Text("Up to")
+                TextField("Size", value: $gb, format: .number.grouping(.never)).frame(width: 70).multilineTextAlignment(.trailing)
+                    .labelsHidden()
+                Text("GB")
+                Stepper("Size", value: $gb, in: (now + 1)...9000, step: 8).labelsHidden()
+                Text("now \(now) GB").foregroundStyle(.secondary)
+            }.disabled(working)
+            Text("A limit, not space taken: the Mac gives it only what is used (\(free) GB free now). It can grow again later, but never shrink.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text((["linoxs"] + resizeWords(env.Name, gb)).joined(separator: " "))
+                .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            if let p = problem {
+                Label(p, systemImage: "exclamationmark.triangle").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if working { ProgressView().controlSize(.small); Text("Resizing…").foregroundStyle(.secondary) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working)
+                Button("Resize") { resize() }.keyboardShortcut(.defaultAction).disabled(working || !valid)
+            }
+        }.padding(20).frame(width: 440).interactiveDismissDisabled(working)
+    }
+
+    func resize() {
+        working = true
+        problem = nil
+        Task {
+            problem = await model.resize(env.Name, to: gb)
+            working = false
+            if problem == nil { dismiss() }
+        }
     }
 }
 
@@ -490,6 +579,13 @@ struct LinoxsApp: App {
                 exit(0)
             }
         }
+        if let i = a.firstIndex(of: "--resize"), i + 2 < a.count, let gb = Int(a[i + 2]) {
+            Task { @MainActor in
+                let m = Model(), bad = await m.resize(a[i + 1], to: gb)
+                print(bad ?? "\(a[i + 1]): \(m.envs.first { $0.Name == a[i + 1] }?.diskGB ?? 0) GB")
+                exit(bad == nil ? 0 : 1)
+            }
+        }
         if let i = a.firstIndex(of: "--snapshot"), i + 1 < a.count {
             let detail = a.firstIndex(of: "--detail").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
             let new = a.firstIndex(of: "--new").flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil }
@@ -536,7 +632,9 @@ enum Snapshot {
             let model = Model()
             await model.refresh()
             let view: AnyView
-            if let n = detail, let e = model.envs.first(where: { $0.Name == n }) {
+            if new == "resize", let e = model.envs.first(where: { $0.Name == detail }) {
+                view = AnyView(ResizeSheet(model: model, env: e))
+            } else if let n = detail, let e = model.envs.first(where: { $0.Name == n }) {
                 view = AnyView(Detail(model: model, env: e))
             } else if let k = new {
                 view = AnyView(NewSheet(model: model, desktop: k == "desktop") { _ in })

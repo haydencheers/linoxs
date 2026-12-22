@@ -415,22 +415,22 @@ Showing such a window's picture cost 0.81 ms of copying a frame, and now none.
 The sandbox of linoxs-gpu made no measurable difference (15 runs each, in turn).
 
 **The tables above are from before the virtio-gpu** (decision 0025), when programs
-reached linoxs-gpu over a socket of Mesa's for tests. The two ways compared, one
-after the other in five rounds, 23 Dec 2026, same machine, otherwise quiet;
-one sample of `draw.c`'s default number of frames a round. Median (least to most):
+reached linoxs-gpu over a socket of Mesa's for tests. The two ways compared, same
+machine, median (least to most). The frames: five runs of 300, the socket's on
+20 Dec 2026 (the table above), the virtio-gpu's on 23 Dec 2026. The other two
+rows: both ways in turn on 23 Dec 2026.
 
 | | Socket (`ba1e07e`) | virtio-gpu |
 |---|---:|---:|
-| Fractal, ms a frame | 2.05 (1.60 to 2.08) | 1.85 (1.61 to 2.08) |
-| Triangles, ms a frame | 2.27 (2.07 to 6.36) | 2.08 (1.82 to 5.98) |
-| 10,000 calls, ms a frame | 6.42 (6.29 to 7.22) | 6.40 (6.33 to 8.67) |
-| 64 x 64, read each time, ms a frame | 0.47 (0.25 to 0.70) | 0.26 (0.24 to 0.48) |
+| Fractal, ms a frame | 0.473 | 0.471 (0.465 to 0.508) |
+| Triangles, ms a frame | 1.412 | 1.377 (1.367 to 1.392) |
+| 10,000 calls, ms a frame | 6.00 | 5.549 (5.440 to 5.585) |
+| 64 x 64, read each time, ms a frame | 0.246 | 0.244 (0.240 to 0.249) |
 | A whole small Vulkan program, ms (25 runs, one straight after another) | 27 (25 to 28) | 92 (34 to 103) |
 | `run --rm alpine:3.21 true`, ms (15 runs) | 273 (233 to 344) | 283 (233 to 348) |
 
-So drawing costs the same within the spread, and so does starting a machine. Do
-not compare the frames with the first table: these are short runs, in which the
-GPU has not reached its full clock. **Starting a Vulkan program became slower**:
+Starting a machine costs the same within the spread.
+**Starting a Vulkan program became slower**:
 each has a renderer of its own now. One is kept ready, with which it takes about
 33 ms; the 92 are for programs that follow each other faster than the next is
 ready. The kernel file grew from 138.8 to 148.7 MB, with debug information.

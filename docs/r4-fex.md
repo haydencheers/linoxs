@@ -2,7 +2,7 @@
 
 Date: 22 Dec 2026. Status: stopped at a known wall, 4 KiB pages (M5). The
 owner chose not to build a 4 KiB kernel for this; QEMU's user mode works
-instead (end of this page).
+instead (end of this page). Closed by the owner on 23 Dec 2026.
 
 ## Method
 
@@ -69,4 +69,5 @@ Debian 13 environment, with Debian's `qemu-user-binfmt` (QEMU 10.0) and
   three runs each: 2.52 s for amd64 under QEMU, 0.19 s native arm64, about
   13 times slower.
 
-Nothing of this is built into linoxs yet.
+Built into linoxs since, as `--platform linux/amd64`
+([decision 0022](decisions/0022-amd64.md)).

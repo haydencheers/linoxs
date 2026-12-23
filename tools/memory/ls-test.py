@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
 """ls-test.py: the memory that linoxs ls shows for an environment is what its
-machine takes of the Mac's (plan B.1b): each page once, as macOS's footprint
+machine takes of the Mac's (plan B.1c): each page once, as macOS's footprint
 tool counts, and without what Linux has given back. LINOXS_HOME needs
 debian:13 (default build/m6/store2). Prints PASS/FAIL, then PASS or FAIL."""
 import json, os, re, subprocess, sys, time

@@ -9,13 +9,17 @@ it may not, the VM exits. The kernel then handles it: an arm64 port of
 User-mode Linux (UML), running in macOS user space in the same process. See
 [how it works, and why](docs/architecture.md).
 
-> **This project was developed with AI.** Claude (Anthropic), working in Claude
-> Code, wrote linoxs's code, tests and documentation, and its changes to the
-> kernel. A person set the goals, made the main decisions and tried the
-> results. The Linux kernel, the arm64 UML port and the other projects it
-> builds on are their authors' own work: see [Licence](#licence). linoxs is a
-> research project; judge it by [its tests and measurements](#tests-and-measurements),
-> and by what is [not done yet](#status).
+> **This project was written by AI, and no person has reviewed its code.**
+> Claude (Anthropic), working in Claude Code, wrote linoxs's code, tests and
+> documentation, and its changes to the kernel. Its owner set the goals, made
+> the main decisions and tried the results, and has not read a line of the
+> code. That is on purpose: the owner sees AI tools as the future of software
+> development, with people there for the specification and the big picture.
+> The Linux kernel, the arm64 UML port and the other projects it builds on are
+> their authors' own work: see [Licence](#licence). Judge linoxs by
+> [its tests and measurements](#tests-and-measurements) and by
+> [its status](#status), and do not rely on it to contain programs you do not
+> trust: nobody has audited it for that.
 
 ## Why linoxs
 

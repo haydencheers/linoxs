@@ -174,9 +174,11 @@ descriptors, `poll` and `vkWaitForFences`.
   cage) and all that it starts, browsers too, by variables that the session sets
   (`cli/linoxs-desktop.sh`). So **all OpenGL in a desktop is the GPU's, version
   3.3 without transform feedback**; the CPU has 4.5. A program that needs more:
-  `env LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE= MESA_GL_VERSION_OVERRIDE= PROGRAM`,
+  `env -u MESA_LOADER_DRIVER_OVERRIDE -u MESA_GL_VERSION_OVERRIDE -u MESA_GLES_VERSION_OVERRIDE LIBGL_ALWAYS_SOFTWARE=1 PROGRAM`,
   or the whole desktop with the CPU: `linoxs desktop -e LINOXS_OPENGL=cpu NAME`.
-  If the desktop's own renderer dies, the desktop ends with it.
+  If the renderers of a desktop die (killed, to try it), GNOME ends; Xfce's and
+  Plasma's windows stay open, and whether they still draw was not looked at.
+  `linoxs stop` and `start` work after it.
 - **OpenGL** elsewhere: the CPU's, unless asked for with `-e LINOXS_OPENGL=gpu`, as
   KosmicKrisp allows 2.1 only (decision 0014).
 - **Firefox** and what is built on it: by itself. It wants OpenGL 3, and Zink says

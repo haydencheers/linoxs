@@ -33,8 +33,12 @@ uploads integer textures (`docs/upstream-bugs.md`), which linoxs-gpu now works
 around. The price: WebGL 2 pages that use transform feedback do not work on the GPU.
 Tried with Firefox 153.9 ESR in Debian 13 only.
 
-**What it does not cover:** transform feedback; browsers started inside a nested desktop, which draw with the CPU; pictures that
-are not linear.
+**Desktops too, the same day.** Xfce, Plasma and GNOME draw on the GPU, and browsers
+in them; Chromium needs no flags there. Two faults of ours showed only with ordinary
+programs in them: rows of another length than Mesa's, and windows with 10 bits a
+colour.
+
+**What it does not cover:** transform feedback; pictures that are not linear.
 
 ## virtio-gpu: feasibility (23 Dec 2026): go
 

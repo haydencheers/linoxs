@@ -465,6 +465,23 @@ Firefox 153.9 ESR (Debian 13), the same pages, day and machine, both windows
 | A WebGL scene, GPU | 60.0 (60.0 to 60.0) | 38 (36 to 38) |
 | A WebGL scene, CPU (llvmpipe) | 40.3 (40.0 to 40.3) | 743 (734 to 747) |
 
+### Desktops
+
+Firefox with the same pages in `linoxs desktop`, 1280 x 800; the same day and
+machine, **one run each**, one after another. CPU as above, in % of one core.
+Memory: what Linux uses, and what linoxs-gpu does beside it, with nothing open.
+
+| | Scroll, frames a second | CPU | WebGL, frames a second | CPU | Idle, CPU | Memory, MB |
+|---|---:|---:|---:|---:|---:|---:|
+| Xfce, GPU | 59.5 | 54 | 60.0 | 54 | 0.8 | 322 + 104 |
+| Xfce, CPU | 59.7 | 63 | 43.5 | 771 | 1.0 | 225 + 6 |
+| Plasma, GPU | 59.5 | 63 | 60.0 | 52 | 1.0 | 421 + 446 |
+| Plasma, CPU | 46.0 | 47 | 41.6 | 738 | 1.3 | 494 + 6 |
+| GNOME, GPU | 60.0 | 72 | 60.0 | 52 | 6.5 | 501 + 906 |
+| GNOME, CPU | 60.0 | 246 | 35.1 | 744 | 15.0 | 573 + 6 |
+
+**The price is memory**: Xfce takes about 195 MB more, Plasma 370, GNOME 830.
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

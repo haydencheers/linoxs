@@ -1646,7 +1646,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
 	uint32_t flags = tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0;
 	if (!is_container(name))	/* those have docker's environment, no more */
-		flags |= SES_LINKS;
+		flags |= SES_LINKS | gpu_flag();
 	int status = attend(s, &req, S_OPEN, flags, 1);
 	warn_if_full();
 	apps_follow(name);
@@ -1657,8 +1657,8 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
  * (decision 0013). linoxs-window gets the session's stdin and stdout, over
  * which the program's Wayland connections come, and the machine's memory,
  * where its pictures are. */
-/* Is there what programs need to draw with the Mac's GPU? */
-static uint32_t gpu_flag(void)
+/* SES_GPU, if there is what programs need to draw with the Mac's GPU */
+uint32_t gpu_flag(void)
 {
 	char *own = xasprintf("%s/linoxs-gpu", exe_dir());
 	const char *driver = getenv("LINOXS_GPU_DRIVER");
@@ -2010,13 +2010,13 @@ static void not_grown(void)
 		unlink(growing);
 }
 
-/* update --size: a larger disk for NAME, which must be stopped. All is done
- * to a clone, which takes the disk's place at the end: until then, whatever
- * happens, the disk is as it was. */
-void env_grow(const char *name, const char *size)
+/* A larger DISK for WHAT, whose lock the caller has. All is done to a clone,
+ * which takes the disk's place at the end: until then, whatever happens, the
+ * disk is as it was. */
+void grow_disk(const char *disk, const char *what, const char *size)
 {
-	int l = env_lock(name), fd, st;
-	char *disk = xasprintf("%s", file_of(name, "disk.ext4")), *left;
+	int fd, st;
+	char *left;
 	struct stat was;
 	struct buf said = { 0 };
 	static int once;
@@ -2025,7 +2025,7 @@ void env_grow(const char *name, const char *size)
 		fail("%s: %s", disk, strerror(errno));
 	long long want = size_option(size, 0);
 	if (want < was.st_size)
-		fail("%s: its disk is %s, and can only grow", name, size_text(was.st_size));
+		fail("%s: its disk is %s, and can only grow", what, size_text(was.st_size));
 	if (nearly_full(&left))
 		fail("%s: %s (%s left)", home(), strerror(ENOSPC), left);
 	char *next = xasprintf("%s.larger", disk);
@@ -2041,13 +2041,21 @@ void env_grow(const char *name, const char *size)
 		st = disk_program(next, (const char *const[]){ "resize2fs", "/dev/ubda", NULL }, &said);
 	if (st) {
 		(void)!write(2, said.s, said.len);
-		fail("%s: its disk could not be made larger; it is as it was", name);
+		fail("%s: its disk could not be made larger; it is as it was", what);
 	}
 	fd = open(next, O_RDONLY | O_CLOEXEC);
 	if (fd < 0 || fcntl(fd, F_FULLFSYNC) || rename(next, disk))
 		fail("%s: %s; it is as it was", next, strerror(errno));
 	growing = NULL;
 	close(fd);
+}
+
+/* update --size: for NAME, which must be stopped */
+void env_grow(const char *name, const char *size)
+{
+	int l = env_lock(name);
+
+	grow_disk(xasprintf("%s", file_of(name, "disk.ext4")), name, size);
 	close(l);
 }
 

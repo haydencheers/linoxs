@@ -82,6 +82,16 @@ clean "after a kill and a run" $P-a
 # Names, sizes, messages
 check "create says the name" "$(L volume create --size 1G $P-small 2>/dev/null)" "$P-small"
 has "and keeps to the size" "$(L run -v $P-small:/x $D df -h --output=size /x)" "9"
+L run -v $P-small:/x $D sh -c 'echo stays >/x/f' 2>/dev/null
+"$X" run -v $P-small:/x $D sleep 100 </dev/null >/dev/null 2>&1 & bg=$!
+until "$X" volume ls | grep -q "^$P-small .*in use"; do sleep .05; done
+has "update --size: not while it is in use" "$(L volume update --size 3G $P-small 2>&1)" "is in use"
+kill_vm $P-small; wait $bg 2>/dev/null
+has "update --size: not smaller" "$(L volume update --size 500M $P-small 2>&1)" "can only grow"
+check "update --size: larger" "$(L volume update --size 3G $P-small 2>&1)" "$P-small"
+check "with what was in it, and the room" "$(L run -v $P-small:/x $D sh -c 'cat /x/f; df -BM --output=size /x | tail -1 | tr -dc 0-9' | awk 'NR == 2 { $0 = ($0 > 2700 ? "3G" : $0) } 1' | xargs)" "stays 3G"
+clean "made larger" $P-small
+has "update --size: one that is not there" "$(L volume update --size 3G $P-none 2>&1)" "there is no volume"
 has "a bad name" "$(L run -v _x:/x $D true 2>&1)" "not a volume's name"
 mkdir "$tmp/$P-dir"; echo mac >"$tmp/$P-dir/f"
 check "./NAME is the Mac's directory" "$(cd "$tmp" && "$X" run -v ./$P-dir:/x $D cat /x/f </dev/null)" "mac"

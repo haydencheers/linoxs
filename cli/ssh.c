@@ -173,7 +173,7 @@ static int serve(char *host)
 	o.with_person = 1;
 	build_request(host, &o, 0, 7, argv, &req);
 	int fd = reach(host, &o, &started);
-	return attend(fd, &req, S_OPEN, SES_NO_LOGIN, 1);	/* sshd makes one */
+	return attend(fd, &req, S_OPEN, SES_NO_LOGIN | gpu_flag(), 1);	/* sshd makes one */
 }
 
 /* Is ours included in the user's own config? TEXT: that config */

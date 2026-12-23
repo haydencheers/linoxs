@@ -54,4 +54,5 @@ synced is there.
 
 - As for environments: `fsync` reaches macOS, not necessarily the SSD's cells.
   A killed VM loses nothing that was synced, but a power cut may.
-- No `volume inspect` or `prune`, no drivers, no growing (plan B.5).
+- No drivers. A volume grows by hand only: `linoxs volume update --size`, while
+  nothing uses it (plan R.15), and never shrinks.

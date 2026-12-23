@@ -632,8 +632,10 @@ static void open_session(uint32_t id, uint32_t flags, char *p, uint32_t len)
 		}
 		if (serve_windows)
 			x_dir_is_roots();
+		/* Without windows (run, shell, ssh) only where Mesa can use it:
+		 * the others need not wait for it, nor the Mac have it */
 		if (serve_gpu)
-			serve_gpu = gpu_node();
+			serve_gpu = (serve_windows || has_venus()) && gpu_node();
 		become(argv, env, user, cwd);
 	}
 	if (pid < 0 && !why)

@@ -152,7 +152,8 @@ A disk of its own that outlives containers and keeps Linux owners: what
 databases want.
 
 ```sh
-linoxs volume create --size 20G pgdata           # or let -v make it
+linoxs volume create --size 20G pgdata           # or let -v make it (up to 100 GB)
+linoxs volume update --size 50G pgdata           # a larger one, while nothing uses it
 linoxs volume ls
 linoxs run -v pgdata:/var/lib/postgresql/data ... postgres:17
 linoxs volume rm pgdata
@@ -311,6 +312,7 @@ way.
 # Vulkan and GTK 4 on the Mac's GPU (brew install mesa); OpenGL if asked
 linoxs gui dev vkcube
 linoxs gui -e LINOXS_OPENGL=gpu dev glxgears
+linoxs run dev vulkaninfo --summary              # without a window too, and over SSH
 
 # Sound: PipeWire in the environment plays on the Mac's own output
 linoxs run -u root dev apt-get install -y pipewire pipewire-pulse wireplumber mpv

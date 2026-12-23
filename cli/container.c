@@ -495,6 +495,8 @@ static int exec(int argc, char **argv)
 	if (s < 0)
 		fail("container %s is not running", name);
 	uint32_t flags = o.tty ? SES_TTY | SES_TTY_ERR : 0;
+	if (!is_container(name))
+		flags |= gpu_flag();
 	if (!o.detach) {
 		int status = attend(s, &req, S_OPEN, flags, o.interactive);
 		apps_follow(name);

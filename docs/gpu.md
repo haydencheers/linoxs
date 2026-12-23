@@ -80,8 +80,14 @@ notifications", a feature of the protocol).
 **It is there from the first program that wants it.** `linoxs gui` has the init
 process write `linoxs-gpu:16` to `/sys/module/virtio_uml/parameters/device`
 (`guest/init/gpu.c`). The kernel "connects" to that name, and linoxs-vm
-starts linoxs-gpu with one end of a socket pair (`host/os-darwin/gpu.c`). A
-machine that draws nothing has no such process. There is no display (no KMS),
+starts linoxs-gpu with one end of a socket pair (`host/os-darwin/gpu.c`).
+`linoxs run`, `shell`, `exec` and `ssh` do so too, in an environment (not a
+container) that has Mesa's Vulkan driver for it (Debian's
+`mesa-vulkan-drivers`), so that a program needs no window first. That adds
+6 to 12 ms to the first program after a start, nothing to the next ones, and
+about 12 MB on the Mac (M4 Pro, macOS 26.7.3: medians of five starts of two
+environments; `footprint` of the three processes). Other machines have no such
+process. There is no display (no KMS),
 only a render node, for every user.
 
 **Our changes to the kernel's drivers** (in `kernel/patches/`):

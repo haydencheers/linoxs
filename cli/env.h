@@ -19,6 +19,7 @@ long long wall_ms(void);
 int lock(const char *name, int wait_ms);
 void put_frame(struct buf *b, uint32_t id, uint32_t type, uint32_t arg, const void *p, size_t len);
 void send_all(int s, struct buf *b);
+uint32_t gpu_flag(void);
 int reach(const char *name, const struct opts *o, int *started);
 int served(const char *name);		/* a connection to its keeper, or -1 */
 /* From when a container exists until someone looks after it, ^C waits. */

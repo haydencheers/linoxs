@@ -63,7 +63,7 @@ A row covers all options of its command, unless a section below lists them.
 | `volume create`, `volume ls`, `volume rm` | same | Below |
 | `volume inspect` | same | Below. `Mountpoint` is the volume's disk, a file on the Mac |
 | `volume prune` | same | Below. All volumes here have names, so only `--all` deletes any. Those of a container or environment stay, running or not |
-| `volume update` | no | Swarm |
+| `volume update` | differs | linoxs's own: `--size SIZE` makes a volume larger that nothing uses. Docker's is for swarm |
 | `version` | differs | linoxs's own, one line |
 | `info`, `system info` | differs | The counts and the machine; no plugins, swarm or registry mirrors. `--format` takes the fields shown by `--format json` |
 | `system df`, `system prune` | differs | Below. `df` lists environments in a row of their own; nothing prunes them. Sizes are what is not shared with other disks on the Mac |
@@ -179,6 +179,7 @@ Ours, not docker's: `--image`, `--root`, `--disk`, `--mem`, `--no-net`,
 | `export` | `--output` | | |
 | `login` | `--password`, `--password-stdin`, `--username` | | |
 | `volume create` | | `--label` | `--driver`, `--opt`, and swarm's: `--availability`, `--group`, `--limit-bytes`, `--required-bytes`, `--scope`, `--secret`, `--sharing`, `--topology-preferred`, `--topology-required`, `--type` |
+| `volume update` | | | swarm's: `--availability` |
 | `volume ls` | `--format` (only fields), `--quiet` | `--filter` (only `name`, `dangling`, `driver`) | `--cluster` |
 | `volume rm` | `--force` | | |
 | `volume inspect` | `--format` | | |

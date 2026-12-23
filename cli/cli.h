@@ -124,6 +124,7 @@ void env_named(char *dir, const char *name);
 void env_free_name(const char *name);	/* or fail */
 int nearly_full(char **left);		/* the Mac's disk; LEFT: how much there is */
 int env_lock(const char *name);
+void grow_disk(const char *disk, const char *what, const char *size);
 void env_grow(const char *name, const char *size);	/* update --size */
 const char *home(void);		/* LINOXS_HOME or ~/.linoxs */
 int good_name(const char *name);

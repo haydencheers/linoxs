@@ -181,9 +181,35 @@ static int vol_create(int argc, char **argv)
 		fail("usage: linoxs volume create [--size SIZE] NAME");
 	check_name(name);
 	if (size && exists(name))
-		fail("volume %s already exists, and its size cannot be changed", name);
+		fail("volume %s already exists, and keeps its size (linoxs volume update --size makes it larger)", name);
 	volume_make(name, size);
 	puts(name);
+	return 0;
+}
+
+/* A larger limit, for one that nobody uses at the moment */
+static int vol_update(int argc, char **argv)
+{
+	const char *size = NULL, *use = "volume update --size SIZE NAME...";
+	const struct word_opt t[] = { { "size", 0, 0, &size, 0 }, { 0 } };
+	struct list w = word_options(argc, argv, t, use);
+
+	if (!w.n || !size)
+		fail("usage: linoxs %s", use);
+	size_option(size, 0);		/* or fail */
+	for (int i = 0; i < w.n; i++) {
+		check_name(w.v[i]);
+		if (!exists(w.v[i]))
+			fail("there is no volume %s", w.v[i]);
+	}
+	for (int i = 0; i < w.n; i++) {
+		int l = vol_lock(w.v[i], 1000);
+		if (l < 0)
+			fail("volume %s is in use: stop what has it first", w.v[i]);
+		grow_disk(vol_file(w.v[i], "disk.ext4"), xasprintf("volume %s", w.v[i]), size);
+		close(l);
+		puts(w.v[i]);
+	}
 	return 0;
 }
 
@@ -341,7 +367,10 @@ int volume_cmd(int argc, char **argv)
 		return vol_ls(argc - 1, argv + 1);
 	if (argc && (!strcmp(argv[0], "rm") || !strcmp(argv[0], "remove")))
 		return vol_rm(argc - 1, argv + 1);
+	if (argc && !strcmp(argv[0], "update"))
+		return vol_update(argc - 1, argv + 1);
 	if (argc && !strcmp(argv[0], "prune"))
 		return volume_prune(argc - 1, argv + 1);
-	fail("usage: linoxs volume create [--size SIZE] NAME | ls [-q] | rm NAME... | prune [-a] [-f]");
+	fail("usage: linoxs volume create [--size SIZE] NAME | update --size SIZE NAME... | ls [-q] | rm NAME... | "
+	     "prune [-a] [-f]");
 }

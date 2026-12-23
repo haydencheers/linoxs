@@ -30,6 +30,12 @@ tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c rows.
 	glslangValidator -V draw.vert -o draw.vert.spv >/dev/null && glslangValidator -V draw.frag -o draw.frag.spv >/dev/null &&
 	gcc -O2 -w ints.c -o ints -lEGL -lGLESv2 && gcc -O2 -w rows.c -o rows -lvulkan && gcc -O2 -w draw.c -o draw -lvulkan' || { echo "FAIL  cannot build draw.c"; exit 1; }
 
+# Over SSH and with run, in a machine that has shown no window yet
+for how in ssh run; do
+	tools/lib/timeout.pl 60 "$X" stop gpu >/dev/null 2>&1
+	check "without a window first: $how" "$(tools/lib/timeout.pl 60 "$X" $how gpu sh -c 'vulkaninfo --summary 2>/dev/null | grep -m1 deviceName' </dev/null 2>&1 | tail -1)" "*Venus (Apple M*"
+done
+tools/lib/timeout.pl 60 "$X" stop gpu >/dev/null 2>&1; "$X" start gpu </dev/null >/dev/null 2>&1
 check "a Linux program names the Mac's GPU" "$(G /opt/draw/in-linux.sh name)" "*Venus (Apple M*"
 out=$(G /opt/draw/in-linux.sh scenes); check "four scenes are drawn" "$(grep -c 'ms a frame' <<<"$out")" 8
 "$X" exec gpu sh -c 'cd /opt/draw && tar cf - ?-*.ppm' </dev/null | tar xf - -C "$tmp"

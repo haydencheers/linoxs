@@ -60,8 +60,9 @@ check "max-file 3: the output and two older files, no more" "$(ls "$d" | grep -c
 check "max-size 2k: none much over it" "$(for f in "$d"/output*; do [ "$(wc -c <"$f")" -le 2200 ] || echo big; done)" ""
 all=$(L logs $P-log)
 check "logs: the last line" "$(printf '%s\n' "$all" | tail -1)" "line 400"
+# The first may be the end of a line: a file is full at a byte, not at a line
 check "logs: the older lines gone, the rest in order" \
-	"$(printf '%s\n' "$all" | awk '{ n = $2 } NR > 1 && n != last + 1 { print "gap at " n } { last = n }')" ""
+	"$(printf '%s\n' "$all" | awk '{ n = $2 } NR == 2 && n < 100 { print "from " n } NR > 2 && n != last + 1 { print "gap at " n } { last = n }')" ""
 check "logs --tail 5 spans the files" "$(L logs --tail 5 $P-log | head -1)" "line 396"
 check "inspect: LogConfig" "$(L inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-file"}}' $P-log)" "json-file 3"
 

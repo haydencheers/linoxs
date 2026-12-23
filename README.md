@@ -9,6 +9,14 @@ it may not, the VM exits. The kernel then handles it: an arm64 port of
 User-mode Linux (UML), running in macOS user space in the same process. See
 [how it works, and why](docs/architecture.md).
 
+> **This project was developed with AI.** Claude (Anthropic), working in Claude
+> Code, wrote linoxs's code, tests and documentation, and its changes to the
+> kernel. A person set the goals, made the main decisions and tried the
+> results. The Linux kernel, the arm64 UML port and the other projects it
+> builds on are their authors' own work: see [Licence](#licence). linoxs is a
+> research project; judge it by [its tests and measurements](#tests-and-measurements),
+> and by what is [not done yet](#status).
+
 ## Why linoxs
 
 Other ways to run Linux on a Mac (Docker Desktop, OrbStack, Colima, Lima,

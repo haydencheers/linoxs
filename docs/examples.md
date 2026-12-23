@@ -437,8 +437,8 @@ linoxs diff web                      # what changed against its image
 ```sh
 linoxs inspect web                   # docker's JSON
 linoxs inspect -f '{{.State.Status}}' web
-linoxs ps --in builder               # containers inside an environment (its own Docker or
-linoxs ps -a --in compose-shop       # root's Podman), or a Compose project's services
+linoxs ps --in dev                   # its programs, and the memory each takes
+linoxs ps -a --in compose-shop       # a Compose project's services, the same way
 linoxs stats                         # CPU and memory of all that run
 linoxs top dev
 linoxs info
@@ -452,10 +452,12 @@ shell in Terminal or a desktop, make their apps, share a folder or file, set
 their memory and CPUs, give one that is stopped a larger disk, delete them; make new environments and desktops, with what the command prints as it
 works.
 
-The page of an environment that runs also lists the containers inside it, fresh
-every 5 seconds: a Compose project's services, or those of a Docker or Podman
-that runs there, with image, state, health and ports. `linoxs ps --in NAME` is
-the same list.
+The page of an environment or container that runs also lists what runs inside,
+with the memory each takes, fresh every 5 seconds: its programs, the largest
+first (processes of one name together), or a Compose project's services with
+image, state, health and ports. `linoxs ps --in NAME` is the same list. The
+memory is that of the programs, with their files that are in memory; what Linux
+itself takes is only in the environment's total.
 
 While it runs, its icon in the menu bar (filled when something runs) lists the
 environments, those that run first with their programs and memory: each has

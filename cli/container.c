@@ -1035,10 +1035,10 @@ static int ps(int argc, char **argv)
 
 	if (word_options(argc, argv, t, use).n)
 		fail("usage: linoxs %s", use);
-	if (in) {		/* those inside an environment: inside.c */
+	if (in) {		/* what runs inside one: inside.c */
 		if (latest || last || full || filters.n)
 			fail("ps --in takes only -a, -q and --format");
-		return containers_in(must_find(in), all, quiet, format);
+		return whats_in(must_find(in), all, quiet, format);
 	}
 	struct con *c = containers(&n);
 	int most = latest ? 1 : last ? atoi(last) : 0, shown = 0;

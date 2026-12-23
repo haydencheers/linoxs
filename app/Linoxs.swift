@@ -6,7 +6,8 @@
 //
 //   start, stop, a shell in Terminal, a desktop (decision 0019), the Linux
 //   programs as Mac apps, folders of the Mac shared, memory, CPUs, a larger disk,
-//   delete; the containers inside (Compose, Docker, Podman); new environments
+//   delete; the programs or Compose services inside, with
+//   their memory; new environments
 //   and new desktops, with what the command prints while it works.
 //
 // LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
@@ -15,7 +16,7 @@
 // that makes one; with --detail NAME --new resize, the sheet for a larger
 // disk. --resize NAME GB (tests): what that sheet's button does, then end.
 // --machine NAME MB CPUS (tests): what the Memory and CPUs menus do.
-// --containers NAME (tests): what its page's Containers section says, as text.
+// --inside NAME (tests): what its page says of what runs in it, as text.
 import AppKit
 import SwiftUI
 
@@ -124,37 +125,34 @@ struct Env: Decodable, Identifiable, Hashable {
     var diskGB: Int { Int((DiskSize ?? 0) >> 30) }	// as --size counts
 }
 
-/// What `linoxs ps --in NAME` tells: the containers inside an environment
+/// What `linoxs ps --in NAME` tells: what runs inside, and its memory. A
+/// Compose project's services, or the programs of any other
 struct Inside: Decodable, Equatable {
-    struct Container: Decodable, Equatable {
+    struct Item: Decodable, Equatable {
         let Names: String
         let Image: String
         let State: String
         let Status: String
         let Ports: String
-        let Runtime: String
+        let Memory: Int64?	// nil: it does not run
+        let Processes: Int
+        let Command: String
         var up: Bool { State == "running" }
-        /// "0.0.0.0:8080->80/tcp, [::]:8080->80/tcp" is one port to a reader
-        var ports: String {
-            var seen: [String] = []
-            for p in Ports.components(separatedBy: ", ") where p.contains("->") {
-                let s = p.replacingOccurrences(of: "0.0.0.0:", with: "").replacingOccurrences(of: "[::]:", with: "")
-                    .replacingOccurrences(of: "->", with: " → ").replacingOccurrences(of: "/tcp", with: "")
-                if !seen.contains(s) { seen.append(s) }
-            }
-            return seen.joined(separator: ", ")
-        }
     }
-    let Runtimes: [String]	// compose, docker, podman: those that are there
-    let Containers: [Container]
+    let Kind: String	// compose, programs
+    let Items: [Item]
 
-    /// Those that run first; each group in the order it came
-    var sorted: [Container] { Containers.filter(\.up) + Containers.filter { !$0.up } }
-    var heading: String {
-        Runtimes == ["compose"] ? "Compose services"
-            : "Containers (" + Runtimes.map { ["docker": "Docker", "podman": "Podman", "compose": "Compose"][$0] ?? $0 }.joined(separator: ", ") + ")"
+    var compose: Bool { Kind == "compose" }
+    /// Services: those that run first. Programs come with the largest first
+    var sorted: [Item] { Items.filter(\.up) + Items.filter { !$0.up } }
+    var heading: String { compose ? "Compose services" : "Programs" }
+    var summary: String {
+        let used = bytes(Items.compactMap(\.Memory).reduce(0, +))
+        return compose ? "\(Items.filter(\.up).count) of \(Items.count) running, \(used)" : used
     }
-    var summary: String { "\(Containers.filter(\.up).count) of \(Containers.count) running" }
+    /// What is under an item's name, and at its right
+    func detail(_ c: Item) -> String { compose ? c.Image : c.Processes > 1 ? "\(c.Processes) processes" : c.Command }
+    func ports(_ c: Item) -> String { c.Ports.replacingOccurrences(of: "->", with: " → ").replacingOccurrences(of: "/tcp", with: "") }
 
     static func words(_ name: String) -> [String] { ["ps", "-a", "--in", name, "--format", "json"] }
 
@@ -356,7 +354,7 @@ struct Detail: View {
                     }
                 }
             }
-            if env.running { ContainersSection(inside: inside, problem: insideProblem) }
+            if env.running { InsideSection(inside: inside, problem: insideProblem) }
             Section("Shared from the Mac") {
                 Toggle(isOn: Binding(get: { env.MacFiles ?? false },
                                      set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) })) {
@@ -389,7 +387,7 @@ struct Detail: View {
         }
     }
 
-    /// Its containers, every 5 seconds while it runs and a window can be seen
+    /// What runs in it, every 5 seconds while it runs and a window can be seen
     func watchInside() async {
         inside = nil
         insideProblem = nil
@@ -432,51 +430,59 @@ struct Detail: View {
     }
 }
 
-/// The containers inside an environment that runs: a Compose project's
-/// services, or those of a Docker or Podman in it. Without any of these,
-/// nothing. Fresh every 5 seconds while the page can be seen.
-struct ContainersSection: View {
+/// What runs inside an environment that runs: a Compose project's services, or
+/// its programs, the largest first. Fresh every 5 seconds while the page can
+/// be seen.
+struct InsideSection: View {
     let inside: Inside?
     let problem: String?
+    @State private var all = false
+    private let few = 8	// a desktop has dozens of programs
 
     var body: some View {
-        Group {
-            if let i = inside, !i.Runtimes.isEmpty {
-                Section {
-                    if i.Containers.isEmpty { Text("None").foregroundStyle(.secondary) }
-                    ForEach(Array(i.sorted.enumerated()), id: \.offset) { _, c in row(c) }
-                    if let p = problem {
-                        Label(p, systemImage: "exclamationmark.triangle").font(.caption).textSelection(.enabled)
-                    }
-                } header: {
-                    HStack {
-                        Text(i.heading)
-                        Spacer()
-                        if !i.Containers.isEmpty { Text(i.summary).font(.caption).foregroundStyle(.secondary) }
+        if inside != nil || problem != nil {
+            Section {
+                if let i = inside {
+                    if i.Items.isEmpty { Text("None").foregroundStyle(.secondary) }
+                    ForEach(Array((all || i.compose ? i.sorted : Array(i.sorted.prefix(few))).enumerated()), id: \.offset) { _, c in row(i, c) }
+                    if !i.compose && i.Items.count > few {
+                        Button(all ? "Show Fewer" : "Show All \(i.Items.count)") { all.toggle() }.buttonStyle(.link)
                     }
                 }
-            } else if let p = problem {
-                Section("Containers") { Label(p, systemImage: "exclamationmark.triangle").textSelection(.enabled) }
+                if let p = problem {
+                    Label(p, systemImage: "exclamationmark.triangle").font(.caption).textSelection(.enabled)
+                }
+            } header: {
+                HStack {
+                    Text(inside?.heading ?? "Programs")
+                    Spacer()
+                    if let i = inside, !i.Items.isEmpty { Text(i.summary).font(.caption).foregroundStyle(.secondary) }
+                }
             }
         }
     }
 
-    func row(_ c: Inside.Container) -> some View {
+    func row(_ i: Inside, _ c: Inside.Item) -> some View {
         HStack {
-            Circle().fill(c.Status.contains("(unhealthy)") ? Color.red : c.up ? .green
-                          : c.State == "paused" || c.State == "restarting" ? .orange : .secondary.opacity(0.3))
-                .frame(width: 8, height: 8)
+            if i.compose {
+                Circle().fill(c.Status.contains("(unhealthy)") ? Color.red : c.up ? .green
+                              : c.State == "restarting" ? .orange : .secondary.opacity(0.3))
+                    .frame(width: 8, height: 8)
+            }
             VStack(alignment: .leading) {
                 Text(c.Names)
-                Text(c.Image).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(i.detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            VStack(alignment: .trailing) {
-                Text(c.Status)
-                if !c.ports.isEmpty { Text(c.ports).font(.caption) }
-            }.foregroundStyle(.secondary)
+            if i.compose {
+                VStack(alignment: .trailing) {
+                    Text(c.Status)
+                    if !c.Ports.isEmpty { Text(i.ports(c)).font(.caption) }
+                }.foregroundStyle(.secondary)
+            }
+            Text(c.Memory.map(bytes) ?? "–").monospacedDigit().frame(minWidth: 76, alignment: .trailing)
+                .help("Memory it uses now")
         }
-        .textSelection(.enabled)
         .accessibilityElement(children: .combine)
     }
 }
@@ -725,12 +731,12 @@ struct LinoxsApp: App {
                 exit(0)
             }
         }
-        if let i = a.firstIndex(of: "--containers"), i + 1 < a.count {
+        if let i = a.firstIndex(of: "--inside"), i + 1 < a.count {
             Task { @MainActor in
                 switch await Inside.ask(a[i + 1]) {
                 case .success(let x):
-                    if !x.Runtimes.isEmpty { print("# \(x.heading): \(x.summary)") }
-                    for c in x.sorted { print([c.Names, c.Image, c.State, c.ports].joined(separator: " | ")) }
+                    print("# \(x.heading): \(x.summary)")
+                    for c in x.sorted { print([c.Names, x.detail(c), c.Status, x.ports(c), c.Memory.map(bytes) ?? "-"].joined(separator: " | ")) }
                     exit(0)
                 case .failure(let p):
                     print(p.text)

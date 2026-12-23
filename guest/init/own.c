@@ -14,6 +14,8 @@
  *   diff                           what differs from the image, whose layers
  *                                  come as tar streams one after another
  *   top SECONDS                    the processes; SECONDS: the Mac's time zone
+ *   programs                       every process: PID PPID BYTES COMMAND, tabs
+ *                                  between (linoxs ps --in, the Mac app)
  *   share DIR MODE                 the Mac's folder DIR at DIR, MODE rw or ro
  *                                  (linoxs share; linoxs-vm has been told)
  *
@@ -1029,6 +1031,62 @@ static int top(long zone)
 	return fflush(stdout) ? 1 : 0;
 }
 
+/* ---- programs: every process, and what it takes ---- */
+
+/* Its own memory, and its part of what it shares: Pss, so that the sum over
+ * several counts nothing twice. Not Linux's own threads, nor linoxs's helpers. */
+static int programs(void)
+{
+	char me[PATH_MAX] = "", exe[PATH_MAX], b[4096], l[256];
+	struct dirent *e;
+	DIR *d = opendir("/proc");
+
+	if (readlink("/proc/self/exe", me, sizeof(me) - 1) < 0)
+		me[0] = 0;
+	while (d && (e = readdir(d))) {
+		int pid = atoi(e->d_name), ppid;
+		unsigned long long kb = 0;
+		char c, comm[64];
+
+		if (pid < 1 || pid == getpid())
+			continue;
+		FILE *f = fopen(str("/proc/%d/stat", pid), "r");
+		size_t len = f ? fread(b, 1, sizeof(b) - 1, f) : 0;
+		if (f)
+			fclose(f);
+		b[len] = 0;
+		char *open = strchr(b, '('), *close = strrchr(b, ')');
+		if (!open || !close || sscanf(close + 1, " %c %d", &c, &ppid) != 2 ||
+		    c == 'Z' || pid == 2 || ppid == 2)
+			continue;
+		snprintf(comm, sizeof(comm), "%.*s", (int)(close - open - 1), open + 1);
+		ssize_t n = readlink(str("/proc/%d/exe", pid), exe, sizeof(exe) - 1);
+		exe[n > 0 ? n : 0] = 0;
+		if (*me && !strcmp(exe, me))
+			continue;
+		f = fopen(str("/proc/%d/smaps_rollup", pid), "r");
+		while (f && fgets(l, sizeof(l), f))
+			if (sscanf(l, "Pss: %llu", &kb) == 1)
+				break;
+		if (f)
+			fclose(f);
+		f = fopen(str("/proc/%d/cmdline", pid), "r");
+		len = f ? fread(b, 1, sizeof(b) - 1, f) : 0;
+		if (f)
+			fclose(f);
+		while (len && (!b[len - 1] || b[len - 1] == ' '))
+			len--;
+		b[len] = 0;
+		for (size_t k = 0; k < len; k++)
+			if ((unsigned char)b[k] < ' ')
+				b[k] = ' ';
+		printf("%d\t%d\t%llu\t%s\n", pid, ppid, kb * 1024, len ? b : comm);
+	}
+	if (d)
+		closedir(d);
+	return fflush(stdout) ? 1 : 0;
+}
+
 /* The first number after WORD at the start of a line of FILE */
 static unsigned long long after(const char *file, const char *word)
 {
@@ -1147,6 +1205,8 @@ void own_program(char **argv)
 		exit(diff());
 	if (n == 2 && !strcmp(argv[0], "top"))
 		exit(top(atol(argv[1])));
+	if (n == 1 && !strcmp(argv[0], "programs"))
+		exit(programs());
 	if (n == 3 && !strcmp(argv[0], "share"))
 		exit(share(argv[1], !strcmp(argv[2], "ro")));
 	if (n == 2 && !strcmp(argv[0], "stats"))

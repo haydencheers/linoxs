@@ -34,6 +34,12 @@ Plan D.5. M4 Pro, macOS 26.7.3, Dec 2026. "Test" names what repeats it;
 ## Not tried yet
 
 - The Mac asleep and awake again with an environment running.
+  `tools/env/sleep-test.py` is there for it, and passes with `--dry` (no
+  sleep, 23 Dec 2026), but has not been through a real sleep. Expected to
+  fail, from reading the code: the clock. Linux's runs on `CLOCK_UPTIME_RAW`
+  (`host/os-darwin/time.c`), which stops while the Mac sleeps, and nothing
+  sets it right afterwards, so it would be behind by the time asleep until
+  the machine starts again.
 - A day of builds, and a week of real use.
 
 ## Backups

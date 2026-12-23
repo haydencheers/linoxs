@@ -6,7 +6,7 @@
 //
 //   start, stop, a shell in Terminal, a desktop (decision 0019), the Linux
 //   programs as Mac apps, folders of the Mac shared, memory, CPUs, a larger disk,
-//   delete; new environments
+//   delete; the containers inside (Compose, Docker, Podman); new environments
 //   and new desktops, with what the command prints while it works.
 //
 // LINOXS_HOME, if set, is the store, as for the command. --snapshot FILE
@@ -15,6 +15,7 @@
 // that makes one; with --detail NAME --new resize, the sheet for a larger
 // disk. --resize NAME GB (tests): what that sheet's button does, then end.
 // --machine NAME MB CPUS (tests): what the Memory and CPUs menus do.
+// --containers NAME (tests): what its page's Containers section says, as text.
 import AppKit
 import SwiftUI
 
@@ -121,6 +122,49 @@ struct Env: Decodable, Identifiable, Hashable {
     var id: String { Name }
     var running: Bool { State == "running" }
     var diskGB: Int { Int((DiskSize ?? 0) >> 30) }	// as --size counts
+}
+
+/// What `linoxs ps --in NAME` tells: the containers inside an environment
+struct Inside: Decodable, Equatable {
+    struct Container: Decodable, Equatable {
+        let Names: String
+        let Image: String
+        let State: String
+        let Status: String
+        let Ports: String
+        let Runtime: String
+        var up: Bool { State == "running" }
+        /// "0.0.0.0:8080->80/tcp, [::]:8080->80/tcp" is one port to a reader
+        var ports: String {
+            var seen: [String] = []
+            for p in Ports.components(separatedBy: ", ") where p.contains("->") {
+                let s = p.replacingOccurrences(of: "0.0.0.0:", with: "").replacingOccurrences(of: "[::]:", with: "")
+                    .replacingOccurrences(of: "->", with: " → ").replacingOccurrences(of: "/tcp", with: "")
+                if !seen.contains(s) { seen.append(s) }
+            }
+            return seen.joined(separator: ", ")
+        }
+    }
+    let Runtimes: [String]	// compose, docker, podman: those that are there
+    let Containers: [Container]
+
+    /// Those that run first; each group in the order it came
+    var sorted: [Container] { Containers.filter(\.up) + Containers.filter { !$0.up } }
+    var heading: String {
+        Runtimes == ["compose"] ? "Compose services"
+            : "Containers (" + Runtimes.map { ["docker": "Docker", "podman": "Podman", "compose": "Compose"][$0] ?? $0 }.joined(separator: ", ") + ")"
+    }
+    var summary: String { "\(Containers.filter(\.up).count) of \(Containers.count) running" }
+
+    static func words(_ name: String) -> [String] { ["ps", "-a", "--in", name, "--format", "json"] }
+
+    /// Of NAME, which runs; or why not
+    static func ask(_ name: String) async -> Result<Inside, Problem> {
+        let r = await Linoxs.run(words(name))
+        if r.status == 0, let i = try? JSONDecoder().decode(Inside.self, from: Data(r.out.utf8)) { return .success(i) }
+        return .failure(Problem(text: r.err.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+    struct Problem: Error { let text: String }
 }
 
 @MainActor
@@ -252,6 +296,8 @@ func title(_ kind: String) -> String { ["xfce": "Xfce", "plasma": "KDE Plasma", 
 struct Detail: View {
     @ObservedObject var model: Model
     let env: Env
+    @State private var inside: Inside?
+    @State private var insideProblem: String?
     @State private var confirmDelete = false
     @State private var resizing = false
     @State private var size = "1440x900"
@@ -310,6 +356,7 @@ struct Detail: View {
                     }
                 }
             }
+            if env.running { ContainersSection(inside: inside, problem: insideProblem) }
             Section("Shared from the Mac") {
                 Toggle(isOn: Binding(get: { env.MacFiles ?? false },
                                      set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) })) {
@@ -333,11 +380,29 @@ struct Detail: View {
         }
         .formStyle(.grouped)
         .navigationTitle(env.Name)
+        .task(id: "\(env.Name) \(env.State)") { await watchInside() }
         .sheet(isPresented: $resizing) { ResizeSheet(model: model, env: env) }
         .confirmationDialog("Delete \(env.Name) and everything in it?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { model.act(env.Name, ["rm", "-f", env.Name]) }
         } message: {
             Text("Its disk and all that is installed or saved in it go. Folders shared from the Mac stay.")
+        }
+    }
+
+    /// Its containers, every 5 seconds while it runs and a window can be seen
+    func watchInside() async {
+        inside = nil
+        insideProblem = nil
+        while env.running && !Task.isCancelled {
+            if inside == nil || NSApp.occlusionState.contains(.visible) {
+                let r = await Inside.ask(env.Name)
+                if Task.isCancelled { return }	// another environment's page by now
+                switch r {
+                case .success(let i): inside = i; insideProblem = nil
+                case .failure(let p): insideProblem = p.text
+                }
+            }
+            try? await Task.sleep(for: .seconds(5))
         }
     }
 
@@ -364,6 +429,55 @@ struct Detail: View {
         o.message = "It appears in \(env.Name) under /mnt, from its next start"
         guard o.runModal() == .OK, let u = o.url else { return }
         model.act(env.Name, ["update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
+    }
+}
+
+/// The containers inside an environment that runs: a Compose project's
+/// services, or those of a Docker or Podman in it. Without any of these,
+/// nothing. Fresh every 5 seconds while the page can be seen.
+struct ContainersSection: View {
+    let inside: Inside?
+    let problem: String?
+
+    var body: some View {
+        Group {
+            if let i = inside, !i.Runtimes.isEmpty {
+                Section {
+                    if i.Containers.isEmpty { Text("None").foregroundStyle(.secondary) }
+                    ForEach(Array(i.sorted.enumerated()), id: \.offset) { _, c in row(c) }
+                    if let p = problem {
+                        Label(p, systemImage: "exclamationmark.triangle").font(.caption).textSelection(.enabled)
+                    }
+                } header: {
+                    HStack {
+                        Text(i.heading)
+                        Spacer()
+                        if !i.Containers.isEmpty { Text(i.summary).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            } else if let p = problem {
+                Section("Containers") { Label(p, systemImage: "exclamationmark.triangle").textSelection(.enabled) }
+            }
+        }
+    }
+
+    func row(_ c: Inside.Container) -> some View {
+        HStack {
+            Circle().fill(c.Status.contains("(unhealthy)") ? Color.red : c.up ? .green
+                          : c.State == "paused" || c.State == "restarting" ? .orange : .secondary.opacity(0.3))
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading) {
+                Text(c.Names)
+                Text(c.Image).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            VStack(alignment: .trailing) {
+                Text(c.Status)
+                if !c.ports.isEmpty { Text(c.ports).font(.caption) }
+            }.foregroundStyle(.secondary)
+        }
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -609,6 +723,19 @@ struct LinoxsApp: App {
                     }
                 }
                 exit(0)
+            }
+        }
+        if let i = a.firstIndex(of: "--containers"), i + 1 < a.count {
+            Task { @MainActor in
+                switch await Inside.ask(a[i + 1]) {
+                case .success(let x):
+                    if !x.Runtimes.isEmpty { print("# \(x.heading): \(x.summary)") }
+                    for c in x.sorted { print([c.Names, c.Image, c.State, c.ports].joined(separator: " | ")) }
+                    exit(0)
+                case .failure(let p):
+                    print(p.text)
+                    exit(1)
+                }
             }
         }
         if let i = a.firstIndex(of: "--resize"), i + 2 < a.count, let gb = Int(a[i + 2]) {

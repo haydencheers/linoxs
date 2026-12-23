@@ -1026,15 +1026,20 @@ void columns(const struct list *lines)
 static int ps(int argc, char **argv)
 {
 	int all = 0, quiet = 0, full = 0, latest = 0, n;
-	const char *last = NULL, *format = NULL;
+	const char *last = NULL, *format = NULL, *in = NULL;
 	struct list filters = { 0 }, lines = { 0 };
 	const struct word_opt t[] = { { "all", 'a', &all, 0, 0 }, { "quiet", 'q', &quiet, 0, 0 },
 		{ "no-trunc", 0, &full, 0, 0 }, { "latest", 'l', &latest, 0, 0 }, { "last", 'n', 0, &last, 0 },
-		{ "format", 0, 0, &format, 0 }, { "filter", 'f', 0, 0, &filters }, { 0 } };
-	const char *use = "ps [-a] [-q] [-l] [-n N] [--no-trunc] [-f FILTER] [--format FORMAT]";
+		{ "format", 0, 0, &format, 0 }, { "filter", 'f', 0, 0, &filters }, { "in", 0, 0, &in, 0 }, { 0 } };
+	const char *use = "ps [-a] [-q] [-l] [-n N] [--no-trunc] [-f FILTER] [--format FORMAT] [--in NAME]";
 
 	if (word_options(argc, argv, t, use).n)
 		fail("usage: linoxs %s", use);
+	if (in) {		/* those inside an environment: inside.c */
+		if (latest || last || full || filters.n)
+			fail("ps --in takes only -a, -q and --format");
+		return containers_in(must_find(in), all, quiet, format);
+	}
 	struct con *c = containers(&n);
 	int most = latest ? 1 : last ? atoi(last) : 0, shown = 0;
 	const char *f = quiet ? "{{.ID}}" : format ? format :

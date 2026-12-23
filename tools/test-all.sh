@@ -10,7 +10,7 @@ S=${LINOXS_HOME:-$PWD/build/m6/store2}
 # Each set takes its ports from a range of its own:
 # flags 20000, images 24000, systemd 28000, env 32000, ssh 34000, m4 37000,
 # net 40000, compose 46000, image-words 21000, auto-ports 18080,
-# compose-machine 18181, compose-example 47000, amd64 49100.
+# compose-machine 18181, compose-example 47000, amd64 49100, app-containers 49300.
 t() { local n=$1; shift; { "$@" >$L/$n 2>&1; echo $? >$L/$n.status; } & }
 t m2 tools/m2/boot-test.sh
 t m3 env NCPUS=4 tools/m3/exit-test.sh
@@ -44,6 +44,7 @@ t clock env LINOXS_HOME="$S" tools/env/clock-test.sh
 t window env LINOXS_HOME="$S" python3 tools/window/window-test.py
 t desktops env LINOXS_HOME="$S" python3 tools/window/desktop-test.py
 t app env LINOXS_HOME="$S" tools/app/app-test.sh
+t app-containers env LINOXS_HOME="$S" tools/app/containers-test.sh
 t split env LINOXS_HOME="$S" python3 tools/window/split-test.py
 t gpu env LINOXS_HOME="$S" tools/gpu/gpu-test.sh
 t watch env LINOXS_HOME="$S" python3 tools/watch/exit-test.py

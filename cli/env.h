@@ -87,6 +87,8 @@ int container_unpause(int argc, char **argv);
 int container_update(int argc, char **argv);
 const char *room_text(long long n);
 long long containers_pruned(void);		/* container.c; bytes */
+/* inside.c: linoxs ps --in NAME */
+int containers_in(const char *name, int all, int quiet, const char *format);
 /* health.c */
 void health_resumed(void);
 void health_make(const char *dir, const char *image_id, const struct opts *o);

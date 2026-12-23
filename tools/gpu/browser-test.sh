@@ -1,14 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
-# Chromium on the Mac's GPU (plan R.12, decision 0025).
+# Chromium and Firefox on the Mac's GPU (plan R.12, decision 0025).
 #
-#   tools/gpu/browser-test.sh
+#   tools/gpu/browser-test.sh [chromium | firefox]
 #
 # LINOXS_HOME (default build/m6/store2) has or gets the environment `gpu`, as
-# for gpu-test.sh, and in it Chromium and Python (needs a network once). Needs
+# for gpu-test.sh, and in it both and Python (needs a network once). Needs
 # `brew install mesa`. Shows no windows: takes pictures of what they would
 # show. Prints PASS/FAIL per check, with frames a second and the CPU time on
-# the Mac, then PASS or FAIL; exit status 1 on any failure. About a minute.
+# the Mac, then PASS or FAIL; exit status 1 on any failure. About a minute for each.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root" || exit 1
 export LINOXS_HOME=${LINOXS_HOME:-$root/build/m6/store2}
@@ -24,7 +24,7 @@ E() { tools/lib/timeout.pl 120 "$X" exec -u root gpu "$@" </dev/null; }
 
 [ -e "$LINOXS_HOME/envs/gpu" ] || "$X" create gpu --image debian:13 </dev/null || exit 1
 "$X" start gpu </dev/null >/dev/null 2>&1
-E sh -c 'command -v chromium && command -v python3 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y mesa-vulkan-drivers chromium python3; }' >"$tmp/apt" 2>&1 || { tail -3 "$tmp/apt"; echo "FAIL  cannot install Chromium"; exit 1; }
+E sh -c 'command -v chromium && command -v firefox-esr && command -v python3 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y mesa-vulkan-drivers chromium firefox-esr python3; }' >"$tmp/apt" 2>&1 || { tail -3 "$tmp/apt"; echo "FAIL  cannot install the browsers"; exit 1; }
 "$X" exec -i -u root gpu sh -c 'cat > /tmp/browser.py' < tools/gpu/browser.py
 
 # CPU seconds of the machine, its linoxs-gpu processes and the windows' program,
@@ -37,12 +37,16 @@ used() { spent | awk 'NR == FNR { was[$1] = $2; next } { s += $2 - was[$1] } END
 # Commands for linoxs-window, one answer a line in the program's output
 tell() { echo "$*" >&8; }
 
-# NAME WHAT FLAGS...: run Chromium, ask it, and leave NAME.json, NAME.WHAT.cpu, NAME.WHAT.png
+# NAME WHAT FLAGS...: run Chromium, or Firefox if NAME is fox..., ask it, and leave NAME.json, NAME.WHAT.cpu, NAME.WHAT.png
 run() {
 	local n=$1 what=$2 port=$((9300 + RANDOM % 600)) gui w s t; shift 2
 	mkfifo "$tmp/$n.fifo"
-	LINOXS_WINDOW_TEST=$tmp/$n.fifo tools/lib/timeout.pl 90 "$X" gui gpu chromium --no-first-run --user-data-dir="/tmp/b.$n" \
-		--window-size=1100,900 --remote-debugging-port=$port "$@" about:blank </dev/null >"$tmp/$n.out" 2>&1 & gui=$!
+	case $n in
+	fox*) port=firefox; "$X" exec gpu mkdir -m 777 "/tmp/b.$n" </dev/null
+		set -- "$@" gpu firefox-esr --marionette -remote-allow-system-access --no-remote --profile "/tmp/b.$n" about:blank;;
+	*) set -- gpu chromium --no-first-run --user-data-dir="/tmp/b.$n" --window-size=1100,900 --remote-debugging-port=$port "$@" about:blank;;
+	esac
+	LINOXS_WINDOW_TEST=$tmp/$n.fifo tools/lib/timeout.pl 90 "$X" gui "$@" </dev/null >"$tmp/$n.out" 2>&1 & gui=$!
 	exec 8<>"$tmp/$n.fifo"
 	vm=$(pgrep -f "linoxs-vm .*$(cd "$LINOXS_HOME" && pwd -P)/envs/gpu/" | head -1)
 	mkfifo "$tmp/$n.said"
@@ -64,6 +68,15 @@ if sys.argv[2] == "feature": print((re.findall(sys.argv[3] + r": *([^*\n]*)", j.
 else: print(j.get(sys.argv[2], j).get(sys.argv[3], j.get("error")))' "$tmp/$1.json" "$2" "$3" 2>&1 | tail -1; }
 say() { echo "      $1: $(get "$2" "$3" fps | cut -c1-4) frames a second, 95% within $(get "$2" "$3" p95 | cut -c1-4) ms, CPU on the Mac $(cat "$tmp/$2.$3.cpu")%"; }
 
+# The scene's nearest ball fills the middle of the window's lower half: blue
+ball() { rm -f "$tmp/w.bmp"; sips -s format bmp "$tmp/$1.webgl.png" --out "$tmp/w.bmp" >/dev/null 2>&1; python3 -I -c 'import struct, sys
+b = open(sys.argv[1], "rb").read()
+at, w, h, bits = *struct.unpack_from("<I", b, 10), *struct.unpack_from("<ii", b, 18), struct.unpack_from("<H", b, 28)[0]
+row = (w * bits // 8 + 3) // 4 * 4; y = abs(h) * 3 // 4
+p = at + (y if h < 0 else h - 1 - y) * row + w // 2 * bits // 8
+print("blue" if b[p] > 120 and b[p] > b[p + 2] * 1.5 else b[p:p + 3].hex())' "$tmp/w.bmp" 2>&1 | tail -1; }
+
+if [ "${1:-chromium}" = chromium ]; then
 run gpu gpu,scroll,webgl
 check "Chromium composites on the GPU" "$(get gpu feature Compositing)" "Hardware accelerated"
 check "and draws its pages there" "$(get gpu feature Rasterization)" "Hardware accelerated*"
@@ -71,14 +84,7 @@ check "WebGL on the GPU, not read back" "$(get gpu feature WebGL)" "Hardware acc
 check "by the Mac's GPU" "$(get gpu webgl renderer)" "*Venus (Apple M*"
 say "a page scrolls" gpu scroll
 say "a WebGL scene" gpu webgl
-# The scene's nearest ball fills the middle of the window's lower half: blue
-sips -s format bmp "$tmp/gpu.webgl.png" --out "$tmp/w.bmp" >/dev/null 2>&1
-check "the window shows it" "$(python3 -I -c 'import struct, sys
-b = open(sys.argv[1], "rb").read()
-at, w, h, bits = *struct.unpack_from("<I", b, 10), *struct.unpack_from("<ii", b, 18), struct.unpack_from("<H", b, 28)[0]
-row = (w * bits // 8 + 3) // 4 * 4; y = abs(h) * 3 // 4
-p = at + (y if h < 0 else h - 1 - y) * row + w // 2 * bits // 8
-print("blue" if b[p] > 120 and b[p] > b[p + 2] * 1.5 else b[p:p + 3].hex())' "$tmp/w.bmp" 2>&1 | tail -1)" blue
+check "the window shows it" "$(ball gpu)" blue
 check "it ends by itself" "$(cat "$tmp/gpu.status")" 0
 
 LINOXS_GPU_DRIVER=/none run cpu gpu,scroll
@@ -88,5 +94,22 @@ say "a page scrolls" cpu scroll
 LINOXS_GPU_DRIVER=/none run soft webgl --enable-unsafe-swiftshader --use-angle=swiftshader
 check "WebGL without a GPU" "$(get soft webgl renderer)" "*SwiftShader*"
 say "a WebGL scene" soft webgl
+fi
+
+if [ "${1:-firefox}" = firefox ]; then
+run fox gpu,scroll,webgl
+check "Firefox composites on the GPU" "$(get fox feature Compositing)" WebRender
+check "by the Mac's GPU" "$(get fox feature Adapter)" "zink*Venus (Apple M*"
+check "WebGL too" "$(get fox feature WebGL)" "*zink*Venus (Apple M*"
+say "a page scrolls" fox scroll
+say "a WebGL scene" fox webgl
+check "the window shows it" "$(ball fox)" blue
+run foxcpu gpu,scroll,webgl -e LINOXS_OPENGL=cpu
+check "Firefox with the CPU, when asked for" "$(get foxcpu feature Compositing)" "WebRender (Software)"
+say "a page scrolls" foxcpu scroll
+say "a WebGL scene" foxcpu webgl
+LINOXS_GPU_DRIVER=/none run foxnone gpu
+check "Firefox without a GPU" "$(get foxnone feature Compositing)" "WebRender (Software)"
+fi
 [ -n "${KEEP:-}" ] && cp -R "$tmp" "$KEEP"
 [ $fails = 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }

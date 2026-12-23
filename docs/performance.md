@@ -453,6 +453,18 @@ linoxs-vm, linoxs-gpu and linoxs-window; what macOS itself does to show windows 
 not in it. Without a GPU Chromium has no WebGL unless told to use SwiftShader, as
 here. **For plain scrolling the gain is CPU time, not smoothness.**
 
+### Firefox
+
+Firefox 153.9 ESR (Debian 13), the same pages, day and machine, both windows
+1100 x 900: median of three runs (least to most).
+
+| | Frames a second | CPU on the Mac, % of one core |
+|---|---:|---:|
+| A page scrolls, GPU | 59.5 (59.3 to 59.6) | 65 (65 to 74) |
+| A page scrolls, CPU | 59.7 (59.6 to 59.7) | 102 (102 to 104) |
+| A WebGL scene, GPU | 60.0 (60.0 to 60.0) | 38 (36 to 38) |
+| A WebGL scene, CPU (llvmpipe) | 40.3 (40.0 to 40.3) | 743 (734 to 747) |
+
 ## Carrick
 
 At this commit Carrick completed start-up, the micro tests, the Mac

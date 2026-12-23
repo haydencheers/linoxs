@@ -64,7 +64,7 @@ int gpu_node(void)
 	return have;
 }
 
-/* ---- Chromium and what is built on it (Electron, other browsers) ---- */
+/* ---- browsers: Chromium, Firefox, and what is built on them ---- */
 
 static int has_pak(const char *dir)
 {
@@ -74,9 +74,17 @@ static int has_pak(const char *dir)
 	return !access(at, F_OK);
 }
 
+static int has_xul(const char *dir)
+{
+	char at[PATH_MAX + 32];
+
+	snprintf(at, sizeof(at), "%s/libxul.so", dir);
+	return !access(at, F_OK);
+}
+
 /* It is by its files: beside the program (/opt/google/chrome), one above it
  * (/usr/share/code/bin/code), or, if it is a script, where its name is */
-static int is_chromium(const char *prog)
+static int is_with(const char *prog, int (*has)(const char *dir))
 {
 	static const char *const homes[] = { "/usr/lib", "/usr/lib64", "/usr/share", "/opt" };
 	const char *path = getenv("PATH"), *name = strrchr(prog, '/');
@@ -95,15 +103,34 @@ static int is_chromium(const char *prog)
 		return 0;
 	for (int up = 0; up < 2 && (slash = strrchr(real, '/')) && slash != real; up++) {
 		*slash = 0;
-		if (has_pak(real))
+		if (has(real))
 			return 1;
 	}
 	for (size_t i = 0; i < sizeof(homes) / sizeof(*homes); i++) {
 		snprintf(at, sizeof(at), "%s/%s", homes[i], name);
-		if (has_pak(at))
+		if (has(at))
 			return 1;
 	}
 	return 0;
+}
+
+/*
+ * Firefox wants OpenGL 3 for that. Zink says 2.1, as the Mac's driver has no
+ * transform feedback; all else of 3.3 is there. Firefox puts pages together
+ * without that one, so Zink is told to say 3.3. What it costs: a WebGL 2 page
+ * that uses transform feedback gets zeros and an error. LINOXS_OPENGL=cpu, or
+ * a version of the user's own, turns it off.
+ */
+static void firefox_env(void)
+{
+	const char *gl = getenv("LINOXS_OPENGL");
+
+	if ((gl && !strcmp(gl, "cpu")) || getenv("MESA_GL_VERSION_OVERRIDE") || !has_venus())
+		return;
+	setenv("LIBGL_ALWAYS_SOFTWARE", "0", 1);
+	setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0);
+	setenv("MESA_GL_VERSION_OVERRIDE", "3.3", 1);
+	setenv("MESA_GLES_VERSION_OVERRIDE", "3.0", 1);
 }
 
 /*
@@ -114,12 +141,16 @@ static int is_chromium(const char *prog)
  * (windows.c, gl_on_gpu). Called in the process that is to be the program,
  * with its environment. Flags of the user's own about this win.
  */
-char **chromium_words(char **argv)
+char **browser_words(char **argv)
 {
 	static const char *const theirs[] = { "--use-angle", "--use-gl", "--disable-gpu", "--ozone-platform=x11" };
 	int n = 0;
 
-	if (!argv[0] || !is_chromium(argv[0]))
+	if (!argv[0])
+		return argv;
+	if (is_with(argv[0], has_xul))
+		firefox_env();
+	if (!is_with(argv[0], has_pak))
 		return argv;
 	for (; argv[n]; n++)
 		for (size_t i = 0; i < sizeof(theirs) / sizeof(*theirs); i++)

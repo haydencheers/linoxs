@@ -5,6 +5,9 @@
 # fast it draws, and ends it. Prints JSON, and @WHAT begin and end to stderr.
 #
 #   browser.py PORT WHAT[,WHAT...]     WHAT: gpu scroll webgl shot
+#
+# or PORT is `firefox`: then a Firefox started with --marionette and
+# -remote-allow-system-access.
 import json, os, shutil, socket, struct, sys, tempfile, time, urllib.request
 
 PAGE = '''<!doctype html><title>scroll</title><style>body{margin:0;font:15px sans-serif}
@@ -89,25 +92,69 @@ class Page:
                 return time.sleep(1)
 
 
+class Fox:
+    def __init__(self):
+        self.s = socket.create_connection(('127.0.0.1', 2828), timeout=60)
+        self.f, self.n = self.s.makefile('rb'), 0
+        self.message()
+        self.call('WebDriver:NewSession', capabilities={'alwaysMatch': {'timeouts': {'script': 60000}}})
+        self.call('WebDriver:SetWindowRect', width=1100, height=900)
+
+    def message(self):
+        n = b''
+        while (c := self.f.read(1)) != b':':
+            if not c:
+                raise EOFError('the browser closed the connection')
+            n += c
+        return json.loads(self.f.read(int(n)))
+
+    def call(self, method, **params):
+        self.n += 1
+        d = json.dumps([0, self.n, method, params]).encode()
+        self.s.sendall(b'%d:%s' % (len(d), d))
+        r = self.message()
+        if r[2]:
+            raise RuntimeError(r[2])
+        return r[3]
+
+    def js(self, what, where='content'):
+        self.call('Marionette:SetContext', value=where)
+        return self.call('WebDriver:ExecuteAsyncScript', script=f'Promise.resolve({what}).then(arguments[0])', args=[], newSandbox=True)['value']
+
+    def go(self, url):
+        self.call('Marionette:SetContext', value='content')
+        self.call('WebDriver:Navigate', url=url)
+        time.sleep(1)
+
+    # As Chromium's page says it
+    def report(self):
+        g = self.js('ChromeUtils.importESModule("resource://gre/modules/Troubleshoot.sys.mjs").Troubleshoot.snapshot().then(s=>s.graphics)', 'chrome')
+        return f'Compositing: {g["windowLayerManagerType"]}\nAdapter: {g["adapterDescription"]}\nWebGL: {g["webgl2Renderer"]}\n'
+
+
 def main():
-    port, what, out, page = int(sys.argv[1]), sys.argv[2].split(','), {}, None
+    fox = sys.argv[1] == 'firefox'
+    port, what, out, page = 0 if fox else int(sys.argv[1]), sys.argv[2].split(','), {}, None
     home = tempfile.mkdtemp()
     os.chmod(home, 0o755)
     try:
         for _ in range(300):
             try:
-                page = Page(port)
+                page = Fox() if fox else Page(port)
                 break
             except (OSError, StopIteration):
                 time.sleep(0.1)
         if not page:
             raise EOFError('no browser')
-        page.call('Page.enable')
+        if not fox:
+            page.call('Page.enable')
         for name, html in ('scroll', PAGE), ('webgl', WEBGL):
             with open(f'{home}/{name}.html', 'w') as f:
                 f.write(html)
         for w in what:
-            if w == 'gpu':
+            if w == 'gpu' and fox:
+                out['gpu'] = page.report()
+            elif w == 'gpu':
                 page.go('chrome://gpu')
                 time.sleep(3)
                 out['gpu'] = page.js("(document.querySelector('info-view')?.shadowRoot||document.body).textContent").strip()
@@ -118,7 +165,7 @@ def main():
                 print(f'@{w} begin', file=sys.stderr, flush=True)
                 out[w] = page.js(COUNT % ('y+=12;scrollTo(0,y%8000);' if w == 'scroll' else '', 6000))
                 print(f'@{w} end', file=sys.stderr, flush=True)
-                if w == 'webgl':
+                if w == 'webgl' and not fox:
                     out[w]['renderer'] = page.js('window.renderer')
                     out[w]['shot'] = page.call('Page.captureScreenshot')['data']
     except Exception as e:
@@ -126,7 +173,7 @@ def main():
     shutil.rmtree(home)
     print(json.dumps(out), flush=True)
     try:
-        page.call('Browser.close')
+        page.call('Marionette:Quit', flags=['eForceQuit']) if fox else page.call('Browser.close')
     except Exception:
         pass  # Electron does not answer that
 

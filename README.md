@@ -27,8 +27,8 @@ from that:
 - **Linux programs are Mac apps.** Not X11 forwarding or a remote desktop: a
   Wayland compositor drawn with Metal. Each Linux program gets its own Mac app
   with its name and icon, its menus in the Mac's menu bar, a Dock menu, the
-  Mac's clipboard, keyboard layout, notifications and Retina scaling. Vulkan
-  and Chromium run on the Mac's GPU, sound plays through the Mac's output. A program that
+  Mac's clipboard, keyboard layout, notifications and Retina scaling. Vulkan,
+  Chromium and Firefox run on the Mac's GPU, sound plays through the Mac's output. A program that
   another starts gets its own Dock icon too. `linoxs apps` puts them all in
   Spotlight and Launchpad. Files drag between Linux programs and the Finder,
   onto Dock icons, and open from the Finder's Open With, edited where they

@@ -735,3 +735,22 @@ normal system call is no slower (760 ns, as before).
 
 **To see it:** `tools/syscalls/qsc.c stress` with `LINOXS_QUEUE=1` and 4 CPUs,
 on linoxs before the commit that adds this entry.
+
+## 28. Mesa uploads integer textures with a shader for floats
+
+**Project:** Mesa, the upload of textures from buffers (`st_pbo`), 25.0.7. **Found:**
+23 Dec 2026, with Firefox. **Confirmed upstream:** seen in the shader that Debian's
+unchanged Mesa makes (`ZINK_DEBUG=spirv`); newer versions were not looked at.
+
+**What goes wrong.** Mesa fills a texture from a buffer by drawing, with a small
+shader of its own. Its outputs are declared as floats also when the texture holds
+integers. Vulkan leaves open what then happens. Most GPUs pass the bits on. On
+Metal nothing is drawn, and the texture stays zero.
+
+**Why it matters.** Firefox keeps the description of all it draws in such a texture:
+text, icons and pages were white.
+
+**Our fix.** linoxs-gpu gives such a shader outputs of integers (`gpu/spirv.c`).
+
+**How to see it.** `tools/gpu/ints.c`, which `gpu-test.sh` runs: "buffer" is 0
+without the fix.

@@ -91,4 +91,9 @@ const char *vulkan_load(const char *path);
 
 const char *sandbox(int renderer);
 
+/* ---- spirv.c ---- */
+
+int spirv_casts(const uint32_t *words, size_t n);
+uint32_t *spirv_integers(const uint32_t *words, size_t *n, const char kind[8]);
+
 #endif

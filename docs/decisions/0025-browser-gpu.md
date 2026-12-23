@@ -26,8 +26,14 @@ What it needed beyond the feasibility below:
 **What it costs:** a small Vulkan program starts in about 33 ms in place of 27, and
 in about 92 if it follows straight on another. A waiting renderer holds 5 MB.
 
-**What it does not cover:** Firefox (KosmicKrisp has no transform feedback);
-browsers started inside a nested desktop, which draw with the CPU; pictures that
+**Firefox too, later the same day.** This decision held that Firefox must wait for
+transform feedback in KosmicKrisp. It need not: its page drawing works without, if
+Zink says that it has OpenGL 3.3. What stood in the way was a fault in how Mesa
+uploads integer textures (`docs/upstream-bugs.md`), which linoxs-gpu now works
+around. The price: WebGL 2 pages that use transform feedback do not work on the GPU.
+Tried with Firefox 153.9 ESR in Debian 13 only.
+
+**What it does not cover:** transform feedback; browsers started inside a nested desktop, which draw with the CPU; pictures that
 are not linear.
 
 ## virtio-gpu: feasibility (23 Dec 2026): go

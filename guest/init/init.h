@@ -20,7 +20,8 @@ void own_program(char **argv) __attribute__((noreturn));
 /* gpu.c */
 int gpu_node(void);
 uint64_t gpu_number(void);
-char **chromium_words(char **argv);
+char **browser_words(char **argv);
+int has_venus(void);
 
 /* windows.c */
 void make_person(const char *spec);	/* person.c: NAME:UID */

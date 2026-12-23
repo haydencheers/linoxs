@@ -23,12 +23,12 @@ check() { # NAME GOT WANT (a pattern)
 
 [ -e "$LINOXS_HOME/envs/gpu" ] || "$X" create gpu --image debian:13 </dev/null || exit 1
 "$X" start gpu </dev/null >/dev/null 2>&1
-tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c in-linux.sh | "$X" exec -i gpu sh -c '
+tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c in-linux.sh | "$X" exec -i gpu sh -c '
 	mkdir -p /opt/draw && cd /opt/draw && tar xf - || exit 1
-	{ command -v glslangValidator && command -v gcc && command -v vkcube && command -v es2gears_wayland; } >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-		gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-tools mesa-utils; } >/dev/null 2>&1
+	{ command -v glslangValidator && command -v gcc && command -v vkcube && command -v es2gears_wayland && ls /usr/include/GLES3/gl3.h; } >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+		gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-tools mesa-utils libgles-dev libegl-dev; } >/dev/null 2>&1
 	glslangValidator -V draw.vert -o draw.vert.spv >/dev/null && glslangValidator -V draw.frag -o draw.frag.spv >/dev/null &&
-	gcc -O2 -w draw.c -o draw -lvulkan' || { echo "FAIL  cannot build draw.c"; exit 1; }
+	gcc -O2 -w ints.c -o ints -lEGL -lGLESv2 && gcc -O2 -w draw.c -o draw -lvulkan' || { echo "FAIL  cannot build draw.c"; exit 1; }
 
 check "a Linux program names the Mac's GPU" "$(G /opt/draw/in-linux.sh name)" "*Venus (Apple M*"
 out=$(G /opt/draw/in-linux.sh scenes); check "four scenes are drawn" "$(grep -c 'ms a frame' <<<"$out")" 8
@@ -90,6 +90,8 @@ out=$(LINOXS_GPU_DRIVER=/none G /opt/draw/in-linux.sh cube)
 check "and without the Mac's driver, with the CPU" "$(tr '\n' ' ' <<<"$out")" "*llvmpipe*status 0*"
 out=$(G -e LINOXS_OPENGL=gpu /opt/draw/in-linux.sh gl)
 check "OpenGL on the Mac's GPU, when asked for" "$(tr '\n' ' ' <<<"$out")" "*zink*Venus (Apple M*ended 1*"
+out=$(G -e LINOXS_OPENGL=gpu -e MESA_GL_VERSION_OVERRIDE=3.3 -e MESA_GLES_VERSION_OVERRIDE=3.0 /opt/draw/ints)
+check "textures of integers, eight kinds, filled in four ways" "$(grep -o ' [a-z]* 77' <<<"$out" | wc -l | tr -d ' ') $(grep -c "zink" <<<"$out")" "32 1"
 check "OpenGL on the CPU otherwise" "$(G /opt/draw/in-linux.sh gl | grep -c llvmpipe)" 1
 check "a forbidden system call says where it was (Chromium's sandbox)" "$(G /opt/draw/in-linux.sh trap)" "ok"
 d=$(under "$(vm)" device; under "$(vm)" renderer)

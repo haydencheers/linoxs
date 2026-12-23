@@ -10,6 +10,8 @@
  * - The driver has no dma-bufs and no modifiers, with which Linux programs
  *   hand pictures to each other. We say that it has: a dma-buf is a
  *   piece of the window, and the only modifier is "linear".
+ * - A shader that puts integers' bits into a float output gets an output of
+ *   integers (spirv.c).
  *
  * The renderer's structs are its own decoded copies, so we change them in
  * place.
@@ -56,6 +58,7 @@ static PFN_vkGetInstanceProcAddr driver;
 	F(vkGetPhysicalDeviceMemoryProperties2)
 #define DEVICE_ALL(F) \
 	F(vkAllocateMemory) F(vkCreateBuffer) F(vkCreateImage) F(vkFreeMemory)  \
+	F(vkCreateShaderModule) F(vkDestroyShaderModule) F(vkCreateGraphicsPipelines)  \
 	F(vkGetBufferMemoryRequirements) F(vkGetBufferMemoryRequirements2)  \
 	F(vkGetDeviceBufferMemoryRequirements) F(vkGetDeviceImageMemoryRequirements)  \
 	F(vkGetImageMemoryRequirements) F(vkGetImageMemoryRequirements2) F(vkGetImageSubresourceLayout)
@@ -611,6 +614,102 @@ void vkGetPhysicalDeviceExternalBufferProperties(VkPhysicalDevice p, const VkPhy
 	o->externalMemoryProperties = i->handleType == DMA_BUF ? shareable : (VkExternalMemoryProperties){ 0 };
 }
 
+/* ---- shaders ---- */
+
+/* The code of those that may have to be changed for a pipeline (spirv.c) */
+struct shader {
+	VkShaderModule m;
+	size_t n;
+	struct shader *next;
+	uint32_t w[];
+};
+static struct shader *shaders;
+static pthread_mutex_t shader_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static VkResult create_shader(VkDevice d, const VkShaderModuleCreateInfo *c, const VkAllocationCallbacks *a, VkShaderModule *m)
+{
+	VkResult r = DEVICE(vkCreateShaderModule)(d, c, a, m);
+	struct shader *s;
+
+	if (r || !spirv_casts(c->pCode, c->codeSize / 4) || !(s = malloc(sizeof(*s) + c->codeSize)))
+		return r;
+	s->m = *m;
+	s->n = c->codeSize / 4;
+	memcpy(s->w, c->pCode, s->n * 4);
+	pthread_mutex_lock(&shader_lock);
+	s->next = shaders;
+	shaders = s;
+	pthread_mutex_unlock(&shader_lock);
+	return r;
+}
+
+static void destroy_shader(VkDevice d, VkShaderModule m, const VkAllocationCallbacks *a)
+{
+	pthread_mutex_lock(&shader_lock);
+	for (struct shader **p = &shaders, *s; m && (s = *p); p = &s->next)
+		if (s->m == m) {
+			*p = s->next;
+			free(s);
+			break;
+		}
+	pthread_mutex_unlock(&shader_lock);
+	DEVICE(vkDestroyShaderModule)(d, m, a);
+}
+
+static char integers(VkFormat f)
+{
+	switch (f) {
+#define F(bits) case VK_FORMAT_##bits##_SINT: return 'i'; case VK_FORMAT_##bits##_UINT: return 'u';
+	F(R8) F(R8G8) F(R8G8B8A8) F(B8G8R8A8)
+	F(R16) F(R16G16) F(R16G16B16A16) F(R32) F(R32G32) F(R32G32B32A32)
+#undef F
+	case VK_FORMAT_A8B8G8R8_SINT_PACK32: case VK_FORMAT_A2B10G10R10_SINT_PACK32: return 'i';
+	case VK_FORMAT_A8B8G8R8_UINT_PACK32: case VK_FORMAT_A2B10G10R10_UINT_PACK32: case VK_FORMAT_A2R10G10B10_UINT_PACK32: return 'u';
+	default: return 0;
+	}
+}
+
+static VkResult create_pipelines(VkDevice d, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *c,
+				 const VkAllocationCallbacks *a, VkPipeline *out)
+{
+	VkShaderModule *mine = calloc(n ? n : 1, sizeof(*mine));
+
+	for (uint32_t i = 0; mine && i < n; i++) {
+		const VkPipelineRenderingCreateInfo *f = find(c[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
+		char kind[8] = { 0 };
+		int any = 0;
+
+		for (uint32_t k = 0; f && !c[i].renderPass && f->pColorAttachmentFormats && k < f->colorAttachmentCount && k < 8; k++)
+			any |= kind[k] = integers(f->pColorAttachmentFormats[k]);
+		for (uint32_t k = 0; any && c[i].pStages && k < c[i].stageCount; k++) {
+			VkPipelineShaderStageCreateInfo *s = (VkPipelineShaderStageCreateInfo *)&c[i].pStages[k];
+			uint32_t *w = NULL;
+			size_t words = 0;
+
+			if (s->stage != VK_SHADER_STAGE_FRAGMENT_BIT || !s->module || mine[i])
+				continue;
+			pthread_mutex_lock(&shader_lock);
+			for (struct shader *h = shaders; h; h = h->next)
+				if (h->m == s->module) {
+					words = h->n;
+					w = spirv_integers(h->w, &words, kind);
+					break;
+				}
+			pthread_mutex_unlock(&shader_lock);
+			if (w && !DEVICE(vkCreateShaderModule)(d, &(VkShaderModuleCreateInfo){
+					VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, words * 4, w }, NULL, &mine[i]))
+				s->module = mine[i];
+			free(w);
+		}
+	}
+	VkResult r = DEVICE(vkCreateGraphicsPipelines)(d, cache, n, c, a, out);
+	for (uint32_t i = 0; mine && i < n; i++)
+		if (mine[i])
+			DEVICE(vkDestroyShaderModule)(d, mine[i], NULL);
+	free(mine);
+	return r;
+}
+
 /* ---- which of the two ---- */
 
 #define MINE(name, f) if (!strcmp(n, #name)) return (PFN_vkVoidFunction)f
@@ -622,6 +721,9 @@ PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice d, const char *n)
 	MINE(vkGetMemoryFdPropertiesKHR, fd_properties);
 	MINE(vkCreateImage, create_image);
 	MINE(vkCreateBuffer, create_buffer);
+	MINE(vkCreateShaderModule, create_shader);
+	MINE(vkDestroyShaderModule, destroy_shader);
+	MINE(vkCreateGraphicsPipelines, create_pipelines);
 	MINE(vkGetImageDrmFormatModifierPropertiesEXT, modifier_of);
 	MINE(vkGetImageSubresourceLayout, layout);
 	MINE(vkGetBufferMemoryRequirements, buffer_needs);

@@ -129,6 +129,8 @@ It sits between virglrenderer and the driver and plays what Linux expects:
 - **dma-bufs**, by which Linux programs hand each other buffers: here a number
   that stands for a piece of the window. When a second program imports one, the
   device tells its renderer the place, and the renderer maps it. No copy.
+- **Shaders that put integers into float outputs**, as Mesa's own for uploads do:
+  Metal draws nothing then, so they get integer outputs (`gpu/spirv.c`).
 - **Modifiers** (how a picture lies in memory): only "linear", rows one after
   another.
 
@@ -162,10 +164,14 @@ descriptors, `poll` and `vkWaitForFences`.
   `--use-angle=vulkan`, and Mesa's GBM on Zink (`chromium_words` in
   `guest/init/gpu.c`). Flags of the user's own win: `--disable-gpu` or
   `--use-angle=...` turns this off. Only for what `linoxs gui` starts: a browser
-  started inside a desktop draws with the CPU.
+  started inside a desktop draws with the CPU. That holds for Firefox too.
 - **OpenGL:** the CPU's, unless asked for with `-e LINOXS_OPENGL=gpu`, as
   KosmicKrisp allows 2.1 only (decision 0014).
-- **Firefox:** the CPU, for the same reason.
+- **Firefox** and what is built on it: by itself. It wants OpenGL 3, and Zink says
+  2.1 only for want of transform feedback, so the relay has Zink say 3.3
+  (`firefox_env` in `guest/init/gpu.c`). **What does not work:** WebGL 2 pages that
+  use transform feedback get zeros and an error; Firefox goes on.
+  `-e LINOXS_OPENGL=cpu` draws with the CPU, where they work.
 
 `LINOXS_GPU_DRIVER=/none linoxs gui ...` draws with the CPU.
 

@@ -920,7 +920,7 @@ static void run_action(uint32_t i, const char *p, size_t len)
 	char **argv = n ? words : mine_is.a[i].argv;
 	environ = run_env;
 	if (serve_gpu)
-		argv = chromium_words(argv);
+		argv = browser_words(argv);
 	execvp(argv[0], argv);
 	fprintf(stderr, "linoxs: %s: %s\n", argv[0], strerror(errno));
 	_exit(127);
@@ -2111,7 +2111,7 @@ static int gl_on_gpu(char **env)
 }
 
 /* Does the environment have Mesa's driver Venus? */
-static int has_venus(void)
+int has_venus(void)
 {
 	static const char *const at[] = { "/usr/share/vulkan/icd.d/virtio_icd*.json", "/etc/vulkan/icd.d/virtio_icd*.json" };
 	int have = 0;
@@ -2280,7 +2280,7 @@ char **start_windows(char **env, char ***argvp, int bus)
 	as_program();
 	if (serve_gpu) {
 		environ = env;
-		*argvp = chromium_words(*argvp);
+		*argvp = browser_words(*argvp);
 		env = environ;
 	}
 	return env;

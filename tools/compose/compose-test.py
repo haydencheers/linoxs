@@ -15,6 +15,7 @@ HOME = os.environ.get('LINOXS_HOME', os.path.expanduser('~/.linoxs'))
 failed = 0
 D = tempfile.mkdtemp(prefix='lxtest-')
 PORT = 18181
+BEGAN = time.time()
 
 
 def check(what, ok, detail=''):
@@ -291,6 +292,9 @@ services:
     open(D + '/compose.yaml', 'w').write('services:\n  a: {build: ./missing}\n')
     r = compose('up', '-d')
     check('a build that fails stops up, with the reason', r.returncode != 0 and 'did not build' in r.stderr, r.stderr[-300:])
+    left = [x for x in os.listdir(HOME + '/volumes') if x.startswith('.old-') and
+            os.stat(HOME + '/volumes/' + x).st_ctime > BEGAN and os.path.exists(HOME + '/volumes/' + x + '/image')]
+    check('down leaves nothing of the services\' volumes', not left, left)
     shutil.rmtree(D)
     print('%d failed' % failed)
     return failed != 0

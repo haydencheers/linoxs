@@ -49,6 +49,7 @@ static char *making;
 static void remove_files(const char *dir)
 {
 	unlink(xasprintf("%s/disk.ext4", dir));
+	unlink(xasprintf("%s/image", dir));	/* a service's root (compose-run.c) */
 	unlink(xasprintf("%s/lock", dir));
 	if (rmdir(dir))
 		fail("%s: %s", dir, strerror(errno));

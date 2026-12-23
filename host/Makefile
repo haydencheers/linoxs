@@ -94,7 +94,7 @@ $(OUT)/gpu/%.o: $(GPU)/%.c $(GPUGEN)
 	$(CC) -O2 -g -Wall -Wextra -MMD -MP $(GPUINC) -c $< -o $@
 
 $(OUT)/linoxs-gpu: $(GPUOBJS)
-	$(CC) $(GPUOBJS) -o $@
+	$(CC) $(GPUOBJS) -framework Metal -lobjc -o $@
 
 # The NAT helper (decision 0006): a separate program; links libslirp, not
 # the host or kernel.

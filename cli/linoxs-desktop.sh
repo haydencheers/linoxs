@@ -11,8 +11,10 @@
 #   linoxs desktop add NAME xfce|plasma|gnome
 #       the same in an environment that is there already (Debian or Ubuntu)
 #
-# Each desktop draws with the processor, and is nested in the window: it is
-# a Linux desktop with its own panels and windows, not Mac windows.
+# Each desktop draws on the Mac's GPU if there is one for Linux programs
+# (docs/gpu.md), else with the processor; -e LINOXS_OPENGL=cpu asks for that.
+# It is nested in the window: a Linux desktop with its own panels and windows,
+# not Mac windows.
 set -eu
 X="$(dirname "$0")/linoxs"
 HOME_STORE="${LINOXS_HOME:-$HOME/.linoxs}"
@@ -30,13 +32,13 @@ fail() { echo "linoxs: $*" >&2; exit 1; }
 
 packages() {
 	case "$1" in
-	xfce) echo "xfce4 xfce4-terminal mousepad thunar labwc wl-clipboard dbus dbus-x11 adwaita-icon-theme fonts-dejavu-core librsvg2-common" ;;
+	xfce) echo "xfce4 xfce4-terminal mousepad thunar labwc wl-clipboard mesa-vulkan-drivers libgl1-mesa-dri dbus dbus-x11 adwaita-icon-theme fonts-dejavu-core librsvg2-common" ;;
 	plasma) echo "--no-install-recommends plasma-desktop plasma-workspace kwin-wayland konsole dolphin systemsettings breeze
 		breeze-icon-theme kde-style-breeze qt6-wayland qml6-module-org-kde-kirigami plasma-workspace-wallpapers dbus
-		dbus-user-session xwayland fonts-noto-core librsvg2-common libgl1-mesa-dri wl-clipboard" ;;
+		dbus-user-session xwayland fonts-noto-core librsvg2-common libgl1-mesa-dri mesa-vulkan-drivers wl-clipboard" ;;
 	gnome) echo "--no-install-recommends gnome-shell gnome-session gnome-terminal nautilus gnome-control-center
 		gnome-text-editor dbus-user-session dbus-x11 xwayland adwaita-icon-theme fonts-cantarell librsvg2-common
-		libgl1-mesa-dri gsettings-desktop-schemas systemd systemd-sysv libpam-systemd cage wl-clipboard xclip" ;;
+		libgl1-mesa-dri mesa-vulkan-drivers gsettings-desktop-schemas systemd systemd-sysv libpam-systemd cage wl-clipboard xclip" ;;
 	*) fail "$1: not a desktop linoxs knows; xfce, plasma or gnome" ;;
 	esac
 }
@@ -64,14 +66,26 @@ given() {
 	dbus-update-activation-environment --systemd $LINOXS_DESKTOP_ENV 2>/dev/null ||
 		dbus-update-activation-environment $LINOXS_DESKTOP_ENV 2>/dev/null || true
 }
+# On the Mac's GPU, if linoxs gui has one for us (else it turns Venus off) and
+# Venus is installed: OpenGL through Zink, for the desktop and all in it, so
+# browsers use the GPU too. Zink says 2.1 for want of transform feedback, which
+# desktops and browsers do without (guest/init/gpu.c, firefox_env)
+gpu=
+if [ -e /dev/dri/renderD128 ] && [ -z "$VK_LOADER_DRIVERS_DISABLE" ] && [ "$LINOXS_OPENGL" != cpu ] &&
+		ls /usr/share/vulkan/icd.d/virtio_icd*.json >/dev/null 2>&1; then
+	gpu=1
+	export LIBGL_ALWAYS_SOFTWARE=0 MESA_LOADER_DRIVER_OVERRIDE=zink
+	export MESA_GL_VERSION_OVERRIDE="${MESA_GL_VERSION_OVERRIDE:-3.3}" MESA_GLES_VERSION_OVERRIDE="${MESA_GLES_VERSION_OVERRIDE:-3.0}"
+fi
 case $kind in
 xfce)
-	export WLR_RENDERER=pixman WLR_BACKENDS=wayland XDG_CURRENT_DESKTOP=XFCE
+	[ -n "$gpu" ] && export WLR_RENDERER=gles2 || export WLR_RENDERER=pixman
+	export WLR_BACKENDS=wayland XDG_CURRENT_DESKTOP=XFCE
 	given
 	exec startxfce4 --wayland ;;
 plasma)
 	export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_MENU_PREFIX=plasma-
-	export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LANG=${LANG:-C.UTF-8}
+	if [ -n "$gpu" ]; then export KWIN_COMPOSE=O2; else export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software; fi
 	given
 	exec kwin_wayland --wayland-display "$WAYLAND_DISPLAY" --socket wayland-kde --width "$W" --height "$H" \
 		--xwayland --exit-with-session /usr/local/bin/linoxs-plasma-inner ;;
@@ -81,7 +95,8 @@ gnome)
 	# an X server of its own (through linoxs's own X, GNOME fails to start
 	# half the time, and in a plain X window of its own it crashes X)
 	unset DISPLAY
-	export WLR_RENDERER=pixman WLR_BACKENDS=wayland
+	[ -n "$gpu" ] && export WLR_RENDERER=gles2 || export WLR_RENDERER=pixman
+	export WLR_BACKENDS=wayland
 	# Its nested mode keeps the size it starts with; linoxs-gnome-session
 	# chooses another of these modes when the window changes (every 40
 	# pixels, up to 5120x2880). Only gnome-shell has them: linoxs reads the
@@ -330,7 +345,8 @@ plasma_inner() {
 #!/bin/sh
 # Made by linoxs desktop: Plasma's own part, inside KWin
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_FULL_SESSION \
-	KDE_SESSION_VERSION XDG_MENU_PREFIX QT_QPA_PLATFORM QT_QUICK_BACKEND 2>/dev/null
+	KDE_SESSION_VERSION XDG_MENU_PREFIX QT_QPA_PLATFORM QT_QUICK_BACKEND LIBGL_ALWAYS_SOFTWARE \
+	MESA_LOADER_DRIVER_OVERRIDE MESA_GL_VERSION_OVERRIDE MESA_GLES_VERSION_OVERRIDE 2>/dev/null
 kbuildsycoca6 >/dev/null 2>&1
 /usr/lib/*/libexec/kactivitymanagerd >/dev/null 2>&1 &
 kded6 >/dev/null 2>&1 &
@@ -401,27 +417,28 @@ install_into() {	# NAME KIND
 	no_lock | "$X" run -u root -i "$1" sh
 	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
-	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v6"
+	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v7"
 	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
 # Desktops made before there was an entry (for the name and icon), a title in
-# the session script, GNOME's Log Out and size, no screen lock, linoxs desktop -e for D-Bus: once (desktop-v6)
+# the session script, GNOME's Log Out and size, no screen lock, linoxs desktop -e for D-Bus, the GPU: once (desktop-v7)
 up_to_date() {	# NAME
 	name=$1
-	[ ! -f "$HOME_STORE/envs/$name/desktop-v6" ] || return 0
+	[ ! -f "$HOME_STORE/envs/$name/desktop-v7" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
 	echo "linoxs: bringing $name's desktop up to date" >&2
-	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } ||
-		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip >/dev/null 2>&1; }" </dev/null || true
+	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } &&
+		ls /usr/share/vulkan/icd.d/virtio_icd*.json >/dev/null 2>&1 ||
+		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip mesa-vulkan-drivers >/dev/null 2>&1; }" </dev/null || true
 	# Only if all of it went in is it done: otherwise again the next time
 	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' &&
 	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' &&
 	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
 	plasma_inner | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
 	no_lock | "$X" run -u root -i "$name" sh &&
-	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v6"
+	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v7"
 }
 
 [ $# -ge 1 ] || usage

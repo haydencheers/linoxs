@@ -131,6 +131,11 @@ It sits between virglrenderer and the driver and plays what Linux expects:
   device tells its renderer the place, and the renderer maps it. No copy.
 - **Shaders that put integers into float outputs**, as Mesa's own for uploads do:
   Metal draws nothing then, so they get integer outputs (`gpu/spirv.c`).
+- **The length of rows** in linear pictures: always a multiple of 256 bytes, as
+  Mesa's code for windows has them. Metal's own minimum is 16, and OpenGL
+  programs behind an X server came out sheared. The driver asks Metal, and
+  linoxs-gpu changes that answer in its own process (`row_length`). A picture
+  with rows of another length is refused, not shown wrongly.
 - **Modifiers** (how a picture lies in memory): only "linear", rows one after
   another.
 
@@ -163,9 +168,16 @@ descriptors, `poll` and `vkWaitForFences`.
   The relay recognises them by their files and starts them with
   `--use-angle=vulkan`, and Mesa's GBM on Zink (`chromium_words` in
   `guest/init/gpu.c`). Flags of the user's own win: `--disable-gpu` or
-  `--use-angle=...` turns this off. Only for what `linoxs gui` starts: a browser
-  started inside a desktop draws with the CPU. That holds for Firefox too.
-- **OpenGL:** the CPU's, unless asked for with `-e LINOXS_OPENGL=gpu`, as
+  `--use-angle=...` turns this off. Only for what `linoxs gui` starts; in a desktop,
+  see there.
+- **Desktops** (`linoxs desktop`): the desktop itself (labwc, KWin, GNOME Shell in
+  cage) and all that it starts, browsers too, by variables that the session sets
+  (`cli/linoxs-desktop.sh`). So **all OpenGL in a desktop is the GPU's, version
+  3.3 without transform feedback**; the CPU has 4.5. A program that needs more:
+  `env LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE= MESA_GL_VERSION_OVERRIDE= PROGRAM`,
+  or the whole desktop with the CPU: `linoxs desktop -e LINOXS_OPENGL=cpu NAME`.
+  If the desktop's own renderer dies, the desktop ends with it.
+- **OpenGL** elsewhere: the CPU's, unless asked for with `-e LINOXS_OPENGL=gpu`, as
   KosmicKrisp allows 2.1 only (decision 0014).
 - **Firefox** and what is built on it: by itself. It wants OpenGL 3, and Zink says
   2.1 only for want of transform feedback, so the relay has Zink say 3.3

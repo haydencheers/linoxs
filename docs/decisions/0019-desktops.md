@@ -22,7 +22,10 @@ and `linoxs ls --format json` shows it (for the Mac app).
 | KDE Plasma 6 | `kwin_wayland --wayland-display`, then `plasmashell` in it | about 700 MB |
 | GNOME 48 | `gnome-shell --nested`, in `cage` | needs systemd: made with `--init systemd` |
 
-All draw with the processor (pixman, Qt Quick's software renderer, llvmpipe).
+They draw on the Mac's GPU since 23 Dec 2026 ([0025](0025-browser-gpu.md),
+[gpu.md](../gpu.md)), or with the processor (pixman, Qt Quick's software renderer,
+llvmpipe) if there is no GPU for Linux programs, no Venus in the environment, or
+`-e LINOXS_OPENGL=cpu`.
 
 Variables (23 Dec 2026): `linoxs desktop -e NAME[=VALUE] --env-file FILE NAME`,
 before or after NAME, as `gui`'s. The desktop's programs inherit them from

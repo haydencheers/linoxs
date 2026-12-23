@@ -10,6 +10,8 @@
  * - The driver has no dma-bufs and no modifiers, with which Linux programs
  *   hand pictures to each other. We say that it has: a dma-buf is a
  *   piece of the window, and the only modifier is "linear".
+ * - Rows of linear pictures are multiples of 256 bytes, as Mesa has them for
+ *   windows (row_length).
  * - A shader that puts integers' bits into a float output gets an output of
  *   integers (spirv.c).
  *
@@ -18,6 +20,7 @@
  */
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +60,7 @@ static PFN_vkGetInstanceProcAddr driver;
 	F(vkGetPhysicalDeviceImageFormatProperties2) F(vkGetPhysicalDeviceMemoryProperties)  \
 	F(vkGetPhysicalDeviceMemoryProperties2)
 #define DEVICE_ALL(F) \
-	F(vkAllocateMemory) F(vkCreateBuffer) F(vkCreateImage) F(vkFreeMemory)  \
+	F(vkAllocateMemory) F(vkCreateBuffer) F(vkCreateImage) F(vkDestroyImage) F(vkFreeMemory)  \
 	F(vkCreateShaderModule) F(vkDestroyShaderModule) F(vkCreateGraphicsPipelines)  \
 	F(vkGetBufferMemoryRequirements) F(vkGetBufferMemoryRequirements2)  \
 	F(vkGetDeviceBufferMemoryRequirements) F(vkGetDeviceImageMemoryRequirements)  \
@@ -93,6 +96,34 @@ static void find_device(VkDevice d)
 
 static void make_token(void);
 
+/*
+ * How long the rows of a linear picture are is the driver's choice, and Metal's
+ * minimum is 16 bytes. Mesa's code for windows in Linux programs (wsi) lays its
+ * own out in multiples of 256, and the driver cannot be told to use another
+ * length than its own. So it is told that Metal wants 256: then both agree.
+ * Without, OpenGL programs behind an X server came out sheared.
+ */
+enum { ROW = 256 };
+static unsigned long (*metal_row)(id, SEL, unsigned long);
+
+static unsigned long row_length(id device, SEL s, unsigned long format)
+{
+	unsigned long n = metal_row(device, s, format);
+
+	return n > ROW ? n : ROW;
+}
+
+static void set_row_length(void)
+{
+	id (*metal)(void) = (id (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice");
+	id device = metal ? metal() : NULL;
+	Method m = device ? class_getInstanceMethod(object_getClass(device),
+						    sel_registerName("minimumLinearTextureAlignmentForPixelFormat:")) : NULL;
+
+	if (m)
+		metal_row = (unsigned long (*)(id, SEL, unsigned long))method_setImplementation(m, (IMP)row_length);
+}
+
 const char *vulkan_load(const char *path)
 {
 	void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -101,6 +132,7 @@ const char *vulkan_load(const char *path)
 		return dlerror();
 	driver = (PFN_vkGetInstanceProcAddr)dlsym(h, "vk_icdGetInstanceProcAddr");
 	make_token();	/* not possible later, in the sandbox */
+	set_row_length();
 	return driver ? NULL : "not a Vulkan driver";
 }
 
@@ -494,8 +526,26 @@ static void change_image(VkImageCreateInfo *i)
 
 static VkResult create_image(VkDevice d, const VkImageCreateInfo *i, const VkAllocationCallbacks *a, VkImage *o)
 {
+	const VkImageDrmFormatModifierExplicitCreateInfoEXT *x =
+		find(i->pNext, VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+	VkSubresourceLayout want = { 0 }, has;
+	VkResult r;
+
+	if (x && x->drmFormatModifierPlaneCount && x->pPlaneLayouts)
+		want = x->pPlaneLayouts[0];
 	change_image((VkImageCreateInfo *)i);
-	return DEVICE(vkCreateImage)(d, i, a, o);
+	r = DEVICE(vkCreateImage)(d, i, a, o);
+	if (r || !want.rowPitch)
+		return r;
+	/* Another program's picture: no picture is better than a wrong one */
+	DEVICE(vkGetImageSubresourceLayout)(d, *o, &(VkImageSubresource){ VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 }, &has);
+	if (has.rowPitch == want.rowPitch && has.offset == want.offset)
+		return VK_SUCCESS;
+	fprintf(stderr, "linoxs-gpu: a picture of %ux%u has rows of %llu bytes from %llu, and here it would be %llu from %llu\n",
+		i->extent.width, i->extent.height, want.rowPitch, want.offset, has.rowPitch, has.offset);
+	DEVICE(vkDestroyImage)(d, *o, a);
+	*o = VK_NULL_HANDLE;
+	return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
 }
 
 static void change_buffer(VkBufferCreateInfo *i)
@@ -547,7 +597,8 @@ static void layout(VkDevice d, VkImage i, const VkImageSubresource *s, VkSubreso
 static int draws_linear(VkFormat f)
 {
 	return f == VK_FORMAT_B8G8R8A8_UNORM || f == VK_FORMAT_B8G8R8A8_SRGB ||
-	       f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB;
+	       f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB ||
+	       f == VK_FORMAT_A2R10G10B10_UNORM_PACK32 || f == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
 }
 
 void vkGetPhysicalDeviceFormatProperties2(VkPhysicalDevice p, VkFormat f, VkFormatProperties2 *o)

@@ -11,7 +11,8 @@ in it runs. The window and its app have the desktop's name; text copied on
 the Mac is in the desktop's own clipboard, and the other way. GNOME's screen
 follows its window's size. A variable given with `linoxs desktop -e` is in
 the terminal's environment. Logging out of the desktop ends it, and closes the
-window. Run from the repository; LINOXS_HOME
+window. It draws on the Mac's GPU, and what it starts is told to as well; with
+LINOXS_OPENGL=cpu it draws with the processor. Run from the repository; LINOXS_HOME
 is the store. Needs Docker Hub and Debian's mirrors the first time."""
 import os, re, subprocess, sys, tempfile, time, zlib, struct
 
@@ -64,12 +65,12 @@ def colours(path):
 
 
 class Desk:
-    def __init__(self, name, size):
-        fifo = f'{tmp}/{name}'
+    def __init__(self, name, size, *more):
+        fifo = f'{tmp}/{name}{len(more)}'
         os.mkfifo(fifo)
         self.err = open(fifo + '.err', 'w+')
         # -e after the name, as a variable for the desktop's programs
-        self.p = subprocess.Popen([X, 'desktop', name, size, '-e', 'LINOXS_DESK_TEST=given-' + name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.p = subprocess.Popen([X, 'desktop', name, size, '-e', 'LINOXS_DESK_TEST=given-' + name, *more], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=self.err, text=True, env=dict(os.environ, LINOXS_WINDOW_TEST=fifo, LINOXS_WINDOW_SCALE='2'))
         self.f = open(fifo, 'w')
 
@@ -101,6 +102,12 @@ class Desk:
             return 'still running'
 
 
+def driver(kind, name):
+    """Which of Mesa's Vulkan drivers the desktop's compositor has loaded, if any"""
+    c = {'xfce': 'labwc', 'plasma': 'kwin_wayland', 'gnome': 'gnome-shell'}[kind]
+    return run('exec', '-u', 'root', name, 'sh', '-c', f'grep -o "libvulkan_[a-z]*" /proc/$(pgrep -o -x {c})/maps | sort -u').stdout.split()
+
+
 # KIND: how its terminal is started. Xfce: the terminal in its dock, as its
 # shortcuts are X11's, which labwc does not have. Plasma: KRunner (Alt-Space).
 # GNOME: the overview, open at the start, takes typing.
@@ -122,6 +129,8 @@ for kind in kinds:
     d.do(f'shot 0 {shot}')
     n = colours(shot) if os.path.exists(shot) else 0
     check(f'{kind}: a desktop is drawn', n > 40, f'{n} colours')
+    got = driver(kind, name)
+    check(f'{kind}: on the GPU', 'libvulkan_virtio' in got, got)
     if kind == 'xfce':
         d.do('move 0 528 753')		# the second in its dock, once it has seen the pointer
         time.sleep(0.5)
@@ -147,6 +156,9 @@ for kind in kinds:
     got = run('exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
               '</proc/$p/environ | sed -n "s/^LINOXS_DESK_TEST=//p"; done').stdout.split()
     check(f'{kind}: linoxs desktop -e reaches its terminal', got == ['given-' + name], got)
+    got = run('exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
+              '</proc/$p/environ | sed -n "s/^MESA_LOADER_DRIVER_OVERRIDE=//p"; done').stdout.split()
+    check(f'{kind}: and so what it starts', got == ['zink'], got)
     title = {'xfce': 'Xfce', 'plasma': 'KDE Plasma', 'gnome': 'GNOME'}[kind]
     a = d.do('windows')
     check(f'{kind}: the window is called "{title}: {name}"', a.endswith(f'{title}: {name}'), a)
@@ -187,5 +199,14 @@ for kind in kinds:
                     '--method org.gnome.SessionManager.Logout 0'}[kind]
     run('exec', '-u', owner, name, 'sh', '-c', on_bus + how)
     check(f'{kind}: logging out ends it, and its window', d.end() == 0, d.p.returncode)
+    d = Desk(name, '1200x780', '-e', 'LINOXS_OPENGL=cpu')
+    d.until(r'window 1200x780')
+    time.sleep(14)
+    shot = f'{tmp}/{kind}-cpu.png'
+    d.do(f'shot 0 {shot}')
+    n, got = colours(shot) if os.path.exists(shot) else 0, driver(kind, name)
+    check(f'{kind}: and with the processor, when asked', n > 40 and 'libvulkan_virtio' not in got, f'{n} colours, {got}')
+    run('stop', name)
+    d.end()
 print('PASS' if not bad else 'FAIL')
 sys.exit(1 if bad else 0)

@@ -936,6 +936,11 @@ __attribute__((weak)) int os_memory_pressure_fd(void)
 	missing("os_memory_pressure_fd");
 }
 
+__attribute__((weak)) int os_slept_fd(void)
+{
+	missing("os_slept_fd");
+}
+
 __attribute__((weak)) int os_watch_fd(void)
 {
 	missing("os_watch_fd");

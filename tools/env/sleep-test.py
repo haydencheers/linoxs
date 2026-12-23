@@ -88,7 +88,7 @@ try:
         if fails:
             raise SystemExit
     woke = time.time()
-    check("the clock is right at once", (off := clock_off()) < 2, f"{off:.1f} s off")
+    check("the clock is right", bool(until(lambda: clock_off() < 2, 6)), f"after {time.time() - woke:.1f} s")
     check("a connection from before still works", echo(s, b"two"))
     n = dial()
     check("a new one too", bool(n) and echo(n, b"three"))

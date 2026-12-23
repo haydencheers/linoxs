@@ -189,6 +189,7 @@ const struct linoxs_downcalls linoxs_downcalls = {
 	.os_memory_give = os_memory_give,
 	.os_memory_take = os_memory_take,
 	.os_memory_pressure_fd = os_memory_pressure_fd,
+	.os_slept_fd = os_slept_fd,
 	.os_watch_fd = os_watch_fd,
 	.os_watch_start = os_watch_start,
 	.os_watch_stop = os_watch_stop,

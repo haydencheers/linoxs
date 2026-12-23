@@ -21,7 +21,7 @@ import sys
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(os.path.dirname(here))
 
-VERSION = 12  # 12: os_vm_settle (P.8 spike); 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd; 11: os_watch_*
+VERSION = 13  # 13: os_slept_fd; 12: os_vm_settle (P.8 spike); 2: os_vm_* (M3); 3: hostfs (M4); 4: os_fd_poll, os_host_signal_fd, os_winch_fd; 5: os_cpu_hwcap; 6: os_counter, os_counter_hz; 7: several CPUs; 8: os_evset_*, os_stream_* (published ports); 9: os_memory_give, os_memory_take; 10: os_memory_pressure_fd; 11: os_watch_*
 
 # os.h classes from os-functions.tsv, and where each lives under decision 0004.
 PLACE = {
@@ -161,6 +161,8 @@ EXTRA = [
      "before pages given away are used again"),
     ("os_memory_pressure_fd", "int os_memory_pressure_fd(void);",
      "read end (non-blocking) of a pipe that gets a byte when macOS is short of memory, or at SIGUSR1; -errno if none"),
+    ("os_slept_fd", "int os_slept_fd(void);",
+     "a pipe that has a byte when the Mac has slept (time.c)"),
     # Changes to shared files (kernel fs/hostfs/hostfs_watch.c)
     ("os_watch_fd", "int os_watch_fd(void);",
      "a datagram socket (non-blocking) that gets a struct linoxs_file_event and the path, relative to the folder and with its NUL, for each change; or -errno"),

@@ -16,8 +16,18 @@
  * Idle needs no signalfd: it blocks the IRQ signals, checks for work, and
  * sigsuspends with them unblocked, so a signal arriving between the check
  * and the sleep is not lost.
+ *
+ * After the Mac's sleep the monotonic clock goes on where it was, as Linux's
+ * does after a suspend, but the time of day must not. macOS tells a plain
+ * process nothing, so we look whenever a timer fires or an idle CPU wakes:
+ * mach_continuous_time() counts sleep, mach_absolute_time() does not. The
+ * kernel then takes the time from us again (os-linoxs/clock.c). An idle
+ * kernel's timers are at most 4.3 s apart (max_delta_ns).
  */
+#include <fcntl.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <stdio.h>
@@ -57,6 +67,53 @@ unsigned long long os_counter_hz(void)
 	return NSEC_PER_SEC * tb.denom / tb.numer;
 }
 
+static int slept_pipe[2] = { -1, -1 };
+static _Atomic unsigned long long asleep;	/* ticks, as last told to the kernel */
+static unsigned long long slept_least, slept_test;
+
+static unsigned long long asleep_now(void)
+{
+	unsigned long long up = mach_absolute_time(), all = mach_continuous_time();
+
+	/* LINOXS_TEST_SLEEP=N: as if the Mac slept once, N s after the start */
+	return all - up + (slept_test && up > slept_test ? 2 * slept_least : 0);
+}
+
+/* On any thread, and between a CPU's signals: no locks */
+static void slept_look(void)
+{
+	unsigned long long was = atomic_load_explicit(&asleep, memory_order_relaxed), now;
+
+	if (__atomic_load_n(&slept_pipe[1], __ATOMIC_ACQUIRE) < 0)
+		return;
+	now = asleep_now();
+	/* Less than a tenth of a second is left to add up */
+	if (now > was + slept_least && atomic_compare_exchange_strong(&asleep, &was, now))
+		(void)!write(slept_pipe[1], "s", 1);
+}
+
+int os_slept_fd(void)
+{
+	const char *test = getenv("LINOXS_TEST_SLEEP");
+	int p[2];
+
+	if (slept_pipe[0] >= 0)
+		return slept_pipe[0];
+	if (pipe(p))
+		return NEG_ERRNO();
+	for (int i = 0; i < 2; i++) {
+		fcntl(p[i], F_SETFD, FD_CLOEXEC);
+		fcntl(p[i], F_SETFL, O_NONBLOCK);
+	}
+	slept_least = os_counter_hz() / 10;
+	if (test && atoi(test) > 0)
+		slept_test = mach_absolute_time() + (unsigned long long)atoi(test) * os_counter_hz();
+	atomic_store(&asleep, asleep_now());
+	slept_pipe[0] = p[0];
+	__atomic_store_n(&slept_pipe[1], p[1], __ATOMIC_RELEASE);
+	return slept_pipe[0];
+}
+
 static int timer_kq = -1;
 
 static void *timer_thread(void *unused)
@@ -72,6 +129,7 @@ static void *timer_thread(void *unused)
 			perror("linoxs: timer thread kevent");
 			return NULL;
 		}
+		slept_look();
 		for (int i = 0; i < n; i++)
 			linoxs_cpu_signal(ev[i].ident, SIGALRM);
 	}
@@ -165,6 +223,7 @@ void os_idle_sleep(void)
 		t0 = mach_absolute_time();
 		sigsuspend(&wait);
 		linoxs_idle_slept(mach_absolute_time() - t0);
+		slept_look();
 	}
 
 	pthread_sigmask(SIG_SETMASK, &old, NULL);

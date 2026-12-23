@@ -33,13 +33,24 @@ Plan D.5. M4 Pro, macOS 26.7.3, Dec 2026. "Test" names what repeats it;
 
 ## Not tried yet
 
+- Starting an environment while the Mac's disk has no room at all. Now and then
+  it cannot start until there is some: "mount /dev/ubda on /newroot:
+  Input/output error", with our message on the full disk. Not looked into;
+  probably ext4's journal, which has to be written out first. With room again
+  it starts, with all that was saved. Seen under load only: 11 of 48 runs of
+  `tools/env/full-test.sh`, eight at a time on a busy Mac ("reading still
+  works"), so that test can fail in `test-all.sh`.
 - The Mac asleep and awake again with an environment running.
   `tools/env/sleep-test.py` is there for it, and passes with `--dry` (no
-  sleep, 23 Dec 2026), but has not been through a real sleep. Expected to
-  fail, from reading the code: the clock. Linux's runs on `CLOCK_UPTIME_RAW`
-  (`host/os-darwin/time.c`), which stops while the Mac sleeps, and nothing
-  sets it right afterwards, so it would be behind by the time asleep until
-  the machine starts again.
+  sleep, 23 Dec 2026), but has not been through a real sleep.
+  The clock is seen to already: Linux's counter stands still while the Mac
+  sleeps, so the time of day would have been behind afterwards. Now the host
+  notices the sleep when a timer fires or an idle CPU wakes, at most about
+  4 s later, and the kernel takes the time from the Mac again
+  (`host/os-darwin/time.c`, `os-linoxs/clock.c`). `tools/env/clock-test.sh`
+  checks that with the clock set back by hand and a sleep that is only
+  pretended. A time that root set on purpose is lost then too. The uptime
+  (`CLOCK_BOOTTIME`) does not count the sleep.
 - A day of builds, and a week of real use.
 
 ## Backups

@@ -66,6 +66,11 @@ where a VM's kernel takes 70. That is macOS's cost for a VM exit, and there is
 no way around it short of putting the kernel back inside
 ([syscall-queue.md](syscall-queue.md) measured the options).
 
+**Why the programs are not macOS processes too:** macOS takes for itself two
+registers, the low addresses and the system calls that Linux programs count on,
+and a request to a kernel in another process takes longer than leaving the VM
+([0027](decisions/0027-programs-stay-in-the-vm.md)).
+
 ## The kernel
 
 **User-mode Linux (UML)**, the port of Linux that runs as a program, in its

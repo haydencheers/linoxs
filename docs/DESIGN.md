@@ -25,6 +25,8 @@ kernel running in macOS userspace.
 
 This is not a conventional VM, where the Linux kernel is inside the guest. It
 is not syscall translation either, where there is no Linux kernel at all.
+Nor are the Linux programs macOS processes: they need the processor as Linux
+gives it to them, which only the VM can (decision 0027).
 
 ## Goals
 

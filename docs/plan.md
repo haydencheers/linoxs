@@ -1,36 +1,34 @@
 # Plan
 
-Last updated 22 Dec 2026. The design and milestone exit tests are in
+Last updated 24 Dec 2026. The design and milestone exit tests are in
 `DESIGN.md`; this file is the working order of tasks, who does what, and where
 each stands.
 
-Where things stand, 21 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
-5.1, stopped at a spike: programs run with 16 KiB pages), and most later work.
-Open: D.2 (VS Code, which needs trying by hand), D.5 (Mac sleep
-and wake, a day of builds, a week of real use), G.5 (a browser with GPU
-compositing), G.6 (by hand on the real screen), G.9 (sound against video,
-recording) and L.1 (an idea for later). 22 Dec 2026: R.2 (ports by
-themselves), R.3 (networks, which were B.5's last words), R.5 (`--restart`,
-start at login), G.10 and R.8 (Compose files in one machine for each
-project, the owner's choice) done. R.4 (FEX) was tried: it needs 4 KiB
-pages (`docs/r4-fex.md`); the owner chose no 4 KiB kernel, and QEMU's user
-mode runs amd64 programs on 16 KiB pages instead, about 13 times slower. 37 test sets (`tools/test-all.sh`), 22 Dec 2026: 34
-pass in the run of all of them, with these to note: `net`, `memory` and
-`watch` wanted `linoxs-perf:1`, which the store had lost (made again with
-`bench/perf/image/build.sh`; then they pass, `watch` when not under the load
-of the other sets); `flags` and `images` had checks older than R.3 and R.5
-(brought up to date; they pass); `desktops` and `systemd` were cut off by the
-run's 50 minutes, GNOME's install not answering. The cause, found and
-fixed: under systemd, init's shutdown did not end the port watcher of R.2,
-and waited the full 60 s for it; the next command gave up after 30 s. Now a
-stop takes 1 s, and a command waits as long as a shutdown may take;
-`desktops` passes again (28 checks). The same watcher also kept init's
-descriptors, among them the socket where systemd says it is ready, so after
-`systemctl reboot` the new systemd could not say so and nothing answered;
-it now keeps none of them, and `systemd` passes again (all checks, Debian,
-Ubuntu, Fedora, Alpine). `app` was not checked: it
-takes a picture of its window, which needs the Mac's display awake, and the
-display was asleep.
+Where things stand, 24 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
+5.1, stopped at a spike and since decided against: programs run with 16 KiB
+pages, [0029](decisions/0029-no-4k-pages.md)), and most later work.
+
+Open:
+
+- **By hand, the owner:** `docs/manual-test-plan.md`, above all sleep and
+  restart (its part 12).
+- **D.5, reliability:** Mac sleep and wake, a day of builds, a week of real
+  use.
+- **B.1b, one shared file cache:** measured on 24 Dec 2026 and not worth
+  building as things stand ([0011](decisions/0011-shared-file-cache.md), last
+  section); closing it is the owner's decision.
+- **OpenGL 3 (G.5):** works, 25 Dec 2026, with a KosmicKrisp built by hand from
+  an unmerged Mesa change ([0014](decisions/0014-gpu.md), "OpenGL 3"). linoxs
+  does not build it; it can use Mesa's own driver once a release has it.
+- **Parked:** L.1 (an idea for later).
+
+Done since 22 Dec: the Roadmap's R.2 to R.17; containers, environments and
+Compose projects as three kinds of thing with their own commands
+([0028](decisions/0028-three-kinds.md)). Desktop VS Code (D.2, R.7) and the
+real screen (G.6) were tried by the owner by hand, no problems reported.
+
+The last full runs of `tools/test-all.sh`, and what they needed, are in
+[0028](decisions/0028-three-kinds.md) under Tested.
 
 Rule from the brief: no milestone starts until the previous one's exit test
 passes.
@@ -233,7 +231,7 @@ place of B.3c.
 | G.6 | By hand on the real screen: the Mac's own mouse, keyboard, moving, resizing, full screen, two displays; a notification, its button, and macOS's question whether the app may show them (S.5). | Owner, then Claude | | tried by the owner by hand, 22 Dec 2026, no problems reported |
 | G.7 | Linux programs in Spotlight and the Mac's Apps view (owner, 20 Dec 2026: after the GPU). `linoxs apps NAME` makes the Mac app (decision 0013) for every graphical program in an environment, not only those that were run, and puts them in `~/Applications/Linux`, where Spotlight looks; today they are in the hidden `~/.linoxs/envs/NAME/apps`. To settle: two environments with the same program; following `linoxs rename` and `rm`, as an app now reads its environment from its path; keeping up with installed and removed packages. Exit: Thunar, never run before, starts from Spotlight; removing the environment removes its apps. | Claude | G.5 | done, 20 Dec 2026 (decision 0013, `window-test.py`): `linoxs apps NAME`; the apps follow rename, rm and packages. Checked with the real Spotlight: GTK's Node Editor, never run before, was found and started. Seen by a person in the Apps view: in G.6 |
 | G.8 | Programs that know only X11 (owner, 20 Dec 2026: after G.7), with Xwayland in the environment and nothing more on the Mac. First a trial of `xwayland-satellite`, which manages the X11 windows for compositors that do not: which Wayland extensions it needs that `window/server.m` lacks; whether the distributions package it, and its licence; titles, sizes, menus and pop-ups, the clipboard, Dock icons (`WM_CLASS`), sharpness at 2x. If it does not do, an X11 window manager of our own. Then `linoxs gui` starts it by itself when a program needs it. Exit: `xterm`, a GTK 2 program and a Java (Swing) program open as windows of their own, with working menus and clipboard, in `window-test.py`. | Claude | G.7 | done, 20 Dec 2026 (decision 0013, `window-test.py`): xwayland-satellite does it, without change to the compositor. Debian and Ubuntu do not package it, so `tools/guest/x11.sh` builds it and the environment gets it on the first X11 connection; only `xwayland` has to be installed. Tested in Debian 13 with xterm, GPeriodic (GTK 2) and Swing, and in Fedora 43 with xterm. X11 programs draw with the CPU |
-| G.9 | Sound (owner, 20 Dec 2026: graphics without sound would be odd). Playing and recording through the Mac's own sound: PipeWire with its PulseAudio side in the environment, a small device or socket to a Mac-side player on Core Audio; volume, the Mac's chosen output (headphones, AirPods), and the microphone only after macOS has asked the user. Test: a tone played and recorded back, timing of sound against a video, and no crackle under load | Claude | G.5 | playing built: Linux's PipeWire to the Mac's Core Audio, checked sample by sample (`tools/env/sound-test.py`, decision 0018). Heard by the owner on 21 Dec 2026. PipeWire starts by itself, with and without systemd, for root and other users. Recording built and parked by the owner (21 Dec 2026), 2.5% too high through PipeWire (decision 0018). Two PipeWires playing at once under systemd: each its own pipe and stream, mixed on the Mac (22 Dec 2026). Left: timing against video |
+| G.9 | Sound (owner, 20 Dec 2026: graphics without sound would be odd). Playing and recording through the Mac's own sound: PipeWire with its PulseAudio side in the environment, a small device or socket to a Mac-side player on Core Audio; volume, the Mac's chosen output (headphones, AirPods), and the microphone only after macOS has asked the user. Test: a tone played and recorded back, timing of sound against a video, and no crackle under load | Claude | G.5 | playing built: Linux's PipeWire to the Mac's Core Audio, checked sample by sample (`tools/env/sound-test.py`, decision 0018). Heard by the owner on 21 Dec 2026. PipeWire starts by itself, with and without systemd, for root and other users. Recording built and parked by the owner (21 Dec 2026), 2.5% too high through PipeWire (decision 0018). Two PipeWires playing at once under systemd: each its own pipe and stream, mixed on the Mac (22 Dec 2026). 25 Dec 2026: recording finished and switched on; no crackle under load; sound stays about 0.1 s behind the picture, which players cannot be told. Left, by hand: the real microphone, and a video watched |
 | G.10 | Clipboard (owner, 20 Dec 2026). Mostly there since G.0: one clipboard between Linux windows and the Mac, text and pictures both ways (`window/mac.m`, Wayland data device and the Mac's pasteboard), also for X11 programs; text checked by `tools/window/window-test.py` (Wayland both ways, X11 both ways, Edit menu and Cmd-V). Pictures and Linux's second clipboard (select, then middle click, between Linux windows only) done and tested 21 Dec 2026 (`window-test.py`). Copying from a terminal program (OSC 52, which the Mac's Terminal does not take) done 22 Dec 2026: the client passes it to `pbcopy` in the Mac's Terminal (`cli/osc52.c`, `tools/osc52-test.py`); not in a throwaway `run -it IMAGE`, whose terminal is the kernel's console | Claude | | done |
 
 Later, if wanted: input methods, sound.

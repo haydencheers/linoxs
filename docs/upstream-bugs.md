@@ -687,6 +687,20 @@ systemd environment without the patch: exit status 225.
 
 ---
 
+## 29. KosmicKrisp counts no primitives without transform feedback
+
+**Project:** Mesa, KosmicKrisp with merge request !44928 (not yet merged or
+released). **Found:** 25 Dec 2026. **Confirmed upstream:** the driver as built
+from that commit offers neither `primitivesGeneratedQuery` nor
+`pipelineStatisticsQuery`.
+
+**What goes wrong.** Zink's `GL_PRIMITIVES_GENERATED` gives 0, with no error,
+unless transform feedback is running.
+
+**Our fix.** None. Few programs ask that way.
+
+**How to see it.** `tools/gpu/gl3.c`, the line "generated without feedback".
+
 ## Ours, not upstream
 
 These bugs were in linoxs's own code:

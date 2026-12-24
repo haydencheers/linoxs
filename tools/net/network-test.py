@@ -90,7 +90,11 @@ def main():
     linoxs('stop', 'n-web')
     linoxs('start', 'n-web')
     b = [l for l in members('n-one').splitlines() if ' n-web' in l]
-    r = linoxs('exec', 'n-db', 'nc', '-w', '3', 'n-web', '80')
+    for _ in range(50):     # its server may not listen yet, under load
+        r = linoxs('exec', 'n-db', 'nc', '-w', '3', 'n-web', '80')
+        if r.stdout.strip() == 'from-web':
+            break
+        time.sleep(0.2)
     check('the same address after a stop and start', a == b and r.stdout.strip() == 'from-web', (a, b, r.stdout))
 
     # a stopped member: no answer, no wait

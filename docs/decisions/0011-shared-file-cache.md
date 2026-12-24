@@ -3,6 +3,9 @@
 **Status:** prototype done, 19 Dec 2026 (plan B.1b). Not built into linoxs;
 the decision to do so is open.
 
+**24 Dec 2026: measured again, and not to be built as things stand** (the
+last section). Whether to close it is the owner's decision.
+
 Today a file that a guest reads is in memory twice: in macOS's file cache, and
 in the guest's, which counts as linoxs-vm's memory. The question is whether
 guest programs can use macOS's cached pages themselves.
@@ -81,3 +84,40 @@ again.
   SPARSEMEM_VMEMMAP; UML has none of them. That is the main work.
 - Writing, and shared writable mappings.
 - The gain for real programs, against today's shared folders and images.
+
+## Measured on 24 Dec 2026: what there is to gain
+
+M4 Pro, macOS 26.7.3.
+
+**Between machines: nothing for environments.** After reading all of a 512 MB
+file, 100% of it was in macOS's memory and 0% of its `clonefile()` clone
+(`mincore`). Every environment and named container has its own clone of its
+image's disk, so they could never share pages. Only throwaway runs of one image
+open the same file.
+
+**In one machine: little.** What would stay duplicated under pressure is mostly
+the file pages that programs have mapped. 90 s after start:
+
+| Container | `Mapped` | Footprint of its `linoxs-vm` |
+|---|---:|---:|
+| `debian:13`, idle | 2 MB | |
+| `nginx:alpine` | 5 MB | |
+| `node:22`, an HTTP server | 35 MB | |
+| `postgres:17`, after `pgbench` | 155 MB, of which 140 MB shared memory | |
+
+Footprints of the four were 66, 89, 121 and 755 MB (not matched to the rows).
+The free-page giveback and the dropping of unused cache already return the rest
+(`docs/performance.md`). Desktops were not measured.
+
+**Execution is not what stands in the way.** A VM runs code from a mapping of a
+file, up to 16 GB, when the file is opened read-write, mapped `PROT_READ`, and
+given to the VM as read and execute. macOS refuses `PROT_EXEC` on the Mac side,
+which is not needed.
+
+**What DAX would need** (read in the source): `ZONE_DEVICE`, and so sparse
+memory and hot-plug, which User-mode Linux has not; and ext4 allows DAX only
+with 16 KiB blocks, so the bigalloc images above would not do.
+
+One small thing came out of it: a machine that uses over 1% of a CPU never
+counts as idle, so it keeps its file cache until macOS is short of memory.
+Trimming the cache now and then in `giveback.c` would cover that. Not built.

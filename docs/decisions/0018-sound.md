@@ -3,7 +3,8 @@
 Status: playing is built, 21 Dec 2026 (plan G.9): `guest/init/sessions.c`
 (`make_sound`, `read_sound`), `cli/sound.c`, test `tools/env/sound-test.py`.
 Heard on the real speakers by the owner, 21 Dec 2026. PipeWire starts by itself.
-Recording: built and parked (owner, 21 Dec 2026: playing first), see below. Claims marked [I] are from memory and not yet checked.
+Recording finished 25 Dec 2026, see below; the Mac's real microphone has not
+been tried. Claims marked [I] are from memory and not yet checked.
 
 ## The question
 
@@ -121,26 +122,32 @@ So nothing in the kernel or in process 1 is needed for this half.
 - `priority.session` among the module's arguments did not reach the node; it
   goes in `stream.props`.
 
-## Recording: built, parked
+## Recording
 
-Owner, 21 Dec 2026: "Let's worry about recording later." What exists, and is
-left in place but switched off:
-- Process 1 makes `/dev/linoxs/sound-in` (128 KiB) and keeps it full of
-  silence. PipeWire's pipe source reads it only while a program records, so
-  room in it means one has begun: process 1 sends `S_MIC` 1, the keeper starts
-  the Mac's microphone (`AudioQueueNewInput` in `cli/sound.c`) and sends
-  `S_MIC_DATA` back, which process 1 writes to the pipe. When nothing has been
-  taken out for a second, `S_MIC` 0 and the microphone goes off. Nothing wakes
-  while nobody records.
-- **Measured** with a file in place of the microphone (`LINOXS_MIC`): read
-  from the pipe directly, a 2 s tone of 330 Hz arrives exactly. Through
-  PipeWire (`parec`, default source) it is whole, without gaps, but 2.5% too
-  high (338 Hz), in both kinds of environment and for root and a user. Most
-  likely PipeWire's rate adjustment of the pipe source; not found yet.
-- So the source is left out of PipeWire's setting (commented out in
-  `make_sound`), and no environment has a microphone; the keeper never starts
-  the Mac's. `tools/env/sound-test.py --record` runs the recording checks.
-- Never tried: the Mac's real microphone and macOS asking for it.
+Built 21 Dec 2026, parked by the owner for being 2.5% too high, finished
+25 Dec 2026.
+
+- Process 1 makes `/dev/linoxs/sound-in` and keeps it full of silence.
+  PipeWire's pipe source reads it only while a program records, so room in it
+  means one has begun: process 1 sends `S_MIC` 1, the keeper starts the Mac's
+  microphone (`AudioQueueNewInput` in `cli/sound.c`) and sends `S_MIC_DATA`
+  back, which process 1 writes to the pipe. When nothing has been taken out for
+  a second, `S_MIC` 0 and the microphone goes off. Nothing wakes while nobody
+  records.
+- **Why it was too high.** The module takes all that is in the pipe at once
+  into a buffer of its own, of which it wants 8192 frames (170 ms), and
+  resamples to get there (`module-pipe-tunnel.c`, `update_rate`). With 340 ms
+  of silence in the pipe it played the surplus off, 2.5% fast.
+- **Now** the pipe holds one page (16 KiB, 42 ms). What was in it comes off the
+  first that the Mac sends, or is made up with silence if the Mac took longer
+  than that to begin, so that the module's buffer stays where it wants it.
+- **Measured** with a file in place of the microphone (`LINOXS_MIC`), with and
+  without systemd, as root and a user: a 2 s tone of 330 Hz arrives whole, at
+  328.5 to 330 Hz (the resampler settling), with a faint ripple before it. The
+  first 42 ms of what the Mac sends are let go.
+- **Never tried:** the Mac's real microphone, and macOS asking for it.
+- **Who can listen:** once macOS has allowed it, any program in any
+  environment can record. There is no setting to turn it off.
 
 ## Timing against the picture
 
@@ -168,6 +175,16 @@ every 100 ms; a 20 s tone with `paplay` in `sound-test`):
   so it is left there.
 - The first 0.5 s of a sound that starts from silence is cut short by up to
   0.5 s: the same as before, when the ring dropped it.
+
+## Under load, and telling video players
+
+Measured 25 Dec 2026, as above, 20 s of `paplay` with ten busy loops in an
+environment of 8 CPUs, and without: the ring held 11 to 52 ms (mean 31) both
+times, was never empty and dropped nothing.
+
+`ProcessLatency` set on the sink with `pw-cli` is accepted and changes nothing:
+PulseAudio programs still see a latency of 0. No video was played to measure
+sound against picture.
 
 ## Questions left
 

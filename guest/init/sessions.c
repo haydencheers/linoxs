@@ -6,6 +6,7 @@
  * (/dev/hostfd0 and 1), fd 2 is the environment's log.
  */
 #define _GNU_SOURCE
+#include <limits.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -190,14 +191,22 @@ static long long sound_scanned, sound_eager;	/* until then, look often */
  * Mac's microphone; when nothing has been taken out of it for a second, none
  * records any more. (Not "when it is full": PipeWire keeps some in it.)
  */
-#define MIC_CUSHION (48000 / 10 * 8)
+/* PipeWire takes all that is in the pipe at once into a buffer of its own, of
+ * which it wants 170 ms; with more or less it plays faster or slower to get
+ * there, and the pitch is off (decision 0018). So the pipe is as small as it
+ * can be, and what was in it comes off what the Mac sends first. */
+#define MIC_RATE (48000 * 8)	/* bytes a second */
 static int mic_fd = -1, mic_on, mic_size, mic_q;
-static long long mic_read_at, mic_written;
+static long long mic_read_at, mic_written, mic_began;
+static long mic_owed;		/* LONG_MIN: the first sound has not come */
 
 static void mic_fill(void)
 {
 	static const char z[4096];
+	static char old[4096];
 
+	while (read(mic_fd, old, sizeof(old)) > 0)
+		;		/* what the last recording left */
 	while (write(mic_fd, z, sizeof(z)) > 0)
 		;
 	ioctl(mic_fd, FIONREAD, &mic_size);
@@ -211,7 +220,7 @@ static void make_mic(void)
 	mic_fd = open(LINKS "/sound-in", O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	if (mic_fd < 0)
 		return;
-	fcntl(mic_fd, F_SETPIPE_SZ, 131072);	/* 340 ms */
+	fcntl(mic_fd, F_SETPIPE_SZ, 4096);	/* rounded up to a page */
 	mic_fill();
 }
 
@@ -223,16 +232,11 @@ static void mic_check(void)
 	if (mic_fd < 0 || ioctl(mic_fd, FIONREAD, &q))
 		return;
 	if (!mic_on && q < mic_size) {
-		/* All but 100 ms of the silence goes: that much is left to make up
-		 * for the samples coming in bursts across the machine */
-		static char old[4096];
-		int left = q;
-		while (left > MIC_CUSHION && read(mic_fd, old, left - MIC_CUSHION < (int)sizeof(old) ?
-				(size_t)(left - MIC_CUSHION) : sizeof(old)) > 0)
-			ioctl(mic_fd, FIONREAD, &left);
 		mic_on = 1;
-		mic_q = left;
+		mic_q = q;
 		mic_written = 0;
+		mic_owed = LONG_MIN;
+		mic_began = now_ms();
 		mic_read_at = now_ms();
 		send_frame(0, S_MIC, 1, NULL, 0);
 		return;
@@ -252,8 +256,32 @@ static void mic_check(void)
 
 static void mic_data(const char *p, uint32_t n)
 {
-	ssize_t w = mic_on ? write(mic_fd, p, n) : 0;	/* if full, PipeWire is behind: lost */
+	static const char z[4096];
+	ssize_t w;
 
+	if (!mic_on)
+		return;
+	if (mic_owed == LONG_MIN) {
+		/* The silence that was in the pipe, less the time the Mac took
+		 * to begin: whole frames */
+		mic_owed = mic_size - (now_ms() - mic_began) * (MIC_RATE / 1000);
+		mic_owed -= mic_owed % 8;
+		for (long add = -mic_owed; add > 0; add -= w) {
+			w = write(mic_fd, z, add < (long)sizeof(z) ? (size_t)add : sizeof(z));
+			if (w <= 0)
+				break;
+			mic_written += w;
+		}
+		if (mic_owed < 0)
+			mic_owed = 0;
+	}
+	if (mic_owed) {
+		uint32_t drop = n < (uint32_t)mic_owed ? n : (uint32_t)mic_owed;
+		p += drop;
+		n -= drop;
+		mic_owed -= drop;
+	}
+	w = n ? write(mic_fd, p, n) : 0;	/* if full, PipeWire is behind: lost */
 	if (w > 0)
 		mic_written += w;
 }
@@ -269,14 +297,11 @@ static void make_sound(void)
 		"    args = { tunnel.mode = sink pipe.filename = \"" SOUND_PIPE "\"\n"
 		"      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
 		"      node.name = linoxs-mac node.description = \"The Mac\" stream.props = { priority.session = 2000 } } }\n"
-		/* The microphone, parked (decision 0018): with this the recording is
-		 * whole but 2.5% too high, PipeWire's rate adjustment, not yet
-		 * understood. Until then no environment has one:
-		 * "  { name = libpipewire-module-pipe-tunnel\n"
-		 * "    args = { tunnel.mode = source pipe.filename = \"" LINKS "/sound-in\"\n"
-		 * "      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
-		 * "      node.latency = 4096/48000 node.name = linoxs-mac-mic ... stream.props = { priority.session = 2100 } } }\n"
-		 */
+		/* the microphone: Mac's, asked for only while a program records */
+		"  { name = libpipewire-module-pipe-tunnel\n"
+		"    args = { tunnel.mode = source pipe.filename = \"" LINKS "/sound-in\"\n"
+		"      audio.format = F32LE audio.rate = 48000 audio.channels = 2 audio.position = [ FL FR ]\n"
+		"      node.name = linoxs-mac-mic node.description = \"The Mac\" stream.props = { priority.session = 2100 } } }\n"
 		" ]\n";
 
 	if (sound_fd < 0) {

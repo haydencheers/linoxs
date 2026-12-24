@@ -1,7 +1,8 @@
 # Manual test plan
 
-For the command split (decision 0028) and the features around it, on a real
-Mac with the screen unlocked. The automated sets (`tools/test-all.sh`) cover
+For the command split (decision 0028) and the features around it, and for
+sound recording (decision 0018, 25 Dec 2026), on a real Mac with the screen
+unlocked. The automated sets (`tools/test-all.sh`) cover
 most of the command line; this is about what they cannot judge: windows,
 sound, sleep, and whether it feels right. About 1.5 to 2 hours, plus downloads.
 
@@ -15,6 +16,10 @@ cd ~/linoxs
 make -s -j8 -C host
 export PATH="$PWD/build/host:$PATH"
 ```
+
+The guest was rebuilt on 24 Dec 2026 and has all of the above; only the host
+is built here. Machines that were already running keep the old guest: stop them
+first (`linoxs env ls`, `linoxs ps`).
 
 This uses your own store, `~/.linoxs`. Everything made here starts with `mt-`,
 so that nothing of yours is touched. Do the parts in order; later ones use what
@@ -279,12 +284,50 @@ This takes a few minutes and about 1.5 GB.
 
 ```sh
 linoxs env run mt-dev vulkaninfo --summary
-linoxs env run -u root mt-dev sh -c 'apt-get install -y pipewire pipewire-pulse wireplumber mpv sound-theme-freedesktop'
+linoxs env run -u root mt-dev sh -c 'apt-get install -y pipewire pipewire-pulse wireplumber pulseaudio-utils mpv sound-theme-freedesktop'
+linoxs env stop mt-dev
 linoxs env run mt-dev mpv /usr/share/sounds/freedesktop/stereo/complete.oga
 ```
 
 - [ ] the device is `Venus (Apple M...)`
 - [ ] you hear the sound
+
+```sh
+linoxs env run mt-dev sh -c 'parec --file-format=wav /tmp/mic.wav & sleep 5; kill $!; paplay /tmp/mic.wav'
+```
+
+Speak while it records. This is the first time the real microphone is used.
+
+- [ ] macOS asks to use the microphone (for Terminal or `linoxs`)
+- [ ] you hear yourself, at the right pitch and without crackle
+- [ ] the Mac's orange microphone dot goes out when recording ends
+
+For video, put one with speech in `~/mt-share` and put its name for `FILE`:
+
+```sh
+linoxs env start mt-dev
+linoxs env share mt-dev ~/mt-share
+linoxs gui mt-dev mpv ~/mt-share/FILE
+```
+
+- [ ] lips and voice stay together (the sound may be about 0.1 s late)
+- [ ] once the microphone is allowed, nothing turns it on that you did not ask
+      to record (watch the orange dot, on the desktop of part 10 too)
+
+### OpenGL 3 (optional)
+
+Only with the driver that was built by hand, in `build/kk`. linoxs does not use
+it otherwise (decision 0014).
+
+```sh
+linoxs env stop mt-dev
+LINOXS_GPU_DRIVER=$HOME/linoxs/build/kk/obj/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib linoxs env start mt-dev
+linoxs env run -u root mt-dev apt-get install -y mesa-utils
+linoxs env run -e LINOXS_OPENGL=gpu -e LIBGL_ALWAYS_SOFTWARE=0 -e MESA_LOADER_DRIVER_OVERRIDE=zink mt-dev eglinfo -B -p surfaceless
+linoxs env stop mt-dev
+```
+
+- [ ] `OpenGL core profile version: 3.3`, and the renderer names `Venus (Apple M...)`
 
 ## 12. Sleep and restart
 

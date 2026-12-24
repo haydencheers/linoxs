@@ -15,7 +15,7 @@ tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/linoxs-bk.XXXXXX")" && pwd -P)
 L() { tools/lib/timeout.pl 120 "$X" "$@"; }
 envs() { "$X" ls | awk -v p="^$P" '$1 ~ p {print $1}'; }
 end() {
-	for e in $(envs); do "$X" stop "$e"; "$X" rm "$e"; done >/dev/null 2>&1
+	for e in $(envs); do "$X" env stop "$e"; "$X" env rm "$e"; done >/dev/null 2>&1
 	rm -r "$tmp"
 }
 trap end EXIT
@@ -31,10 +31,10 @@ left() { ls -A "$LINOXS_HOME/envs" | grep -c -e "-$1\$"; }	# of process $1
 
 mkdir "$tmp/mac"
 L environment new $P-a debian:13 -e SAVED=yes -v "$tmp/mac:/mac" </dev/null 2>"$tmp/err" || cat "$tmp/err"
-want=$(L run $P-a sh -c "mkdir /data; head -c 60000000 /dev/urandom >/data/big; ln -s big /data/link; chown 7:8 /data/big; $sums" </dev/null)
-L start $P-a </dev/null 2>/dev/null
-out=$(L backup $P-a "$tmp/a.tar.gz" 2>&1); check "a running one is refused" "$? ${out##*: }" "125 $P-a is running (linoxs stop $P-a first)"
-L stop $P-a >/dev/null 2>&1
+want=$(L env run $P-a sh -c "mkdir /data; head -c 60000000 /dev/urandom >/data/big; ln -s big /data/link; chown 7:8 /data/big; $sums" </dev/null)
+L env start $P-a </dev/null 2>/dev/null
+out=$(L backup $P-a "$tmp/a.tar.gz" 2>&1); check "a running one is refused" "$? ${out##*: }" "125 $P-a is running (linoxs env stop $P-a first)"
+L env stop $P-a >/dev/null 2>&1
 
 out=$(L backup $P-a "$tmp/a.tar.gz" 2>&1); check "backup" "$?" 0
 [ -s "$tmp/a.tar.gz" ] || { echo "$out"; echo "FAIL (no backup)"; exit 1; }
@@ -45,22 +45,22 @@ check "and tar" "$(tar -tf "$tmp/a.tar.gz" | sed -n '1p;$p' | xargs)" "disk.ext4
 
 L restore "$tmp/a.tar.gz" $P-b 2>"$tmp/err" & L copy $P-a $P-c 2>/dev/null & wait
 has "restore names the folder it uses" "$(cat "$tmp/err")" "$tmp/mac:/mac"
-L run $P-b sh -c "$sums" </dev/null >"$tmp/b" & L run $P-c sh -c "$sums" </dev/null >"$tmp/c" & wait
+L env run $P-b sh -c "$sums" </dev/null >"$tmp/b" & L env run $P-c sh -c "$sums" </dev/null >"$tmp/c" & wait
 check "restored: the same files" "$(cat "$tmp/b")" "$want"
 check "copied: the same files" "$(cat "$tmp/c")" "$want"
-check "each knows its own name only" "$(L run $P-c grep -o "$P-." /etc/hosts </dev/null | xargs)" "$P-c"
-check "owner, link, options" "$(L run $P-b sh -c 'stat -c %u:%g /data/big; readlink /data/link; echo $SAVED; touch /mac/here' </dev/null | xargs) $(ls "$tmp/mac")" "7:8 big yes here"
-L run $P-c sh -c 'rm -r /data; echo new >/root/new' </dev/null
-check "a copy's changes are its own" "$(L run $P-a sh -c 'ls /data /root | xargs' </dev/null)" "/data: big link /root:"
-L stop $P-b >/dev/null 2>&1
+check "each knows its own name only" "$(L env run $P-c grep -o "$P-." /etc/hosts </dev/null | xargs)" "$P-c"
+check "owner, link, options" "$(L env run $P-b sh -c 'stat -c %u:%g /data/big; readlink /data/link; echo $SAVED; touch /mac/here' </dev/null | xargs) $(ls "$tmp/mac")" "7:8 big yes here"
+L env run $P-c sh -c 'rm -r /data; echo new >/root/new' </dev/null
+check "a copy's changes are its own" "$(L env run $P-a sh -c 'ls /data /root | xargs' </dev/null)" "/data: big link /root:"
+L env stop $P-b >/dev/null 2>&1
 disk=$LINOXS_HOME/envs/$P-b/disk.ext4
 L run --no-net --no-cwd --root "$(dirname "$X")/../guest/unpack-root" --disk "$disk" e2fsck -fn /dev/ubda </dev/null >"$tmp/fsck" 2>&1
 check "e2fsck finds nothing in the restored disk" "$?" 0
 out=$(L restore "$tmp/a.tar.gz" $P-b 2>&1); check "an environment is not overwritten" "$? ${out##*: }" "125 $P-b already exists"
-L stop $P-a >/dev/null 2>&1
+L env stop $P-a >/dev/null 2>&1
 L backup $P-a - 2>/dev/null | L restore - $P-d 2>/dev/null
 check "its ordinary user goes with it" "$(cat "$LINOXS_HOME/envs/$P-d/person")" "$(cat "$LINOXS_HOME/envs/$P-a/person")"
-check "through a pipe" "$(L run $P-d sh -c "$sums" </dev/null)" "$want"
+check "through a pipe" "$(L env run $P-d sh -c "$sums" </dev/null)" "$want"
 
 # Damaged and foreign files: refused, and nothing is left.
 python3 -I - "$tmp" <<'PY'

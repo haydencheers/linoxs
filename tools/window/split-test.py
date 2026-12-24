@@ -25,7 +25,7 @@ def check(what, ok, got=''):
 
 
 def inside():
-    return subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pgrep -x thunar >/dev/null && echo thunar; '
+    return subprocess.run([X, 'env', 'exec', ENV, 'sh', '-c', 'pgrep -x thunar >/dev/null && echo thunar; '
                            'pgrep -x foot >/dev/null && echo foot'], capture_output=True, text=True).stdout.split()
 
 
@@ -80,16 +80,16 @@ def session(split, second='thunar'):
 
 
 if ENV not in subprocess.run([X, 'ls'], capture_output=True, text=True).stdout.split():
-    r = subprocess.run([X, 'create', ENV, '--image', 'debian:13'], capture_output=True, text=True)
-    r = r.returncode == 0 and subprocess.run([X, 'run', '-u', 'root', ENV, 'sh', '-c', 'apt-get update -qq && '
+    r = subprocess.run([X, 'env', 'new', ENV, '--image', 'debian:13'], capture_output=True, text=True)
+    r = r.returncode == 0 and subprocess.run([X, 'env', 'run', '-u', 'root', ENV, 'sh', '-c', 'apt-get update -qq && '
                                               'DEBIAN_FRONTEND=noninteractive apt-get install -y -qq foot thunar >/dev/null'],
                                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
     check(f'{ENV} made, with foot and thunar', r and r.returncode == 0, r and r.stderr[-500:])
-r = subprocess.run([X, 'run', '-u', 'root', ENV, 'sh', '-c', 'command -v gnome-calculator >/dev/null || '
+r = subprocess.run([X, 'env', 'run', '-u', 'root', ENV, 'sh', '-c', 'command -v gnome-calculator >/dev/null || '
                     '{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gnome-calculator '
                     'libgl1-mesa-dri mesa-vulkan-drivers >/dev/null; }'], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check('gnome-calculator and Mesa there', r.returncode == 0, r.stderr[-500:])
-subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pkill -x thunar; pkill -x foot'], capture_output=True)
+subprocess.run([X, 'env', 'exec', ENV, 'sh', '-c', 'pkill -x thunar; pkill -x foot'], capture_output=True)
 for first in ('foot', 'thunar'):
     p, a, b, w = session(True)
     check(f'foot in the first process ({first} closed first)', a('windows').endswith('bar foot'))
@@ -121,7 +121,7 @@ try:
     p.wait(30)
 except subprocess.TimeoutExpired:
     p.terminate()
-subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pkill -x gnome-calculator; pkill -x foot'], capture_output=True)
+subprocess.run([X, 'env', 'exec', ENV, 'sh', '-c', 'pkill -x gnome-calculator; pkill -x foot'], capture_output=True)
 p, a, b, w = session(False)
 check('declined: thunar in the first process', 'Thunar' in w and 'foot' in w, w)
 a('close 0')
@@ -130,6 +130,6 @@ try:
     p.wait(30)
 except subprocess.TimeoutExpired:
     p.terminate()
-subprocess.run([X, 'exec', ENV, 'sh', '-c', 'pkill -x thunar; pkill -x foot'], capture_output=True)
+subprocess.run([X, 'env', 'exec', ENV, 'sh', '-c', 'pkill -x thunar; pkill -x foot'], capture_output=True)
 print('PASS' if not bad else 'FAIL')
 sys.exit(1 if bad else 0)

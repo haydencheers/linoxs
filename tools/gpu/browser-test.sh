@@ -14,18 +14,18 @@ root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root" || exit 1
 export LINOXS_HOME=${LINOXS_HOME:-$root/build/m6/store2}
 X=$root/build/host/linoxs; fails=0
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-browser.XXXXXX")
-trap '"$X" stop gpu >/dev/null 2>&1; rm -r "$tmp"' EXIT
+trap '"$X" env stop gpu >/dev/null 2>&1; rm -r "$tmp"' EXIT
 check() { # NAME GOT WANT (a pattern)
 	# shellcheck disable=SC2053
 	if [[ $2 == $3 ]]; then echo "PASS  $1"; else
 		echo "FAIL  $1"; echo "  got:  $2"; echo "  want: $3"; fails=$((fails + 1)); fi
 }
-E() { tools/lib/timeout.pl 120 "$X" exec -u root gpu "$@" </dev/null; }
+E() { tools/lib/timeout.pl 120 "$X" env exec -u root gpu "$@" </dev/null; }
 
 [ -e "$LINOXS_HOME/envs/gpu" ] || "$X" environment new gpu debian:13 </dev/null || exit 1
-"$X" start gpu </dev/null >/dev/null 2>&1
+"$X" env start gpu </dev/null >/dev/null 2>&1
 E sh -c 'command -v chromium && command -v firefox-esr && command -v python3 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y mesa-vulkan-drivers chromium firefox-esr python3; }' >"$tmp/apt" 2>&1 || { tail -3 "$tmp/apt"; echo "FAIL  cannot install the browsers"; exit 1; }
-"$X" exec -i -u root gpu sh -c 'cat > /tmp/browser.py' < tools/gpu/browser.py
+"$X" env exec -i -u root gpu sh -c 'cat > /tmp/browser.py' < tools/gpu/browser.py
 
 # CPU seconds of the machine, its linoxs-gpu processes and the windows' program,
 # a line for each process; used FILE: how much more now than in FILE. By process,
@@ -42,7 +42,7 @@ run() {
 	local n=$1 what=$2 port=$((9300 + RANDOM % 600)) gui w s t; shift 2
 	mkfifo "$tmp/$n.fifo"
 	case $n in
-	fox*) port=firefox; "$X" exec gpu mkdir -m 777 "/tmp/b.$n" </dev/null
+	fox*) port=firefox; "$X" env exec gpu mkdir -m 777 "/tmp/b.$n" </dev/null
 		set -- "$@" gpu firefox-esr --marionette -remote-allow-system-access --no-remote --profile "/tmp/b.$n" about:blank;;
 	*) set -- gpu chromium --no-first-run --user-data-dir="/tmp/b.$n" --window-size=1100,900 --remote-debugging-port=$port "$@" about:blank;;
 	esac
@@ -50,7 +50,7 @@ run() {
 	exec 8<>"$tmp/$n.fifo"
 	vm=$(pgrep -f "linoxs-vm .*$(cd "$LINOXS_HOME" && pwd -P)/envs/gpu/" | head -1)
 	mkfifo "$tmp/$n.said"
-	tools/lib/timeout.pl 80 "$X" exec gpu python3 /tmp/browser.py $port "$what" </dev/null >"$tmp/$n.json" 2>"$tmp/$n.said" &
+	tools/lib/timeout.pl 80 "$X" env exec gpu python3 /tmp/browser.py $port "$what" </dev/null >"$tmp/$n.json" 2>"$tmp/$n.said" &
 	while read -r w s; do
 		case "$w $s" in
 		@*begin) spent >"$tmp/spent"; t=$(perl -MTime::HiRes=time -e 'print time'); sleep 2; tell shot 0 "$tmp/$n.${w#@}.png";;

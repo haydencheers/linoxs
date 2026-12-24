@@ -26,7 +26,7 @@ def linoxs(*a, env=None):
 
 
 def inspect(name):
-    r = linoxs('inspect', name)
+    r = linoxs(*(['env'] if name == 'r-env' else []), 'inspect', name)
     return json.loads(r.stdout)[0] if r.returncode == 0 else {}
 
 
@@ -46,7 +46,7 @@ def running(name):
 def main():
     for n in ('r-fail', 'r-ok', 'r-always', 'r-unless', 'r-later'):
         linoxs('rm', '-f', n)
-    linoxs('rm', '-f', 'r-env')
+    linoxs('env', 'rm', '-f', 'r-env')
 
     r = linoxs('run', '-d', '--rm', '--restart', 'always', 'alpine:3.21', 'true')
     check('--restart with --rm is refused', r.returncode != 0 and 'Conflicting' in r.stderr, r.stderr)
@@ -121,8 +121,8 @@ def main():
     shutil.rmtree(agents)
 
     # An environment: kept running; again if its machine goes by itself
-    r = linoxs('create', 'r-env', '--image', 'alpine:3.21', '--restart', 'always')
-    linoxs('start', 'r-env')
+    r = linoxs('env', 'new', 'r-env', '--image', 'alpine:3.21', '--restart', 'always')
+    linoxs('env', 'start', 'r-env')
     pids = subprocess.run(['pgrep', '-f', 'envs/r-env/disk.ext4'], capture_output=True, text=True).stdout.split()
     vm = [p for p in pids if 'linoxs-vm' in subprocess.run(['ps', '-o', 'comm=', '-p', p], capture_output=True, text=True).stdout]
     if vm:
@@ -131,7 +131,7 @@ def main():
     ok = wait_for(lambda: 'running' in [l for l in linoxs('ls').stdout.splitlines() if l.startswith('r-env ')][0], 15)
     check("an environment whose machine went is started again", bool(vm) and ok and inspect('r-env').get('RestartCount', 1) >= 1,
           (vm, linoxs('ls').stdout))
-    linoxs('stop', 'r-env')
+    linoxs('env', 'stop', 'r-env')
     time.sleep(3)
     check('an environment stopped by hand stays stopped', 'stopped' in
           [l for l in linoxs('ls').stdout.splitlines() if l.startswith('r-env ')][0])

@@ -12,7 +12,7 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def one(_):
-    p = subprocess.Popen([linoxs, 'run', env, 'sleep', '60'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    p = subprocess.Popen([linoxs, 'env', 'run', env, 'sleep', '60'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     ms = random.uniform(4, 60)
     time.sleep(ms / 1000)

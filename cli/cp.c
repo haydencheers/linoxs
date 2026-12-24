@@ -445,8 +445,8 @@ int container_share(int argc, char **argv)
 		 f.type == S_GRANT && f.arg == 1;
 	close(s);
 	if (!ok)
-		fail("%s: cannot share it with %s (an older linoxs started it? linoxs stop %s, then try again)",
-		     dir, name, name);
+		fail("%s: cannot share it with %s (an older linoxs started it? stop it, then try again)",
+		     dir, name);
 	char *v[] = { "share", dir, ro ? "ro" : "rw" };
 	return own_run(name, 3, v, 0, 0);
 }

@@ -7,6 +7,7 @@
 Uses nginx:alpine, redis:8-alpine, alpine:3.21 and moby/buildkit (docker.io),
 the machine compose-lxtest, and port 18181. Everything is removed at the end.
 """
+import json
 import os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -41,7 +42,9 @@ def get(seconds=20):
 
 
 def machines():
-    return [l.split()[0] for l in subprocess.run([LINOXS, 'ls'], capture_output=True, text=True).stdout.splitlines()[1:]]
+    # the JSON: plain ls leaves Compose's machines out (decision 0028)
+    out = subprocess.run([LINOXS, 'ls', '--format', 'json'], capture_output=True, text=True).stdout
+    return [e['Name'] for e in json.loads(out)]
 
 
 FILE = '''
@@ -249,7 +252,7 @@ services:
     r = compose('up', '-d')
     time.sleep(2)
     t = time.time()
-    st = subprocess.run([LINOXS, 'stop', 'compose-lxtest'], capture_output=True, text=True, timeout=120)
+    st = subprocess.run([LINOXS, 'env', 'stop', 'compose-lxtest'], capture_output=True, text=True, timeout=120)
     took = time.time() - t
     log = compose('logs').stdout
     ps = compose('ps').stdout

@@ -42,11 +42,11 @@ sleep 600
 SH
 (cd "$t" && L compose -p $p up -d >"$t/up" 2>&1) &
 (
-	L environment new $e alpine:3.21; L start $e
-	L cp "$t/big.sh" $e:/big.sh
-	L exec -d $e sh /big.sh child
-	L exec -d $e sleep 601; L exec -d $e sleep 601
-	L exec -d $e tail -f /dev/null
+	L environment new $e alpine:3.21; L env start $e
+	L env cp "$t/big.sh" $e:/big.sh
+	L env exec -d $e sh /big.sh child
+	L env exec -d $e sleep 601; L env exec -d $e sleep 601
+	L env exec -d $e tail -f /dev/null
 ) >"$t/env" 2>&1 &
 L run -d --name $c alpine:3.21 sleep 602 >"$t/con" 2>&1 &
 wait
@@ -73,12 +73,12 @@ tail | tail -f /dev/null | running |  | SIZE"
 check "a container: its program" "$(L ps --in $c --format '{{.Names}} {{.Command}}')" "sleep sleep 602"
 L exec $c rm /bin/busybox
 check "it needs no shell or tools there" "$(L ps -q --in $c)" sleep
-L stop $e >/dev/null 2>&1
+L env stop $e >/dev/null 2>&1
 check "one that is stopped is not started" "$(L ps --in $e 2>&1; L ls | awk -v n=$e '$1==n{print $3}')" "linoxs: $e is not running
 stopped"
 [ $bad = 0 ] || tail -5 "$t/up" "$t/env" "$t/con"
 (cd "$t" && L compose -p $p down -v) >/dev/null 2>&1 &
-L rm $e >/dev/null 2>&1 &
+L env rm $e >/dev/null 2>&1 &
 L rm -f $c >/dev/null 2>&1 &
 wait
 rm -rf "$t"

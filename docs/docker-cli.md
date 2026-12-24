@@ -27,9 +27,9 @@ A row covers all options of its command, unless a section below lists them.
 
 | docker | linoxs | Notes |
 |---|---|---|
-| `run` | differs | Below. With `--name`, `--detach` or `--cidfile` as docker's; otherwise nothing is kept after the program ends, as with `--rm`. The first word may also be an environment's name |
+| `run` | differs | Below. With `--name`, `--detach` or `--cidfile` as docker's; otherwise nothing is kept after the program ends, as with `--rm`. An environment is `linoxs env run`, not `run` |
 | `create` | same | Makes a container, as docker's does. A named, lasting environment is `linoxs environment new NAME IMAGE` instead (decision 0028) |
-| `start` | same | Below. An environment without a main program waits for `run` and `shell` |
+| `start` | same | Below. Containers only; an environment is `linoxs env start` |
 | `stop` | same | Below. The main program is not process 1, so without a handler of its own SIGTERM ends it at once |
 | `rm` | same | Below. Environments too, if named |
 | `ps` | same | Below. Containers only; `linoxs ls` lists environments too |
@@ -37,7 +37,7 @@ A row covers all options of its command, unless a section below lists them.
 | `attach` | differs | Below. One terminal at a time |
 | `logs` | same | Below |
 | `inspect` | same | Below. Fields without a meaning here are missing, so that asking for one is an error |
-| `cp` | same | Below. Also if it is stopped; environments too |
+| `cp` | same | Below. Also if it is stopped; an environment is `linoxs env cp` |
 | `kill` | same | Containers only |
 | `wait` | same | |
 | `restart` | same | |
@@ -45,7 +45,7 @@ A row covers all options of its command, unless a section below lists them.
 | `top` | differs | As `ps -ef`, without `ps` in the image; other options of `ps`: `linoxs exec NAME ps` |
 | `port` | same | |
 | `rename` | differs | Only while it is stopped |
-| `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. Environments too. Also `-v` and `--volume-rm GUEST`, linoxs's own: shared folders, files and volumes added or taken away; and `--mac-files`/`--no-mac-files` for environments; and `--size`, a larger disk for one that is stopped |
+| `update` | differs | Below. Counts from the next start: a machine's memory and CPUs are set when it starts. At least 64 MB. An environment is `linoxs env update`. Also `-v` and `--volume-rm GUEST`, linoxs's own: shared folders, files and volumes added or taken away; and `--mac-files`/`--no-mac-files` for environments; and `--size`, a larger disk for one that is stopped |
 | `export` | same | Environments too. `/etc/hosts` and `/etc/resolv.conf` have what linoxs wrote there; docker's are empty. What is stopped is started for it without its program, as for `cp` |
 | `diff` | same | Sorted by path; docker's are in the order its disk lists them. A container has a disk of its own here, not a layer: it is compared with the image's layers, so it takes a few seconds. A changed file is one of another size, time, mode or owner, as docker's layer would have it. Environments too, if made from an image |
 | `pause`, `unpause` | same | The whole machine is held, and takes no CPU. `stop` and SIGKILL let it go on first, as docker's do. Environments too |

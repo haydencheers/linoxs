@@ -17,7 +17,7 @@ S() { tools/lib/timeout.pl 60 ssh -F "$tmp/home/.ssh/config" "$@"; }	# as an edi
 end() {
 	for e in $A $D; do
 		[ -d "$LINOXS_HOME/envs/$e" ] || continue
-		L stop "$e"; L rm "$e"
+		L env stop "$e"; L env rm "$e"
 	done >/dev/null 2>&1
 	rm -r "$tmp"
 }

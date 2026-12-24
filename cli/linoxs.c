@@ -48,7 +48,7 @@ static const char *usage_text =
 	"                                with --init systemd, services run in it too;\n"
 	"                                with --mac-files, your home folder and drives.\n"
 	"                                linoxs env ... is the home for all of the below\n"
-	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
+	"       linoxs env run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
 	"       linoxs shell NAME        a shell in it\n"
 	"       linoxs up [--yes] [PROGRAM...]    the environment that the file linoxs.conf\n"
 	"                                of this project describes: make it, then a shell\n"
@@ -64,9 +64,9 @@ static const char *usage_text =
 	"                                in one window: linoxs desktop [-e VAR=VALUE] NAME\n"
 	"                                opens it\n"
 	"       linoxs ls                list them\n"
-	"       linoxs start NAME        keep it running until linoxs stop\n"
-	"       linoxs stop NAME...      end its programs and shut it down\n"
-	"       linoxs rm [-f] NAME...   delete it and everything in it\n"
+	"       linoxs env start NAME    keep it running until linoxs env stop\n"
+	"       linoxs env stop NAME...  end its programs and shut it down\n"
+	"       linoxs env rm [-f] NAME...    delete it and everything in it\n"
 	"       linoxs copy NAME NEWNAME      the same again under another name\n"
 	"       linoxs backup NAME FILE       save it in a .tar.gz file (- for\n"
 	"                                     standard output)\n"
@@ -86,7 +86,7 @@ static const char *usage_text =
 	"                                it stops (one that runs)\n"
 	"       linoxs inspect [-f FORMAT] NAME...    all about it; images and volumes too\n"
 	"       linoxs start, stop, restart, kill, wait, attach, port, rename, rm, top,\n"
-	"              pause, unpause, stats        (linoxs stats shows all that run)\n"
+	"              pause, unpause, stats        (linoxs stats: those that run)\n"
 	"       linoxs update [-m SIZE] [--cpus N] [--restart POLICY] [--[no-]mac-files] NAME...\n"
 	"       linoxs update --size SIZE NAME    a larger disk, for one that is stopped\n"
 	"       linoxs autostart on|off  start those with --restart always or\n"
@@ -726,6 +726,24 @@ void usage(void)
 	fputs(usage_text, stdout);
 }
 
+/* linoxs env run: a program in an environment */
+int env_run_cmd(int argc, char **argv)
+{
+	struct opts o = { 0 };
+	int i = parse(&o, argc, argv);
+
+	if (i >= argc)
+		fail("usage: linoxs env run [OPTIONS] NAME [PROGRAM [ARGS...]]");
+	const char *w = argv[i];
+	if (o.name || o.detach || o.cidfile || o.health.n || o.size || o.image || o.root || o.disk)
+		fail("--name, -d, --cidfile, --size, --image and health checks are not for env run");
+	if (env_exists(w) && is_container(w))
+		fail("%s is a container: linoxs exec %s PROGRAM", w, w);
+	if (!env_exists(w))
+		fail("no such environment: %s (see linoxs env ls)", w);
+	return env_run(w, &o, i, argv, argc - i - 1, argv + i + 1);
+}
+
 static int run(int argc, char **argv)
 {
 	struct opts o = { 0 };
@@ -736,15 +754,9 @@ static int run(int argc, char **argv)
 	/* After "--" it is a PROGRAM */
 	if (i < argc && !(i && !strcmp(argv[i - 1], "--"))) {
 		const char *w = argv[i];
-		int kept = o.name || o.detach || o.cidfile;
-		if (!o.root && !o.image && !o.disk && !strchr(w, '/') && env_exists(w) && !is_container(w)) {
-			if (kept)
-				fail("%s is an environment here; for the image of that name, write %s:latest",
-				     w, w);
-			if (o.health.n)
-				fail("health checks are for containers, and %s is an environment", w);
-			return env_run(w, &o, i, argv, argc - i - 1, argv + i + 1);
-		}
+		if (!o.root && !o.image && !o.disk && !strchr(w, '/') && env_exists(w) && !is_container(w))
+			fail("%s is an environment: linoxs env run %s [PROGRAM...]; for the image of "
+			     "that name, write %s:latest", w, w, w);
 		if (names_image(&o, w)) {
 			o.image = w;
 			i++;

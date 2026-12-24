@@ -402,23 +402,23 @@ entry() {	# KIND NAME
 }
 
 put_entry() {	# NAME KIND
-	entry "$2" "$1" | "$X" run -u root -i "$1" sh -c 'cat >/usr/share/applications/linoxs-desktop.desktop'
+	entry "$2" "$1" | "$X" env run -u root -i "$1" sh -c 'cat >/usr/share/applications/linoxs-desktop.desktop'
 }
 
 install_into() {	# NAME KIND
 	echo "linoxs: installing $2 in $1; this takes a few minutes" >&2
-	"$X" run -u root "$1" sh -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+	"$X" env run -u root "$1" sh -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
 		$(packages "$2" | tr '\n\t' '  ') >/tmp/linoxs-desktop.log 2>&1 || { tail -20 /tmp/linoxs-desktop.log; exit 1; }" \
 		</dev/null || fail "installing $2 failed"
-	session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop'
-	plasma_inner | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner'
-	clipboard | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard'
-	gnome_session | "$X" run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session'
-	no_lock | "$X" run -u root -i "$1" sh
-	echo "$2" | "$X" run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
+	session | "$X" env run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop'
+	plasma_inner | "$X" env run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner'
+	clipboard | "$X" env run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard'
+	gnome_session | "$X" env run -u root -i "$1" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session'
+	no_lock | "$X" env run -u root -i "$1" sh
+	echo "$2" | "$X" env run -u root -i "$1" sh -c 'cat >/etc/linoxs-desktop'
 	echo "$2" >"$HOME_STORE/envs/$1/desktop"
 	put_entry "$1" "$2" && : >"$HOME_STORE/envs/$1/desktop-v7"
-	if [ "$2" = gnome ]; then "$X" stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
+	if [ "$2" = gnome ]; then "$X" env stop "$1" >/dev/null 2>&1 || true; fi	# its systemd, from the next start
 	echo "linoxs: ready: linoxs desktop $1" >&2
 }
 
@@ -429,15 +429,15 @@ up_to_date() {	# NAME
 	[ ! -f "$HOME_STORE/envs/$name/desktop-v7" ] || return 0
 	kind=$(cat "$HOME_STORE/envs/$name/desktop")
 	echo "linoxs: bringing $name's desktop up to date" >&2
-	"$X" run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } &&
+	"$X" env run -u root "$name" sh -c "command -v wl-copy >/dev/null && { [ $kind != gnome ] || command -v xclip >/dev/null; } &&
 		ls /usr/share/vulkan/icd.d/virtio_icd*.json >/dev/null 2>&1 ||
 		{ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wl-clipboard xclip mesa-vulkan-drivers >/dev/null 2>&1; }" </dev/null || true
 	# Only if all of it went in is it done: otherwise again the next time
-	session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' &&
-	clipboard | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' &&
-	gnome_session | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
-	plasma_inner | "$X" run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
-	no_lock | "$X" run -u root -i "$name" sh &&
+	session | "$X" env run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-desktop; chmod 755 /usr/local/bin/linoxs-desktop' &&
+	clipboard | "$X" env run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-clipboard; chmod 755 /usr/local/bin/linoxs-clipboard' &&
+	gnome_session | "$X" env run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-gnome-session; chmod 755 /usr/local/bin/linoxs-gnome-session' &&
+	plasma_inner | "$X" env run -u root -i "$name" sh -c 'cat >/usr/local/bin/linoxs-plasma-inner; chmod 755 /usr/local/bin/linoxs-plasma-inner' &&
+	no_lock | "$X" env run -u root -i "$name" sh &&
 	put_entry "$name" "$kind" && : >"$HOME_STORE/envs/$name/desktop-v7"
 }
 
@@ -452,7 +452,7 @@ new)
 	# The Mac's home folder and drives, at their own paths (decision 0024);
 	# a --no-mac-files among the options comes later, and counts
 	# shellcheck disable=SC2086
-	"$X" create "$name" --image debian:13 $init --mac-files "$@" || exit 1
+	"$X" env new "$name" debian:13 $init --mac-files "$@" || exit 1
 	install_into "$name" "$kind" ;;
 add)
 	[ $# = 3 ] || usage

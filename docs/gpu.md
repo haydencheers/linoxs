@@ -201,7 +201,7 @@ After linoxs-gpu's device has ended, `dmesg` has a warning from
 `drm_mm_takedown`: the kernel's driver had buffers left as its device went. It
 is a small leak in that machine and has no other effect that we saw.
 
-- `linoxs exec -u root NAME dmesg`: the kernel's side.
+- `linoxs env exec -u root NAME dmesg`: the kernel's side.
 - The environment's `log` file: linoxs-gpu's messages.
 - `vulkaninfo --summary` in the environment should name "Virtio-GPU Venus
   (Apple ...)".

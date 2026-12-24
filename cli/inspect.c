@@ -345,7 +345,9 @@ static struct js *or_unset(struct js *x)
 
 static struct js *container(const char *w)
 {
-	const char *name = find_con(w);
+	const char *name = find_any(w);
+	if (name && env_words == is_container(name))
+		name = NULL;	/* the other kind's (decision 0028) */
 	struct opts o = { 0 };
 	long long created = 0;
 	char id[65] = "";
@@ -594,6 +596,9 @@ int inspect(int argc, char **argv)
 	fflush(stdout);
 	for (int i = 0; i < missing.n; i++) {
 		fprintf(stderr, "linoxs: no such %s: %s\n", type ? type : "container, image or volume", missing.v[i]);
+		if (!env_words && env_exists(missing.v[i]) && !is_container(missing.v[i]))
+			fprintf(stderr, "linoxs: %s is an environment: linoxs env inspect %s\n",
+				missing.v[i], missing.v[i]);
 		status = 1;
 	}
 	return status;

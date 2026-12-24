@@ -14,7 +14,7 @@ X=${LINOXS:-$root/build/host/linoxs}; P=vt$$; fails=0
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-vol.XXXXXX")
 L() { tools/lib/timeout.pl 120 "$X" "$@" </dev/null; }
 end() {
-	"$X" stop $P-db >/dev/null 2>&1; "$X" rm $P-db >/dev/null 2>&1
+	"$X" env stop $P-db >/dev/null 2>&1; "$X" env rm $P-db >/dev/null 2>&1
 	for v in $("$X" volume ls -q | grep "^$P-"); do "$X" volume rm "$v" >/dev/null; done
 	rm -r "$tmp"
 }
@@ -99,7 +99,7 @@ has "NAME is a volume, and says so" "$(cd "$tmp" && "$X" run -v $P-dir:/x $D ls 
 
 # PostgreSQL: the data outlives the environment
 db() { # start it, and wait until it answers
-	"$X" run $P-db </dev/null >"$tmp/db" 2>&1 & bg=$!
+	"$X" env run $P-db </dev/null >"$tmp/db" 2>&1 & bg=$!
 	for i in $(seq 300); do
 		sql 'select 1' >/dev/null 2>&1 && return
 		kill -0 $bg 2>/dev/null || break; sleep .2
@@ -107,17 +107,17 @@ db() { # start it, and wait until it answers
 	echo "FAIL  PostgreSQL does not start"; tail -5 "$tmp/db"; fails=$((fails + 1))
 }
 # over TCP: the server that sets up a new database does not listen there
-sql() { L run $P-db psql -h 127.0.0.1 -U postgres -Atc "$1"; }
+sql() { L env run $P-db psql -h 127.0.0.1 -U postgres -Atc "$1"; }
 make() { L environment new $P-db postgres:17 -m 1G -e POSTGRES_PASSWORD=x -e POSTGRES_HOST_AUTH_METHOD=trust -v $P-pg:/var/lib/postgresql/data >/dev/null 2>&1; }
 make; db; sql 'create table t(n int); insert into t select generate_series(1,50000)' >/dev/null
 has "volume rm names the environment that has it" "$(L volume rm $P-pg 2>&1)" "belongs to the environment $P-db"
-L stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null
+L env stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null
 clean "PostgreSQL stopped" $P-pg
-L rm $P-db 2>/dev/null
+L env rm $P-db 2>/dev/null
 make; db; check "PostgreSQL's data is there in a new environment" "$(sql 'select count(*), sum(n) from t')" "50000|1250025000"
 kill_vm $P-pg; wait $bg 2>/dev/null
 db; check "and after its VM was killed" "$(sql 'select count(*) from t')" "50000"
-L stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null; L rm $P-db 2>/dev/null
+L env stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null; L env rm $P-db 2>/dev/null
 check "volume rm" "$(L volume rm $P-pg)" "$P-pg"
 check "and it is gone" "$("$X" volume ls -q | grep -c "^$P-pg$")$(ls -d "$LINOXS_HOME/volumes/$P-pg" 2>/dev/null)" "0"
 
@@ -129,12 +129,12 @@ check "the Mac's own owner and contents stay" "$(stat -f %u "$tmp/own/ro") $(cat
 # shared folders and files added and taken away after it was made
 mkdir -p "$tmp/later"; echo later >"$tmp/later/a"; echo one >"$tmp/onefile"
 L environment new vupd alpine:3 >/dev/null 2>&1
-L update -v "$tmp/later:/later:ro" -v "$tmp/onefile:/etc/one" vupd >/dev/null
-check "update -v: a folder and a file from the next start" "$(L run vupd sh -c 'cat /later/a /etc/one; touch /later/b 2>/dev/null || echo ro')" "later
+L env update -v "$tmp/later:/later:ro" -v "$tmp/onefile:/etc/one" vupd >/dev/null
+check "update -v: a folder and a file from the next start" "$(L env run vupd sh -c 'cat /later/a /etc/one; touch /later/b 2>/dev/null || echo ro')" "later
 one
 ro"
-L update --volume-rm /later vupd >/dev/null
-check "update --volume-rm" "$(L run vupd sh -c 'ls /later | wc -l; cat /etc/one')" "0
+L env update --volume-rm /later vupd >/dev/null
+check "update --volume-rm" "$(L env run vupd sh -c 'ls /later | wc -l; cat /etc/one')" "0
 one"
-L rm -f vupd >/dev/null 2>&1
+L env rm -f vupd >/dev/null 2>&1
 [ $fails = 0 ] && echo PASS || { echo FAIL; exit 1; }

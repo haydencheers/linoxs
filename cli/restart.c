@@ -168,7 +168,10 @@ void restart_after(const char *name, int container, int status, long long ran, i
 		_exit(0);
 	setenv("LINOXS_RESTARTING", "1", 1);
 	char *self = xasprintf("%s/linoxs", exe_dir());
-	execl(self, "linoxs", "start", name, (char *)NULL);
+	if (is_container(name))
+		execl(self, "linoxs", "start", name, (char *)NULL);
+	else
+		execl(self, "linoxs", "env", "start", name, (char *)NULL);
 	_exit(127);
 }
 
@@ -227,7 +230,10 @@ static int autostart_run(void)
 		if (!pid) {
 			setenv("LINOXS_RESTARTING", "1", 1);
 			char *self = xasprintf("%s/linoxs", exe_dir());
-			execl(self, "linoxs", "start", n, (char *)NULL);
+			if (is_container(n))
+				execl(self, "linoxs", "start", n, (char *)NULL);
+			else
+				execl(self, "linoxs", "env", "start", n, (char *)NULL);
 			_exit(127);
 		}
 		int st = 0;

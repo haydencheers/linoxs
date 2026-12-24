@@ -13,7 +13,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root" || exit 1
 export LINOXS_HOME=${LINOXS_HOME:-$root/build/m6/store2} LINOXS_WINDOW_TEST=/dev/null
 X=$root/build/host/linoxs; fails=0
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/linoxs-gpu.XXXXXX")
-trap '"$X" stop gpu >/dev/null 2>&1; rm -r "$tmp"' EXIT
+trap '"$X" env stop gpu >/dev/null 2>&1; rm -r "$tmp"' EXIT
 G() { local o=(); while [ "${1:0:1}" = - ]; do o+=("$1" "$2"); shift 2; done; tools/lib/timeout.pl 120 "$X" gui -u root ${o[@]+"${o[@]}"} gpu "$@" </dev/null 2>&1; }
 check() { # NAME GOT WANT (a pattern)
 	# shellcheck disable=SC2053
@@ -22,8 +22,8 @@ check() { # NAME GOT WANT (a pattern)
 }
 
 [ -e "$LINOXS_HOME/envs/gpu" ] || "$X" environment new gpu debian:13 </dev/null || exit 1
-"$X" start gpu </dev/null >/dev/null 2>&1
-tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c rows.c in-linux.sh | "$X" exec -i gpu sh -c '
+"$X" env start gpu </dev/null >/dev/null 2>&1
+tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c rows.c in-linux.sh | "$X" env exec -i gpu sh -c '
 	mkdir -p /opt/draw && cd /opt/draw && tar xf - || exit 1
 	{ command -v glslangValidator && command -v gcc && command -v vkcube && command -v es2gears_wayland && ls /usr/include/GLES3/gl3.h; } >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
 		gcc libc6-dev libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-tools mesa-utils libgles-dev libegl-dev; } >/dev/null 2>&1
@@ -32,13 +32,13 @@ tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c rows.
 
 # Over SSH and with run, in a machine that has shown no window yet
 for how in ssh run; do
-	tools/lib/timeout.pl 60 "$X" stop gpu >/dev/null 2>&1
-	check "without a window first: $how" "$(tools/lib/timeout.pl 60 "$X" $how gpu sh -c 'vulkaninfo --summary 2>/dev/null | grep -m1 deviceName' </dev/null 2>&1 | tail -1)" "*Venus (Apple M*"
+	tools/lib/timeout.pl 60 "$X" env stop gpu >/dev/null 2>&1
+	check "without a window first: $how" "$(tools/lib/timeout.pl 60 "$X" ${how/#run/env run} gpu sh -c 'vulkaninfo --summary 2>/dev/null | grep -m1 deviceName' </dev/null 2>&1 | tail -1)" "*Venus (Apple M*"
 done
-tools/lib/timeout.pl 60 "$X" stop gpu >/dev/null 2>&1; "$X" start gpu </dev/null >/dev/null 2>&1
+tools/lib/timeout.pl 60 "$X" env stop gpu >/dev/null 2>&1; "$X" env start gpu </dev/null >/dev/null 2>&1
 check "a Linux program names the Mac's GPU" "$(G /opt/draw/in-linux.sh name)" "*Venus (Apple M*"
 out=$(G /opt/draw/in-linux.sh scenes); check "four scenes are drawn" "$(grep -c 'ms a frame' <<<"$out")" 8
-"$X" exec gpu sh -c 'cd /opt/draw && tar cf - ?-*.ppm' </dev/null | tar xf - -C "$tmp"
+"$X" env exec gpu sh -c 'cd /opt/draw && tar cf - ?-*.ppm' </dev/null | tar xf - -C "$tmp"
 check "as the CPU draws them" "$(python3 -I - "$tmp" <<'P'
 import sys
 for s in 'read', 'shade', 'tris', 'calls':
@@ -102,6 +102,6 @@ check "the rows of pictures that programs hand on" "$(G /opt/draw/rows | tail -1
 check "OpenGL on the CPU otherwise" "$(G /opt/draw/in-linux.sh gl | grep -c llvmpipe)" 1
 check "a forbidden system call says where it was (Chromium's sandbox)" "$(G /opt/draw/in-linux.sh trap)" "ok"
 d=$(under "$(vm)" device; under "$(vm)" renderer)
-"$X" stop gpu >/dev/null 2>&1; sleep 0.5
+"$X" env stop gpu >/dev/null 2>&1; sleep 0.5
 check "no linoxs-gpu is left" "$(wc -w <<<"$d" | tr -d ' ') $(for i in $d; do ps -o command= -p "$i"; done)" "[1-9] "
 [ $fails = 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }

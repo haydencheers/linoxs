@@ -62,21 +62,21 @@ sha256sum git | cut -c1-16; ./git --version''' % (JOBS, FLAGS)
 for n in NAMES:
     if not os.path.isdir(HOME + '/envs/' + n):
         o = {'soak-volume': ['-v', 'soak-work:/work'], 'soak-mac': ['-v', '/tmp:/unused']}.get(n, [])
-        r = linoxs('create', n, '--image', 'gcc:14', '--cpus', str(JOBS), '-m', '3g', *o)
+        r = linoxs('env', 'new', n, '--image', 'gcc:14', '--cpus', str(JOBS), '-m', '3g', *o)
         r.returncode and sys.exit(r.stderr)
-    r = linoxs('run', n, 'sh', '-c', SETUP, timeout=900)
+    r = linoxs('env', 'run', n, 'sh', '-c', SETUP, timeout=900)
     r.returncode and sys.exit(r.stderr[-2000:])
-    linoxs('stop', n)
+    linoxs('env', 'stop', n)
 
 
 def start(n):
-    return linoxs('start', *(['-v', MAC + ':/work'] if n == 'soak-mac' else []), n)
+    return linoxs('env', 'start', *(['-v', MAC + ':/work'] if n == 'soak-mac' else []), n)
 
 
 for n in NAMES:
     r = start(n)
     r.returncode and sys.exit(r.stderr)
-    r = linoxs('run', n, 'sh', '-c', 'mkdir -p /work; [ -e /work/git/Makefile ] || cp -r /src/git /work/')
+    r = linoxs('env', 'run', n, 'sh', '-c', 'mkdir -p /work; [ -e /work/git/Makefile ] || cp -r /src/git /work/')
     r.returncode and sys.exit(r.stderr)
 
 want, rounds, t0 = None, 0, time.time()
@@ -84,16 +84,16 @@ random.seed(1)
 while time.time() - t0 < MINUTES * 60:
     rounds += 1
     began = time.time()
-    run = {n: subprocess.Popen([X, 'run', n, 'sh', '-c', BUILD], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    run = {n: subprocess.Popen([X, 'env', 'run', n, 'sh', '-c', BUILD], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True) for n in NAMES}
     # each is held for a moment while it compiles
     for n in NAMES:
         time.sleep(random.uniform(0.5, 4))
         if run[n].poll() is not None:
             continue
-        r = linoxs('pause', n)
+        r = linoxs('env', 'pause', n)
         time.sleep(random.uniform(0.2, 3))
-        u = linoxs('unpause', n)
+        u = linoxs('env', 'unpause', n)
         if r.returncode or u.returncode:
             wrong('pause of %s: %s%s' % (n, r.stderr, u.stderr))
     killed = None
@@ -113,13 +113,13 @@ while time.time() - t0 < MINUTES * 60:
             if r.returncode:
                 wrong('%s: does not start after its VM was killed: %s' % (n, r.stderr))
                 continue
-            r = linoxs('run', n, 'sh', '-c', BUILD, timeout=1800)
+            r = linoxs('env', 'run', n, 'sh', '-c', BUILD, timeout=1800)
             out = (r.stdout + r.stderr).split('\n')
         got = out[0]
         want = want or got
         if got != want or not re.fullmatch('[0-9a-f]{16}', got):
             wrong('%s: built %s, want %s; %s' % (n, ' '.join(out)[:400], want, killed or ''))
-        e = linoxs('run', n, 'dmesg').stdout
+        e = linoxs('env', 'run', n, 'dmesg').stdout
         for l in e.splitlines():
             if re.search(r'EXT4-fs error|BUG|WARNING|Oops|hung task|I/O error|Out of memory', l):
                 wrong('%s: the kernel says: %s' % (n, l))
@@ -128,7 +128,7 @@ while time.time() - t0 < MINUTES * 60:
                            shell=True, capture_output=True, text=True).stdout.split()
     say('round %d: %d s%s; memory %s; %s machines; wired %.0f MB' % (
         rounds, time.time() - began, ', killed ' + killed if killed else '', ' '.join(l[-2] for l in ls), procs[0], float(procs[1])))
-linoxs('stop', *NAMES)
+linoxs('env', 'stop', *NAMES)
 say('%d rounds, %d builds, %d wrong' % (rounds, rounds * 3, bad))
 print('FAIL' if bad else 'PASS')
 sys.exit(bad > 0)

@@ -15,7 +15,7 @@ L() { "$T" 60 "$X" "$@"; }
 end() {
 	for e in $N $N-2 $N-named; do
 		[ -d "$LINOXS_HOME/envs/$e" ] || continue
-		L stop "$e"; L rm "$e"
+		L env stop "$e"; L env rm "$e"
 	done >/dev/null 2>&1
 	rm -r "$tmp"
 }

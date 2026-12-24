@@ -31,7 +31,7 @@ def linoxs(*a, **k):
 
 
 def sh(script):
-    r = linoxs('exec', NAME, 'sh', '-c', script)
+    r = linoxs('env', 'exec', NAME, 'sh', '-c', script)
     return (r.stdout + r.stderr).strip()
 
 
@@ -125,13 +125,13 @@ def setup():
     os.makedirs(SHARE, exist_ok=True)
     if NAME not in linoxs('ls').stdout.split():
         print('making the environment (once)', flush=True)
-        r = linoxs('create', NAME, '--image', 'debian:13', '--size', '16G', '-v', SHARE + ':/shared')
-        r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
+        r = linoxs('env', 'new', NAME, '--image', 'debian:13', '--size', '16G', '-v', SHARE + ':/shared')
+        r = r.returncode or linoxs('env', 'run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
                                    'install -y -qq --no-install-recommends thunar mousepad dbus adwaita-icon-theme '
                                    'librsvg2-common shared-mime-info fonts-dejavu-core && useradd -m -s /bin/bash -u %d user' % os.getuid()).returncode
         if r:
             sys.exit('cannot make the environment')
-    linoxs('start', NAME)
+    linoxs('env', 'start', NAME)
     sh('pkill -u user; rm -rf /home/user/demo /home/user/Dropped /home/user/.config /tmp/linoxs-gui.*; '
        'mkdir -p /home/user/demo/Documents /home/user/demo/Music; cd /home/user/demo; '
        'cp /usr/share/common-licenses/GPL-2 licence.txt; echo hi >notes.txt; chown -R user:user /home/user')
@@ -251,8 +251,8 @@ def main():
     m.close()
 
     # And when it starts the app: the program starts with the file, no empty window first
-    linoxs('stop', NAME)
-    linoxs('start', NAME)
+    linoxs('env', 'stop', NAME)
+    linoxs('env', 'start', NAME)
     l = Launched(app, other)
     a = l.until('docked')
     time.sleep(1)
@@ -262,7 +262,7 @@ def main():
     l.do('close 0')
     l.p.wait(15)
 
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     print('%d failed' % failed)
     return failed != 0
 

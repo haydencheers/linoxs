@@ -18,8 +18,8 @@ tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/linoxs-hostfs.XXXXXX")" && pwd -P)
 L() { "$root/tools/lib/timeout.pl" 180 "$X" "$@" </dev/null; }
 end() {
 	(cd "$tmp/$P" 2>/dev/null && L compose down -v >/dev/null 2>&1)
-	"$X" stop $P-env >/dev/null 2>&1; "$X" rm -f $P-env >/dev/null 2>&1
-	"$X" stop $P-mac >/dev/null 2>&1; "$X" rm -f $P-mac >/dev/null 2>&1
+	"$X" env stop $P-env >/dev/null 2>&1; "$X" env rm -f $P-env >/dev/null 2>&1
+	"$X" env stop $P-mac >/dev/null 2>&1; "$X" env rm -f $P-mac >/dev/null 2>&1
 	rm -rf "$tmp"
 }
 trap end EXIT
@@ -82,22 +82,22 @@ check "--root DIR: nothing else reached" "$(line other)" "rc=255"
 
 # ---- an environment: linoxs share while it runs ----
 L environment new $P-env alpine:3.21 >/dev/null 2>&1
-L start $P-env >/dev/null 2>&1
-got=$(L exec $P-env sh -c "$M; m before $tmp/share")
+L env start $P-env >/dev/null 2>&1
+got=$(L env exec $P-env sh -c "$M; m before $tmp/share")
 check "before linoxs share: refused" "$(line before)" "rc=255"
-L share $P-env "$tmp/share"; st=$?
-L share $P-env "$tmp/share" >/dev/null 2>&1; st="$st $?"
+L env share $P-env "$tmp/share"; st=$?
+L env share $P-env "$tmp/share" >/dev/null 2>&1; st="$st $?"
 check "linoxs share, twice" "$st" "0 0"
-got=$(L exec $P-env sh -c "echo \"a: \$(cat $tmp/share/a)\"; echo saved >$tmp/share/c.new && mv $tmp/share/c.new $tmp/share/c; $M; m out $tmp/outside")
+got=$(L env exec $P-env sh -c "echo \"a: \$(cat $tmp/share/a)\"; echo saved >$tmp/share/c.new && mv $tmp/share/c.new $tmp/share/c; $M; m out $tmp/outside")
 check "it is at the same path; a file saved by renaming is the Mac's" "$(line a) $(cat "$tmp/share/c")" "shared saved"
 check "what was not shared stays out" "$(line out)" "rc=255"
-L share --ro $P-env "$tmp/ro"; st=$?
-check "linoxs share --ro: read-only" "$st $(L exec $P-env sh -c "cat $tmp/ro/a; echo x 2>/dev/null >$tmp/ro/n && echo wrote || echo 'not written'")" "0 ro
+L env share --ro $P-env "$tmp/ro"; st=$?
+check "linoxs share --ro: read-only" "$st $(L env exec $P-env sh -c "cat $tmp/ro/a; echo x 2>/dev/null >$tmp/ro/n && echo wrote || echo 'not written'")" "0 ro
 not written"
-check "a file is refused: only folders" "$(L share $P-env "$tmp/share/a" 2>&1)" "linoxs: $tmp/share/a: not a folder"
-L stop $P-env >/dev/null 2>&1
-L start $P-env >/dev/null 2>&1
-got=$(L exec $P-env sh -c "echo \"ls: \$(ls $tmp/share 2>/dev/null)\"; $M; m after $tmp/share")
+check "a file is refused: only folders" "$(L env share $P-env "$tmp/share/a" 2>&1)" "linoxs: $tmp/share/a: not a folder"
+L env stop $P-env >/dev/null 2>&1
+L env start $P-env >/dev/null 2>&1
+got=$(L env exec $P-env sh -c "echo \"ls: \$(ls $tmp/share 2>/dev/null)\"; $M; m after $tmp/share")
 check "after a restart it is gone" "$(line ls) $(line after)" " rc=255"
 
 # ---- --mac-files: the home folder and drives at their own paths (decision 0024) ----
@@ -105,7 +105,7 @@ me=$(id -un); mac_home=$(cd ~ && pwd -P)
 L environment new $P-mac alpine:3.21 --mac-files >/dev/null 2>&1
 check "--mac-files is saved, and ls --format json says so" \
 	"$(L ls --format json | python3 -I -c 'import json,sys; print([e["MacFiles"] for e in json.load(sys.stdin) if e["Name"]==sys.argv[1]])' $P-mac)" "[True]"
-got=$(L run -u "$me" $P-mac sh -c "echo \"home: \$(ls -d $root)\"; echo \"link: \$(readlink ~/Mac)\"
+got=$(L env run -u "$me" $P-mac sh -c "echo \"home: \$(ls -d $root)\"; echo \"link: \$(readlink ~/Mac)\"
 	echo \"drives: \$(ls -A /Volumes | tr '\\n' '|')\"; echo \"volw: \$(touch /Volumes/x 2>/dev/null && echo wrote)\"")
 check "the home folder is at its own path" "$(line home)" "$root"
 check "~/Mac leads to it" "$(line link)" "$mac_home"
@@ -114,13 +114,13 @@ want=$(for v in /Volumes/*; do n=${v#/Volumes/}; [ -L "$v" ] && continue; [ -d "
 	mount | grep -q " on $v (.*nobrowse" && continue; printf '%s|' "$n"; done)
 check "/Volumes has the drives the Finder shows, no more" "$(line drives)" "$want"
 check "nothing is made in /Volumes itself" "$(line volw)" ""
-L stop $P-mac >/dev/null 2>&1
-L update --no-mac-files $P-mac >/dev/null 2>&1
-L start $P-mac >/dev/null 2>&1
-got=$(L exec $P-mac sh -c "$M; m home $mac_home; m drives /Volumes")
+L env stop $P-mac >/dev/null 2>&1
+L env update --no-mac-files $P-mac >/dev/null 2>&1
+L env start $P-mac >/dev/null 2>&1
+got=$(L env exec $P-mac sh -c "$M; m home $mac_home; m drives /Volumes")
 check "--no-mac-files: from the next start, neither is there, nor may be mounted" "$(line home) $(line drives)" "rc=255 rc=255"
 check "--mac-files is for environments" "$(L run --rm --mac-files alpine:3.21 true 2>&1 | head -c 34)" "linoxs: --mac-files is for environ"
-"$X" stop $P-mac >/dev/null 2>&1; "$X" rm -f $P-mac >/dev/null 2>&1
+"$X" env stop $P-mac >/dev/null 2>&1; "$X" env rm -f $P-mac >/dev/null 2>&1
 
 # ---- Compose: its machine has only the binds ----
 mkdir -p "$tmp/$P/data"; echo bound >"$tmp/$P/data/f"

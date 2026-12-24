@@ -45,22 +45,22 @@ check "a smaller one: says why not" "$(tools/lib/timeout.pl 60 $app --resize $r 
 # Memory and CPUs: what the menus do, and what Linux then has
 check "without a choice: 2 GB, as many CPUs as the Mac has fast ones" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; print(*[(e["MemorySize"]>>20, e["Cpus"]) for e in json.load(sys.stdin) if e["Name"]==sys.argv[1]])' $r)" "(2048, $(sysctl -n hw.perflevel0.logicalcpu))"
 check "3 GB and 2 CPUs chosen" "$(tools/lib/timeout.pl 60 $app --machine $r 3072 2)" "$r: 3 GB, 2 CPUs"
-got=$(tools/lib/timeout.pl 60 build/host/linoxs run $r sh -c 'nproc; awk "/MemTotal/{print (\$2 > 2700000 && \$2 <= 3145728) ? \"3 GB\" : \$2}" /proc/meminfo' </dev/null | xargs)
+got=$(tools/lib/timeout.pl 60 build/host/linoxs env run $r sh -c 'nproc; awk "/MemTotal/{print (\$2 > 2700000 && \$2 <= 3145728) ? \"3 GB\" : \$2}" /proc/meminfo' </dev/null | xargs)
 check "Linux has them at its next start" "$got" "2 3 GB"
-tools/lib/timeout.pl 60 build/host/linoxs stop $r >/dev/null 2>&1
-tools/lib/timeout.pl 60 build/host/linoxs rm $r >/dev/null 2>&1
+tools/lib/timeout.pl 60 build/host/linoxs env stop $r >/dev/null 2>&1
+tools/lib/timeout.pl 60 build/host/linoxs env rm $r >/dev/null 2>&1
 # The menu bar's menu (--menu prints it): two that run, at the top, with
 # Stop; Stop All, as more than one runs
 a=appm$$a b=appm$$b
 for e in $a $b; do tools/lib/timeout.pl 120 build/host/linoxs environment new $e alpine:3 >/dev/null 2>&1 &&
-	tools/lib/timeout.pl 120 build/host/linoxs start $e >/dev/null 2>&1; done
+	tools/lib/timeout.pl 120 build/host/linoxs env start $e >/dev/null 2>&1; done
 menu=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --menu)
 check "the menu: what runs first, with Terminal and Stop" \
 	"$(printf '%s\n' "$menu" | sed -n '1,/^# Stopped/p' | grep -E "^($a|$b) " | sed 's/ —.*: /: /' | sort | tr '\n' ' ')" \
 	"$a: Terminal, Stop $b: Terminal, Stop "
 check "the menu: Running at the top, Stop All and Open Linoxs below" \
 	"$(printf '%s\n' "$menu" | head -1) $(printf '%s\n' "$menu" | grep -c '^\[Stop All\]$') $(printf '%s\n' "$menu" | grep -c '^\[Open Linoxs\]$')" "# Running 1 1"
-for e in $a $b; do tools/lib/timeout.pl 120 build/host/linoxs stop $e >/dev/null 2>&1; tools/lib/timeout.pl 60 build/host/linoxs rm $e >/dev/null 2>&1; done
+for e in $a $b; do tools/lib/timeout.pl 120 build/host/linoxs env stop $e >/dev/null 2>&1; tools/lib/timeout.pl 60 build/host/linoxs env rm $e >/dev/null 2>&1; done
 menu=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --menu)
 check "the menu: once stopped and removed, not there" "$(printf '%s\n' "$menu" | grep -c "^appm$$")" 0
 rm -rf "$t"

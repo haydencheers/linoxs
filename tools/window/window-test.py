@@ -33,7 +33,7 @@ def linoxs(*a, **k):
 
 
 def sh(script):
-    r = linoxs('exec', NAME, 'sh', '-c', script)
+    r = linoxs('env', 'exec', NAME, 'sh', '-c', script)
     return (r.stdout + r.stderr).strip()
 
 
@@ -173,7 +173,7 @@ def apps():
     g.end()
 
     app = at + '/Thunar File Manager.app'
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     t = time.time()
     g = Launched(app)
     a = g.until('Thunar', 30)
@@ -194,16 +194,16 @@ def apps():
     check('an app of an older linoxs renews itself', 'Thunar' in a and info['LinoxsWindow'] == now and
           subprocess.run(['codesign', '-v', app], capture_output=True).returncode == 0, (a, g.said(), info['LinoxsWindow']))
 
-    linoxs('stop', NAME)
-    r = linoxs('rename', NAME, NAME + '-2')
+    linoxs('env', 'stop', NAME)
+    r = linoxs('env', 'rename', NAME, NAME + '-2')
     g = Launched(app.replace('/%s/' % NAME, '/%s-2/' % NAME))
     a = g.until('Thunar', 30)
     check("an app still works when its environment has another name", 'Thunar' in a, (a, g.said(), r.stderr))
     g.do('close 0')
     g.end()
-    linoxs('stop', NAME + '-2')
-    linoxs('rename', NAME + '-2', NAME)
-    linoxs('start', NAME)
+    linoxs('env', 'stop', NAME + '-2')
+    linoxs('env', 'rename', NAME + '-2', NAME)
+    linoxs('env', 'start', NAME)
 
     info['LinoxsProgram'] = ['no-such-program']
     plistlib.dump(info, open(plist, 'wb'))
@@ -225,7 +225,7 @@ def spotlight():
     ls = lambda name=NAME: sorted(os.listdir('%s/%s' % (top, name))) if os.path.isdir('%s/%s' % (top, name)) else []
     info = lambda app, name=NAME: plistlib.load(open('%s/%s/%s.app/Contents/Info.plist' % (top, name, app), 'rb'))
 
-    linoxs('rm', '-f', two)
+    linoxs('env', 'rm', '-f', two)
     linoxs('apps', '--rm', NAME)
     r = linoxs('apps', '-u', 'user', NAME)
     a = ls()
@@ -236,14 +236,14 @@ def spotlight():
         subprocess.run(['codesign', '-v', '%s/%s/%s' % (top, NAME, x)], capture_output=True).returncode == 0 for x in a) and
         os.path.getsize('%s/%s/Kate.app/Contents/Resources/icon.icns' % (top, NAME)) > 1000)
 
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     g = Launched('%s/%s/Mousepad.app' % (top, NAME))
     a = g.until('Mousepad', 30)
     check('one of them starts, with its environment stopped', 'Mousepad' in a, (a, g.said()))
     g.do('close 0')
     g.end()
 
-    linoxs('start', NAME)
+    linoxs('env', 'start', NAME)
     before = open('%s/%s/Mousepad.app/Contents/Info.plist' % (top, NAME), 'rb').read()
     g = Gui('mousepad', user='root')
     g.until('Mousepad')
@@ -254,20 +254,20 @@ def spotlight():
           before == open('%s/%s/Mousepad.app/Contents/Info.plist' % (top, NAME), 'rb').read(), a)
 
     entry = '/usr/share/applications/linoxs-test.desktop'
-    r = linoxs('run', NAME, 'sh', '-c', "printf '[Desktop Entry]\\nType=Application\\nName=Just/Installed\\nExec=foot -a x\\n' >" + entry)
+    r = linoxs('env', 'run', NAME, 'sh', '-c', "printf '[Desktop Entry]\\nType=Application\\nName=Just/Installed\\nExec=foot -a x\\n' >" + entry)
     check('a program that is installed gets its app', 'Just-Installed.app' in ls() and '1 new' in r.stderr, (r.stderr, ls()))
-    r = linoxs('run', NAME, 'true')
+    r = linoxs('env', 'run', NAME, 'true')
     check('nothing is done if nothing changed', r.stderr == '', r.stderr)
-    r = linoxs('run', NAME, 'rm', entry)
+    r = linoxs('env', 'run', NAME, 'rm', entry)
     check('and loses it when it is removed', 'Just-Installed.app' not in ls() and '1 gone' in r.stderr, (r.stderr, ls()))
 
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     linoxs('copy', NAME, two)
     r = linoxs('apps', '-u', 'user', two)
     a = ls(two)
     check("another environment's has its name added", 'Kate (%s).app' % two in a and 'Kate.app' in ls(), (r.stderr, a))
-    linoxs('stop', two)
-    r = linoxs('rename', two, NAME + '-3')
+    linoxs('env', 'stop', two)
+    r = linoxs('env', 'rename', two, NAME + '-3')
     a = ls(NAME + '-3')
     check('renaming it renames them', 'Kate (%s-3).app' % NAME in a and not ls(two), (r.stderr, a))
     g = Launched('%s/%s-3/Mousepad (%s-3).app' % (top, NAME, NAME))
@@ -278,8 +278,8 @@ def spotlight():
     keep = tmp + '/left.app'
     subprocess.run(['cp', '-cR', '%s/%s-3/Mousepad (%s-3).app' % (top, NAME, NAME), keep])
     open('%s/%s-3/mine.txt' % (top, NAME), 'w').close()
-    linoxs('stop', NAME + '-3')
-    linoxs('rm', '-f', NAME + '-3')
+    linoxs('env', 'stop', NAME + '-3')
+    linoxs('env', 'rm', '-f', NAME + '-3')
     check('removing it removes them, and nothing else', ls(NAME + '-3') == ['mine.txt'] and 'Kate.app' in ls(), ls(NAME + '-3'))
     g = Launched(keep)
     g.end()
@@ -289,13 +289,13 @@ def spotlight():
     r = linoxs('apps', '--rm', NAME)
     check('linoxs apps --rm removes them all', r.returncode == 0 and not os.path.exists(top), r.stderr)
     del os.environ['LINOXS_APPS']
-    linoxs('start', NAME)
+    linoxs('env', 'start', NAME)
 
 
 def x11():
     """Programs that know only X11, through Xwayland, which starts by itself"""
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Demo.java')) as f:
-        subprocess.run([LINOXS, 'exec', '-i', NAME, 'sh', '-c', 'mkdir -p /opt/x && cd /opt/x && cat >Demo.java.new && '
+        subprocess.run([LINOXS, 'env', 'exec', '-i', NAME, 'sh', '-c', 'mkdir -p /opt/x && cd /opt/x && cat >Demo.java.new && '
                         '{ cmp -s Demo.java Demo.java.new || { mv Demo.java.new Demo.java && javac Demo.java; }; }'], stdin=f)
 
     g = Gui('foot')
@@ -452,7 +452,7 @@ def desktop():
     env = sh("tr '\\0' '\\n' </proc/$(pgrep -u user -x mousepad)/environ | grep -E '^(XDG_|DBUS|BROWSER|WAYLAND|HOME)' | sed \"s/'//g; s/=\\(.*\\)/='\\1'/\" | tr '\\n' ' '")
 
     def user(cmd):
-        r = linoxs('exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; %s' % (env, cmd))
+        r = linoxs('env', 'exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; %s' % (env, cmd))
         return (r.stdout + r.stderr).strip()
     a = user('gio open https://example.org/a?b=c%20d; gio mime x-scheme-handler/https | head -1; xdg-open mailto:me@example.org')
     b = g.until('mailto', 5, 'opened')
@@ -471,7 +471,7 @@ def desktop():
              call + "Notify mousepad 0 '' Saved '' '[]' '{}' -- -1")
     b = g.do('notes')
     check('two notifications', b == '1 [Build] Done: 3 < 4: It took 5 s (default,,log,Show Log); 2 [] Saved:  ()', (a, b))
-    p = subprocess.Popen([LINOXS, 'exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; timeout 3 gdbus monitor --session --dest org.freedesktop.Notifications' % env],
+    p = subprocess.Popen([LINOXS, 'env', 'exec', '-u', 'user', NAME, 'sh', '-c', 'export %s; timeout 3 gdbus monitor --session --dest org.freedesktop.Notifications' % env],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     p.stdout.readline(), p.stdout.readline()
     g.do('note 1 log', 'note 2')
@@ -512,7 +512,7 @@ def shared():
     r = b.end()
     w = a.until('window.*; *window', 8)
     check('a second nautilus is the first one: it opens a window there, and ends', r == 0 and w.count('window') == 2, (r, w))
-    r = linoxs('run', '-u', 'user', NAME, 'systemd-run', '--user', '--wait', '-q', 'sh', '-c', 'echo $WAYLAND_DISPLAY >/tmp/wd')
+    r = linoxs('env', 'run', '-u', 'user', NAME, 'systemd-run', '--user', '--wait', '-q', 'sh', '-c', 'echo $WAYLAND_DISPLAY >/tmp/wd')
     check('what the user\'s systemd starts has the display too', sh('cat /tmp/wd').startswith('/tmp/linoxs-gui.'), (r.stderr, sh('cat /tmp/wd')))
     a.do('close 1', 'close 0')
     check('it ends with its windows', a.end() == 0, a.p.returncode)
@@ -522,13 +522,13 @@ def portals():
     """Where xdg-desktop-portal-gtk is installed"""
     if not sh('ls /usr/libexec/xdg-desktop-portal-gtk 2>/dev/null'):
         sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xdg-desktop-portal xdg-desktop-portal-gtk')
-        linoxs('stop', NAME)
-        linoxs('start', '--init', 'systemd', NAME)
+        linoxs('env', 'stop', NAME)
+        linoxs('env', 'start', '--init', 'systemd', NAME)
     g = Gui('mousepad')
     g.until('window')
 
     def portal(what):
-        r = linoxs('run', '-u', 'user', NAME, 'sh', '-c', 'gdbus call --session --dest org.freedesktop.portal.Desktop --object-path '
+        r = linoxs('env', 'run', '-u', 'user', NAME, 'sh', '-c', 'gdbus call --session --dest org.freedesktop.portal.Desktop --object-path '
                    '/org/freedesktop/portal/desktop --method org.freedesktop.portal.' + what)
         return r.stdout + r.stderr
     a = portal("OpenURI.OpenURI '' https://portal.example/x '{}'"), g.until('portal', 8, 'opened')
@@ -581,21 +581,21 @@ def setup():
     if SYSTEMD and NAME not in linoxs('ls').stdout.split():
         print('making the environment (once)', flush=True)
         r = linoxs('copy', 'windows', NAME)
-        r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
+        r = r.returncode or linoxs('env', 'run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
                                    'install -y -qq systemd-sysv dbus libpam-systemd dbus-user-session').returncode
-        linoxs('stop', NAME)
+        linoxs('env', 'stop', NAME)
         if r:
             sys.exit('cannot make the environment (it is a copy of "windows", which has to be there and stopped)')
     if NAME not in linoxs('ls').stdout.split():
         print('making the environment (once)', flush=True)
-        r = linoxs('create', NAME, '--image', 'debian:13', '--size', '20G')
-        r = r.returncode or linoxs('run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
+        r = linoxs('env', 'new', NAME, '--image', 'debian:13', '--size', '20G')
+        r = r.returncode or linoxs('env', 'run', NAME, 'sh', '-c', 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get '
                                    'install -y -qq --no-install-recommends thunar nautilus pcmanfm-qt qt6-wayland foot '
                                    'mousepad kate appmenu-gtk3-module wl-clipboard dbus adwaita-icon-theme librsvg2-common shared-mime-info gvfs '
                                    'fonts-dejavu-core wayland-utils && useradd -m -s /bin/bash user').returncode
         if r:
             sys.exit('cannot make the environment')
-    linoxs('start', *(['--init', 'systemd'] if SYSTEMD else []), NAME)
+    linoxs('env', 'start', *(['--init', 'systemd'] if SYSTEMD else []), NAME)
     if sh('command -v kate mousepad; ls /usr/lib/*/gtk-3.0/modules/libappmenu-gtk-module.so').count('/') < 8:	# made before the menus
         sh('apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends '
            'mousepad kate appmenu-gtk3-module')
@@ -616,7 +616,7 @@ def main():
         menus()
         desktop()
         portals()
-        linoxs('stop', NAME)
+        linoxs('env', 'stop', NAME)
         print('%d failed' % failed)
         return failed != 0
     icons = {}
@@ -654,7 +654,7 @@ def main():
     # A window's own icon (xdg-toplevel-icon-v1), with an app id nobody knows:
     # a name in the themes, then a picture (red, tools/window/icon-client.c)
     if not sh('ls /usr/local/bin/icon-client 2>/dev/null'):
-        linoxs('cp', os.path.dirname(os.path.abspath(__file__)) + '/icon-client.c', NAME + ':/tmp/icon-client.c')
+        linoxs('env', 'cp', os.path.dirname(os.path.abspath(__file__)) + '/icon-client.c', NAME + ':/tmp/icon-client.c')
         sh('command -v wayland-scanner gcc >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive '
            'apt-get install -y -qq --no-install-recommends gcc libc6-dev libwayland-dev libwayland-bin wayland-protocols; }; '
            'cd /tmp && P=/usr/share/wayland-protocols && '
@@ -816,7 +816,7 @@ def main():
     b = shm()
     check('five more windows later, shared memory is the same (%d, %d KB)' % (a, b), b - a < 3000)
 
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     print('%d failed' % failed)
     return failed != 0
 

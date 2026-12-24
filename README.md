@@ -88,8 +88,8 @@ servers that make many small calls (nginx, Redis) are slower. See below.
   linoxs environment new dev debian:13 -v ~/src:/src
   linoxs shell dev
   linoxs ssh --config && ssh dev.linoxs      # for editors
-  linoxs share dev ~/Documents               # while it runs, at the same path
-  linoxs update --mac-files dev              # your home folder and drives
+  linoxs env share dev ~/Documents               # while it runs, at the same path
+  linoxs env update --mac-files dev              # your home folder and drives
   ```
 
   A machine reaches only the Mac folders it is given, even as root in it

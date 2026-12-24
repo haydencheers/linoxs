@@ -15,7 +15,7 @@ check() {
 		echo "FAIL  $1"; echo "  got:  $2"; echo "  want: $3"; fails=$((fails + 1)); fi
 }
 up() {	# in the background, as from a terminal's one command
-	"$B" run $E /app/up </dev/null >"$tmp/log" 2>&1 & run=$!
+	"$B" env run $E /app/up </dev/null >"$tmp/log" 2>&1 & run=$!
 	for _ in $(seq 1200); do
 		curl -sf -m 5 http://127.0.0.1:$p/ && return
 		kill -0 $run 2>/dev/null || { tail -20 "$tmp/log"; return; }
@@ -23,12 +23,12 @@ up() {	# in the background, as from a terminal's one command
 	done
 	echo "no answer"; tail -20 "$tmp/log"
 }
-trap '"$B" stop $E >/dev/null 2>&1; "$B" rm $E >/dev/null 2>&1; rm -r "$tmp"' EXIT
+trap '"$B" env stop $E >/dev/null 2>&1; "$B" env rm $E >/dev/null 2>&1; rm -r "$tmp"' EXIT
 "$B" environment new $E docker:dind -m 4G -p $p:8080 -v "$root/tools/m6/compose-dind:/app:ro" 2>/dev/null
 t=$SECONDS
 check "one command: images pulled, one built, three services up" "$(up)" "visits: 1 in the database, 1 in the cache"
 echo "      in $((SECONDS - t)) s"
-run=$(pgrep -f "linoxs run $E /app/up" | head -1)
+run=$(pgrep -f "linoxs env run $E /app/up" | head -1)
 check "they reach each other, again" "$(curl -s -m 10 http://127.0.0.1:$p/)" "visits: 2 in the database, 2 in the cache"
 kill -INT "$run"
 for _ in $(seq 300); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done

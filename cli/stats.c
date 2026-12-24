@@ -200,7 +200,7 @@ int container_stats(int argc, char **argv)
 			for (int i = 0; i < names.n; i++) {
 				int had = nrows;
 				struct row *r;
-				if (!all && !is_up(names.v[i]))
+				if (is_container(names.v[i]) == env_words || (!all && !is_up(names.v[i])))
 					continue;
 				r = row(names.v[i]);
 				if (nrows > had || r->child <= 0)

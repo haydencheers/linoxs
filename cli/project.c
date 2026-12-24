@@ -325,7 +325,7 @@ int env_up(int argc, char **argv)
 		keep(name, "project.conf", p.text);
 	} else if (!same) {
 		fprintf(stderr, "linoxs: " CONF " has changed since %s was made. To make it again, without what "
-			"was changed inside: linoxs rm %s, then linoxs up\n", name, name);
+			"was changed inside: linoxs env rm %s, then linoxs up\n", name, name);
 	}
 	if (!done)
 		set_up(&p, name);

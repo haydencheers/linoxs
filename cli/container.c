@@ -74,8 +74,13 @@ static struct con *containers(int *n)
 	return c;
 }
 
-/* The environment that W, a name or the start of an ID, means; or NULL. */
-const char *find_con(const char *w)
+/* `linoxs environment VERB` is running: names are environments', not
+ * containers' (decision 0028) */
+int env_words;
+static const char *word_now = "";
+
+/* A name, or the start of a container's ID, of either kind; or NULL. */
+const char *find_any(const char *w)
 {
 	const char *name = NULL;
 	int n;
@@ -92,6 +97,27 @@ const char *find_con(const char *w)
 			name = c[i].name;
 		}
 	return name;
+}
+
+/* NAME must be the kind that the command is for */
+static void right_kind(const char *name)
+{
+	int con = is_container(name);
+
+	if (env_words && con)
+		fail("%s is a container: linoxs %s %s", name, word_now, name);
+	if (!env_words && !con)
+		fail("%s is an environment: linoxs env %s %s", name, word_now, name);
+}
+
+/* The container that W means, or after `env` the environment; or NULL. */
+const char *find_con(const char *w)
+{
+	const char *n = find_any(w);
+
+	if (n)
+		right_kind(n);
+	return n;
 }
 
 const char *must_find(const char *w)
@@ -415,6 +441,10 @@ static int start(int argc, char **argv)
 	/* An environment: one NAME, and options for this start */
 	for (int i = 0; i < argc; i++)
 		ours |= env_exists(argv[i]) && !is_container(argv[i]);
+	if (ours && !env_words)
+		for (int i = 0; i < argc; i++)
+			if (env_exists(argv[i]) && !is_container(argv[i]))
+				right_kind(argv[i]);
 	int n = ours ? parse(&o, argc, argv) : 0;
 	if (ours && (n || argc > 1) && n < argc && env_exists(argv[n]) && !is_container(argv[n]) &&
 	    (n == argc - 1 || argv[n + 1][0] == '-')) {
@@ -423,7 +453,7 @@ static int start(int argc, char **argv)
 			if (i != n)
 				add(&rest, argv[i]);
 		if (parse(&o, rest.n, (char **)rest.v) != rest.n)
-			fail("usage: linoxs start [OPTIONS] NAME");
+			fail("usage: linoxs env start [OPTIONS] NAME");
 		env_start_keep(argv[n], rest.n, (char **)rest.v);
 		return 0;
 	}
@@ -462,12 +492,12 @@ static int attach(int argc, char **argv)
 	struct list w = names(argc, argv, t, "attach [--no-stdin] [--detach-keys KEYS] NAME");
 	struct opts o = { 0 };
 	check_detach_keys(detach_with);
-	const char *name = must_find(w.v[0]);
+	const char *name = find_any(w.v[0]);
 
 	if (w.n > 1)
 		fail("usage: linoxs attach [--no-stdin] [--detach-keys KEYS] NAME");
-	if (!is_container(name) || !is_up(name))
-		fail("container %s is not running", name);
+	if (!name || !is_container(name) || !is_up(name))
+		fail("container %s is not running", w.v[0]);
 	saved_options(name, &o);
 	return start_attached(name, 0, !no_in && (o.interactive || o.tty));
 }
@@ -563,14 +593,14 @@ static int kill_(int argc, char **argv)
 	int bad = 0, n = signal_number(sig), started;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find_con(w.v[i]);
+		const char *name = find_any(w.v[i]);
 		int s = name && is_container(name) && is_up(name) ? reach(name, NULL, &started) : -1;
 		struct buf b = { 0 };
 		char c[256];
 
 		if (s < 0) {
 			fprintf(stderr, name && !is_container(name) ?
-				"linoxs: %s is an environment: use linoxs stop\n" : name ?
+				"linoxs: %s is an environment: use linoxs env stop\n" : name ?
 				"linoxs: container %s is not running\n" :
 				"linoxs: no such container: %s\n", w.v[i]);
 			bad = 1;
@@ -632,7 +662,7 @@ static int wait_(int argc, char **argv)
 	int bad = 0;
 
 	for (int i = 0; i < w.n; i++) {
-		const char *name = find_con(w.v[i]);
+		const char *name = find_any(w.v[i]);
 		struct buf b = { 0 };
 		struct ses_frame f;
 		int status = -1;
@@ -686,7 +716,8 @@ static int delete(const char *name, int force)
 		return 0;
 	int l = lock(name, 1000);
 	if (l < 0) {
-		fprintf(stderr, "linoxs: %s is running (linoxs stop %s first, or rm --force)\n", name, name);
+		fprintf(stderr, "linoxs: %s is running (linoxs %sstop %s first, or rm --force)\n", name,
+			is_container(name) ? "" : "env ", name);
 		return 1;
 	}
 	remove_env(name);
@@ -1038,7 +1069,10 @@ static int ps(int argc, char **argv)
 	if (in) {		/* what runs inside one: inside.c */
 		if (latest || last || full || filters.n)
 			fail("ps --in takes only -a, -q and --format");
-		return whats_in(must_find(in), all, quiet, format);
+		const char *of = find_any(in);
+		if (!of)
+			fail("no such container or environment: %s", in);
+		return whats_in(of, all, quiet, format);
 	}
 	struct con *c = containers(&n);
 	int most = latest ? 1 : last ? atoi(last) : 0, shown = 0;
@@ -1246,7 +1280,9 @@ static int logs(int argc, char **argv)
 
 	if (w.n != 1)
 		fail("usage: linoxs %s", use);
-	const char *name = must_find(w.v[0]);
+	const char *name = find_any(w.v[0]);
+	if (!name)
+		fail("no such container: %s (see linoxs ps -a)", w.v[0]);
 	if (!is_container(name))
 		fail("%s is an environment: its programs' output went to whoever started them", name);
 	struct opts o = { 0 };
@@ -1343,6 +1379,7 @@ int docker_word(int argc, char **argv)
 
 	for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++)
 		if (!strcmp(argv[0], t[i].word)) {
+			word_now = t[i].word;
 			fail_status = 1;	/* as docker's, other than run */
 			setvbuf(stdout, NULL, _IOLBF, 0);
 			return t[i].f(argc - 1, argv + 1);

@@ -14,7 +14,7 @@ S=${LINOXS_HOME:-$root/build/m6/store2}; X=${LINOXS:-$root/build/host/linoxs}; f
 tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/linoxs-full.XXXXXX")" && pwd -P); V=$tmp/v; mkdir "$V"
 L() { tools/lib/timeout.pl 60 "$X" "$@" </dev/null 2>&1; }
 end() {
-	L stop f >/dev/null
+	L env stop f >/dev/null
 	for i in 1 2 3 4 5 6 7 8 9 10; do hdiutil detach -quiet "$V" 2>/dev/null && break; sleep 1; done
 	mount | grep -q " $V " || rm -r "$tmp"
 }
@@ -43,29 +43,29 @@ while at < n:
     while s < at: s += os.pwrite(b, os.pread(a, min(1 << 20, at - s), s), s)
 PY
 L environment new f debian:13 >"$tmp/out"; check "create" "$?" 0
-out=$(L run f sh -c 'head -c 50000000 /dev/urandom >/keep; sha256sum /keep >/sum; sync
+out=$(L env run f sh -c 'head -c 50000000 /dev/urandom >/keep; sha256sum /keep >/sum; sync
 	fallocate -l 20G /big 2>&1; while fallocate -l 100M /f$((i=i+1)) 2>/dev/null; do :; done
 	dd if=/dev/zero of=/more bs=1M count=200 2>&1 | grep -o "No space.*"; rm /big /f* /more; echo x >/y && cat /y' | sort | uniq -c | awk '{$1=""; print}' | xargs)
 check "its own disk full: an error, and it goes on" "$out" "No space left on device fallocate: fallocate failed: No space left on device x"
-out=$(L run f sha256sum -c /sum); check "no warning while there is room" "$out" "/keep: OK"
-L stop f >/dev/null; L backup f "$V/b.gz" >"$tmp/out"; check "backup" "$?" 0
+out=$(L env run f sha256sum -c /sum); check "no warning while there is room" "$out" "/keep: OK"
+L env stop f >/dev/null; L backup f "$V/b.gz" >"$tmp/out"; check "backup" "$?" 0
 
-out=$(L run f sh -c 'dd if=/dev/urandom of=/fill bs=1M count=1500 conv=fsync; sha256sum -c /sum')
+out=$(L env run f sh -c 'dd if=/dev/urandom of=/fill bs=1M count=1500 conv=fsync; sha256sum -c /sum')
 has "the Mac's disk full: the program gets an error" "$out" "No space left on device"
 has "what was saved is right" "$out" "/keep: OK"
 has "and we say why" "$out" "the Mac's disk is full"
-L stop f >/dev/null
+L env stop f >/dev/null
 no_room() { local o; o=$(L "${@:2}"); check "$1 fails" "$?" 125; has "$1 says why" "$o" "No space left on device"; }
 no_room copy copy f g; no_room backup backup f "$V/c.gz"; no_room create environment new n debian:13; no_room restore restore "$V/b.gz" r
 check "and they leave nothing" "$(ls -A "$V/h/envs") $(ls "$V" | xargs)" "f b.gz h"
-has "reading still works" "$(L run f sha256sum -c /sum)" "/keep: OK"
-L stop f >/dev/null
+has "reading still works" "$(L env run f sha256sum -c /sum)" "/keep: OK"
+L env stop f >/dev/null
 
-rm "$V/b.gz"; out=$(L run f sh -c 'rm -f /fill; sync; sha256sum -c /sum; echo x >/y && sync && echo "wrote $(cat /y)"')
+rm "$V/b.gz"; out=$(L env run f sh -c 'rm -f /fill; sync; sha256sum -c /sum; echo x >/y && sync && echo "wrote $(cat /y)"')
 has "with room again it works" "$out" "wrote x"; has "with what was saved" "$out" "/keep: OK"
 used=$(du -m "$V/h/envs/f/disk.ext4" | cut -f1)
 check "the lost file's space is back on the Mac ($used MB)" "$((used < 400))" 1
-L stop f >/dev/null
+L env stop f >/dev/null
 L run --no-net --no-cwd --root "$(dirname "$X")/../guest/unpack-root" --disk "$V/h/envs/f/disk.ext4" e2fsck -fn /dev/ubda >"$tmp/out"
 check "e2fsck finds nothing" "$?" 0
 [ $fails = 0 ] && echo PASS || { echo "FAIL ($fails)"; exit 1; }

@@ -58,18 +58,18 @@ def serve(port, bind, text):
     """A server in the environment, until it is ended"""
     script = ('mkdir -p /srv/%d && echo %s >/srv/%d/index.html && cd /srv/%d && '
               'exec python3 -m http.server --bind %s %d' % (port, text, port, port, bind, port))
-    return subprocess.Popen([LINOXS, 'exec', NAME, 'sh', '-c', script], stdin=subprocess.DEVNULL,
+    return subprocess.Popen([LINOXS, 'env', 'exec', NAME, 'sh', '-c', script], stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def main():
     if NAME not in linoxs('ls').stdout.split():
         print('making the environment (once)', flush=True)
-        r = linoxs('create', NAME, '--image', 'alpine:3.21')
-        if r.returncode or linoxs('run', NAME, 'apk', 'add', '-q', 'python3').returncode:
+        r = linoxs('env', 'new', NAME, '--image', 'alpine:3.21')
+        if r.returncode or linoxs('env', 'run', NAME, 'apk', 'add', '-q', 'python3').returncode:
             sys.exit('cannot make the environment: ' + r.stderr)
-    linoxs('stop', NAME)
-    linoxs('start', NAME)
+    linoxs('env', 'stop', NAME)
+    linoxs('env', 'start', NAME)
 
     servers = []
     for port, bind, text in ((18080, '0.0.0.0', 'everywhere'), (18081, '127.0.0.1', 'loopback'),
@@ -80,15 +80,15 @@ def main():
         check('a server on %s:%d is on the Mac\'s localhost (%.1f s)' % (bind, port, time.time() - t),
               got == text, got)
 
-    a = linoxs('port', NAME).stdout
+    a = linoxs('env', 'port', NAME).stdout
     check('linoxs port shows them', all('%d/tcp -> 127.0.0.1:%d' % (p, p) in a for p in (18080, 18081, 18082)), a)
 
     for s in servers:
         s.terminate()
-    linoxs('exec', NAME, 'pkill', '-f', 'http.server')
+    linoxs('env', 'exec', NAME, 'pkill', '-f', 'http.server')
     check('when the program ends, the port goes from the Mac', all(closed(p) for p in (18080, 18081, 18082)))
     time.sleep(1.5)
-    a = linoxs('port', NAME).stdout
+    a = linoxs('env', 'port', NAME).stdout
     check('and from linoxs port', '1808' not in a, a)
 
     # A port the Mac has already: nothing breaks, the rest still works
@@ -102,7 +102,7 @@ def main():
     mac.close()
     s1.terminate()
     s2.terminate()
-    linoxs('exec', NAME, 'pkill', '-f', 'http.server')
+    linoxs('env', 'exec', NAME, 'pkill', '-f', 'http.server')
 
     # A container: only with -p
     linoxs('rm', '-f', 'auto-ports-c')
@@ -113,14 +113,14 @@ def main():
     linoxs('rm', '-f', 'auto-ports-c')
 
     # Without it
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     env = dict(os.environ, LINOXS_AUTO_PORTS='0')
-    subprocess.run([LINOXS, 'start', NAME], env=env, capture_output=True)
+    subprocess.run([LINOXS, 'env', 'start', NAME], env=env, capture_output=True)
     s = serve(18086, '0.0.0.0', 'off')
     time.sleep(4)
     check('LINOXS_AUTO_PORTS=0: none', closed(18086, 2))
     s.terminate()
-    linoxs('stop', NAME)
+    linoxs('env', 'stop', NAME)
     print('%d failed' % failed)
     return failed != 0
 

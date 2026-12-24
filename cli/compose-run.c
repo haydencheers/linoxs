@@ -488,7 +488,7 @@ static void the_machine(const struct project *p, const struct plan *pl)
 	if (!env_exists(m)) {
 		fprintf(stderr, "linoxs: compose: making the machine %s (once)\n", m);
 		if (self(NULL, "environment", "new", m, BASE_IMAGE, NULL) ||
-		    self(NULL, "run", "-u", "root", m, "apk", "add", "-q", "iproute2", "nftables", NULL))
+		    self(NULL, "env", "run", "-u", "root", m, "apk", "add", "-q", "iproute2", "nftables", NULL))
 			fail("compose: the machine %s could not be made", m);
 		FILE *f = fopen(file_of(m, "compose"), "w");
 		if (f) {
@@ -517,7 +517,7 @@ static void the_machine(const struct project *p, const struct plan *pl)
 	if (!have || strcmp(have, want.s)) {
 		if (is_up(m)) {
 			quiet = 1;	/* it may be stopping already */
-			self(NULL, "stop", m, NULL);
+			self(NULL, "env", "stop", m, NULL);
 			quiet = 0;
 		}
 		char *tmp = xasprintf("%s.new", file_of(m, "options"));
@@ -525,10 +525,10 @@ static void the_machine(const struct project *p, const struct plan *pl)
 		if (!o || fputs(want.s, o) < 0 || fclose(o) || rename(tmp, file_of(m, "options")))
 			fail("%s: %s", m, strerror(errno));
 	}
-	if (!is_up(m) && self(NULL, "start", m, NULL))
+	if (!is_up(m) && self(NULL, "env", "start", m, NULL))
 		fail("compose: the machine %s did not start", m);
-	if (self(NULL, "cp", helper, xasprintf("%s:%s", m, HELPER), NULL) ||
-	    self(NULL, "exec", "-u", "root", m, "chmod", "755", HELPER, NULL))
+	if (self(NULL, "env", "cp", helper, xasprintf("%s:%s", m, HELPER), NULL) ||
+	    self(NULL, "env", "exec", "-u", "root", m, "chmod", "755", HELPER, NULL))
 		fail("compose: %s could not be put into %s", helper, m);
 }
 
@@ -543,6 +543,7 @@ static int in_machine(const struct project *p, struct list *words, int tty)
 {
 	struct list a = { 0 };
 	add(&a, xasprintf("%s/linoxs", exe_dir()));
+	add(&a, "env");
 	add(&a, "exec");
 	add(&a, tty ? "-it" : "-i");
 	add(&a, "-u");
@@ -659,12 +660,12 @@ static int up(struct project *p, int argc, char **argv)
 	plan(p, &pl);
 	if (roots_changed(&pl) && is_up(machine(p))) {
 		fprintf(stderr, " Project %s  Recreating: a service has a new image\n", p->name);
-		if (self(NULL, "stop", machine(p), NULL))	/* its services first */
+		if (self(NULL, "env", "stop", machine(p), NULL))	/* its services first */
 			fail("compose: the machine %s did not stop", machine(p));
 	}
 	roots(&pl);
 	the_machine(p, &pl);
-	if (self(pl.spec.s, "exec", "-i", "-u", "root", machine(p), "sh", "-c",
+	if (self(pl.spec.s, "env", "exec", "-i", "-u", "root", machine(p), "sh", "-c",
 		 "mkdir -p /srv/compose && cat > /srv/compose/spec", NULL))
 		fail("compose: the spec could not be written");
 	struct list w = { 0 };
@@ -721,7 +722,7 @@ int compose_run(struct project *p, int argc, char **argv)
 			add(&dw, "down");
 			in_machine(p, &dw, 0);
 		}
-		self(NULL, "rm", "-f", m, NULL);
+		self(NULL, "env", "rm", "-f", m, NULL);
 		for (int i = 0; i < p->n; i++)
 			self(NULL, "volume", "rm", xasprintf("%s_%s_root", p->name, p->s[i].name), NULL);
 		if (vols) {
@@ -737,7 +738,7 @@ int compose_run(struct project *p, int argc, char **argv)
 		return 0;
 	}
 	if (!strcmp(w, "start") && !is_up(m)) {
-		if (self(NULL, "start", m, NULL))
+		if (self(NULL, "env", "start", m, NULL))
 			fail("compose: the machine %s did not start", m);
 	}
 	if (!is_up(m)) {
@@ -750,7 +751,7 @@ int compose_run(struct project *p, int argc, char **argv)
 			return 0;
 		if (strcmp(w, "logs"))
 			fail("compose: project %s is stopped (linoxs compose up)", p->name);
-		if (self(NULL, "start", m, NULL))
+		if (self(NULL, "env", "start", m, NULL))
 			fail("compose: the machine %s did not start", m);
 	}
 	if (!strcmp(w, "exec")) {
@@ -778,7 +779,7 @@ int compose_run(struct project *p, int argc, char **argv)
 			add(&cw, rest.v[i]);
 		int st = in_machine(p, &cw, 0);
 		if (!strcmp(w, "stop") && !rest.n)	/* all of them: the machine too */
-			self(NULL, "stop", m, NULL);
+			self(NULL, "env", "stop", m, NULL);
 		return st;
 	}
 	fail("compose %s: not a command here (up, down, ps, logs, exec, stop, start, restart, config)", w);

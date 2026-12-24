@@ -18,7 +18,7 @@ for i in nginx httpd:2.4 postgres:17 mysql:9 mariadb:11 redis:8 mongo:8 memcache
 done
 export LINOXS_HOME=$tmp/h; mkdir -p "$LINOXS_HOME/tmp"	# containers of its own
 for d in images blobs refs; do ln -s "$S/$d" "$LINOXS_HOME/$d"; done
-trap 'for e in $(ls "$LINOXS_HOME/envs" 2>/dev/null); do "$X" rm -f "$e"; done >/dev/null 2>&1; rm -r "$tmp"' EXIT
+trap 'for e in $(ls "$LINOXS_HOME/envs" 2>/dev/null); do "$X" rm -f "$e" || "$X" env rm -f "$e"; done >/dev/null 2>&1; rm -r "$tmp"' EXIT
 
 docker() { "$T" 120 "$X" "$@"; }
 # until COMMAND prints PATTERN, for 90 s; prints yes, or what it said last

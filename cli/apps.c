@@ -235,7 +235,7 @@ static int renew(const char *name, struct apps *a)
 	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
 		;
 	if (status == 127)
-		fail("%s was started by an older linoxs: linoxs stop %s, then try again", name, name);
+		fail("%s was started by an older linoxs: linoxs env stop %s, then try again", name, name);
 	if (status || !WIFEXITED(st) || WEXITSTATUS(st))
 		return status ? status : 1;
 	a->stamp = programs_stamp ^ APPS_MADE;

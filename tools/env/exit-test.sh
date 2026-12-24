@@ -22,7 +22,7 @@ L() { tools/lib/timeout.pl 90 "$B" "$@"; }
 cleanup() {
 	for e in $E $F $E-usr; do
 		[ -d "$LINOXS_HOME/envs/$e" ] || continue
-		L stop $e 2>/dev/null; L rm $e 2>/dev/null
+		L env stop $e 2>/dev/null; L env rm $e 2>/dev/null
 	done
 }
 trap cleanup EXIT
@@ -38,26 +38,26 @@ fsck() {	# is the stopped environment's disk consistent as it lies?
 wait_for() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
 
 L environment new $E debian:13 -p 127.0.0.1:$port:8000 -e SAVED=yes -v "$tmp:/mac" </dev/null 2>"$tmp/err"
-check "create" "$? $(tail -1 "$tmp/err")" "0 linoxs: created $E from debian:13"
+check "create" "$? $(tail -1 "$tmp/err")" "0 linoxs: created environment $E from debian:13"
 id=$(head -1 "$LINOXS_HOME/refs/docker.io%2Flibrary%2Fdebian:13" | cut -c8-)
 check "a prepared disk is kept with the image, for the next" "$(stat -f %Lp "$LINOXS_HOME/images/$id/writable-1.ext4")" 444
 L environment new $E debian:13 </dev/null 2>"$tmp/err"
 check "a name is used once" "$? $(cat "$tmp/err")" "125 linoxs: $E already exists"
 
 # E.2
-L run $E sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends perl-doc figlet python3 sudo' </dev/null >"$tmp/apt" 2>&1
+L env run $E sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends perl-doc figlet python3 sudo' </dev/null >"$tmp/apt" 2>&1
 check "install packages" "$?" 0
 check "the disk is clean after a normal exit" "$(fsck $E)" 0
-check "they are there in the next run" "$(L run $E figlet -f term hello </dev/null 2>&1)" "hello"
+check "they are there in the next run" "$(L env run $E figlet -f term hello </dev/null 2>&1)" "hello"
 check "create's options are kept; run's come after" \
-	"$(L run -e SAVED=no -e X=1 $E sh -c 'echo $SAVED $X $(hostname); ls /mac | head -1' </dev/null 2>&1 | tr '\n' ' ')" "no 1 $E apt "
-check "exit status" "$(L run $E sh -c 'exit 42' </dev/null; echo $?) $(L run $E sh -c 'kill -9 $$' </dev/null; echo $?) $(L run $E nosuch </dev/null 2>/dev/null; echo $?)" "42 137 127"
-check "stdin, stdout and stderr are separate pipes" "$(printf 'one\ntwo\n' | L run $E sh -c 'cat; echo err >&2' 2>"$tmp/e2") $(cat "$tmp/e2")" "one
+	"$(L env run -e SAVED=no -e X=1 $E sh -c 'echo $SAVED $X $(hostname); ls /mac | head -1' </dev/null 2>&1 | tr '\n' ' ')" "no 1 $E apt "
+check "exit status" "$(L env run $E sh -c 'exit 42' </dev/null; echo $?) $(L env run $E sh -c 'kill -9 $$' </dev/null; echo $?) $(L env run $E nosuch </dev/null 2>/dev/null; echo $?)" "42 137 127"
+check "stdin, stdout and stderr are separate pipes" "$(printf 'one\ntwo\n' | L env run $E sh -c 'cat; echo err >&2' 2>"$tmp/e2") $(cat "$tmp/e2")" "one
 two err"
 
 # Links of programs without a window open on the Mac
 printf '#!/bin/sh\necho "$1" >>%s/links\n' "$tmp" >"$tmp/opener"; chmod +x "$tmp/opener"
-K() { LINOXS_OPEN="$tmp/opener" L run "$@" </dev/null 2>&1; }
+K() { LINOXS_OPEN="$tmp/opener" L env run "$@" </dev/null 2>&1; }
 K $E python3 -c 'import webbrowser; print(webbrowser.open("https://example.org/a?b=1&c=%20d"))' >/dev/null
 K -u nobody $E sh -c '"$BROWSER" mailto:a@example.org file:///etc/passwd /Applications/Calculator.app "http://x y" -a'
 wait_for sh -c "[ \$(wc -l <$tmp/links) -ge 2 ]"
@@ -75,41 +75,41 @@ check "the ordinary user is the Mac's" "$(cat "$LINOXS_HOME/envs/$E/person")" "$
 G() { LINOXS_WINDOW_TEST=/dev/null L gui "$@" </dev/null 2>&1; }
 (for i in 1 2 3 4; do G $E sh -c 'id -un >&2' & done; wait) >"$tmp/me"
 check "gui runs as them, made once by four at a time" \
-	"$(sort "$tmp/me" | uniq -c | tr -s ' ') $(L run $E grep -c "^$me:" /etc/passwd </dev/null)" " 4 $me 1"
+	"$(sort "$tmp/me" | uniq -c | tr -s ' ') $(L env run $E grep -c "^$me:" /etc/passwd </dev/null)" " 4 $me 1"
 check "at home, with the files of a new one" "$(G $E sh -c 'echo $(pwd) $(stat -c %u .bashrc) >&2')" "/home/$me $(id -u)"
 check "shared folders are theirs on both sides" \
 	"$(G $E sh -c 'echo hi >/mac/mine; stat -c %U /mac/mine >&2') $(cat "$tmp/mine") $(stat -f %u "$tmp/mine")" "$me hi $(id -u)"
 check "sudo asks for no password" "$(G $E sh -c 'sudo -n id -un >&2')" root
-check "it knows its own name" "$(L run $E sh -c 'getent hosts $(hostname)' </dev/null | tr -s ' ')" "10.0.2.15 $E"
-check "the user database is in order" "$(L run $E sh -c "pwck -r | grep -c $me; grpck -r; echo \$?" </dev/null 2>&1 | tr '\n' ' ')" "0 0 "
+check "it knows its own name" "$(L env run $E sh -c 'getent hosts $(hostname)' </dev/null | tr -s ' ')" "10.0.2.15 $E"
+check "the user database is in order" "$(L env run $E sh -c "pwck -r | grep -c $me; grpck -r; echo \$?" </dev/null 2>&1 | tr '\n' ' ')" "0 0 "
 check "run and shell are root's as before; -u chooses" \
-	"$(L run $E id -un </dev/null) $(L run -u $me $E id -un </dev/null) $(G -u nobody $E sh -c 'id -un >&2')" "root $me nobody"
+	"$(L env run $E id -un </dev/null) $(L env run -u $me $E id -un </dev/null) $(G -u nobody $E sh -c 'id -un >&2')" "root $me nobody"
 # owner, 21 Dec 2026: the image's user, unless the command line names one
 L environment new $E-usr memcached:latest >/dev/null 2>&1
 check "run and shell are the image's user (memcached: memcache); -u chooses" \
-	"$(L run $E-usr id -un </dev/null) $(echo 'id -un' | L shell $E-usr 2>/dev/null | tail -1) $(L run -u root $E-usr id -un </dev/null) $(echo 'id -un' | L shell -u root $E-usr 2>/dev/null | tail -1)" \
+	"$(L env run $E-usr id -un </dev/null) $(echo 'id -un' | L shell $E-usr 2>/dev/null | tail -1) $(L env run -u root $E-usr id -un </dev/null) $(echo 'id -un' | L shell -u root $E-usr 2>/dev/null | tail -1)" \
 	"memcache memcache root root"
-L stop $E-usr >/dev/null 2>&1; L rm $E-usr >/dev/null 2>&1
+L env stop $E-usr >/dev/null 2>&1; L env rm $E-usr >/dev/null 2>&1
 head -c 30000000 /dev/urandom >"$tmp/big"
-check "30 MB through, unchanged" "$(L run $E cat <"$tmp/big" | shasum | cut -c1-40)" "$(shasum <"$tmp/big" | cut -c1-40)"
+check "30 MB through, unchanged" "$(L env run $E cat <"$tmp/big" | shasum | cut -c1-40)" "$(shasum <"$tmp/big" | cut -c1-40)"
 
-L run $E sh -c 'echo before >/root/kept; sync; echo ready; while :; do date >>/root/junk; mkdir -p /root/d/$RANDOM; done' </dev/null >"$tmp/out" 2>&1 &
+L env run $E sh -c 'echo before >/root/kept; sync; echo ready; while :; do date >>/root/junk; mkdir -p /root/d/$RANDOM; done' </dev/null >"$tmp/out" 2>&1 &
 run=$!
 wait_for grep -q ready "$tmp/out"
 vm=$(ps -axo pid=,command= | awk -v d="envs/$E/disk.ext4" '/linoxs-vm/ && index($0, d) && !/awk/ {print $1}')
 kill -9 $vm
 wait $run
 check "a killed VM is reported" "$? $(grep -c 'ended unexpectedly' "$tmp/out")" "125 1"
-check "and its disk recovers" "$(L run $E cat /root/kept </dev/null) $(fsck $E)" "before 0"
+check "and its disk recovers" "$(L env run $E cat /root/kept </dev/null) $(fsck $E)" "before 0"
 
 # E.3
-L run $E sh -c 'echo up; exec sleep 31.7' </dev/null >"$tmp/a" 2>&1 & a=$!
+L env run $E sh -c 'echo up; exec sleep 31.7' </dev/null >"$tmp/a" 2>&1 & a=$!
 wait_for grep -q up "$tmp/a"
-check "a second program joins and sees the first" "$(L run $E sh -c 'cat /proc/[0-9]*/cmdline | tr "\0" " " | grep -o "[s]leep 31.7"' </dev/null)" "sleep 31.7"
+check "a second program joins and sees the first" "$(L env run $E sh -c 'cat /proc/[0-9]*/cmdline | tr "\0" " " | grep -o "[s]leep 31.7"' </dev/null)" "sleep 31.7"
 check "ls shows it running" "$(L ls | awk -v e=$E '$1==e{print $2, $3, $4, $5}')" "debian:13 running, 1 program"
-L run -m 1G $E true </dev/null 2>"$tmp/err"
+L env run -m 1G $E true </dev/null 2>"$tmp/err"
 check "options that need a start are refused" "$? $(grep -c 'already running' "$tmp/err")" "125 1"
-L rm $E 2>"$tmp/err"
+L env rm $E 2>"$tmp/err"
 check "a running environment is not removed" "$? $(grep -c 'is running' "$tmp/err")" "1 1"
 pkill -INT -P $a 2>/dev/null || kill -INT $a
 wait $a
@@ -156,21 +156,21 @@ os.write(t2, b"exit\n"); print(status(p2, t2))
 EOF
 check "two terminals: sizes, resize, ^C, job end, status" "$(tr '\n' ' ' <"$tmp/pty")" "7 0 "
 
-L start $E </dev/null; st=$?
-L run $E sh -c 'mkdir -p /srv/w; echo served >/srv/w/i; cd /srv/w; setsid python3 -m http.server 8000 >/dev/null 2>&1 </dev/null &' </dev/null
+L env start $E </dev/null; st=$?
+L env run $E sh -c 'mkdir -p /srv/w; echo served >/srv/w/i; cd /srv/w; setsid python3 -m http.server 8000 >/dev/null 2>&1 </dev/null &' </dev/null
 wait_for curl -sf -m 2 "http://127.0.0.1:$port/i"
 check "^C at any early moment" "$(tools/lib/timeout.pl 200 python3 -I tools/env/interrupt.py "$B" $E 400)" "0 lost"
 check "start: a server keeps running and is reachable" "$st $(curl -sf -m 5 "http://127.0.0.1:$port/i") $(L ls | awk -v e=$E '$1==e{print $3, $4}')" "0 served running, 0"
-L stop $E; st=$?
+L env stop $E; st=$?
 check "stop, and the disk is clean" "$st $(fsck $E)" "0 0"
 
-for i in 1 2 3 4 5 6 7 8; do L run $E sh -c "echo $i >>/root/all" </dev/null & done >"$tmp/par" 2>&1
+for i in 1 2 3 4 5 6 7 8; do L env run $E sh -c "echo $i >>/root/all" </dev/null & done >"$tmp/par" 2>&1
 wait
-check "eight at once, from stopped" "$(L run $E sort /root/all </dev/null | tr -d '\n') $(cat "$tmp/par")" "12345678 "
+check "eight at once, from stopped" "$(L env run $E sort /root/all </dev/null | tr -d '\n') $(cat "$tmp/par")" "12345678 "
 
 L environment new $F debian:13 --size 40G </dev/null 2>/dev/null
-check "environments are separate; --size" "$(L run --no-net $F sh -c 'ls /root/kept 2>/dev/null; df -BG / | awk "END{print (\$2+0 > 36)}"' </dev/null)" "1"
-L rm $E $F 2>/dev/null
+check "environments are separate; --size" "$(L env run --no-net $F sh -c 'ls /root/kept 2>/dev/null; df -BG / | awk "END{print (\$2+0 > 36)}"' </dev/null)" "1"
+L env rm $E $F 2>/dev/null
 check "rm" "$? $(ls "$LINOXS_HOME/envs" | grep -c "t-$$")" "0 0"
 
 if [ $fails = 0 ]; then echo PASS; else echo "FAIL ($fails)"; exit 1; fi

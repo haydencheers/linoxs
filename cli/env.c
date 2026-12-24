@@ -1523,7 +1523,7 @@ static void warn_if_full(void)
 
 	if (nearly_full(&left))
 		fprintf(stderr, "linoxs: the Mac's disk is full (%s left): programs may get I/O errors or a "
-			"read-only disk. Make room, then linoxs stop the environment and start it again.\n",
+			"read-only disk. Make room, then stop it and start it again.\n",
 			left);
 }
 
@@ -1631,7 +1631,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	need(name);
 	attach_mask = given->attach;
 	if (given->rm)
-		fail("--rm is for images; an environment is removed with linoxs rm %s", name);
+		fail("--rm is for images; an environment is removed with linoxs env rm %s", name);
 	saved_options(name, &o);
 	parse(&o, nopts, optv);		/* run's own come after, and win */
 	if (given->cpu_quota || given->cpu_period)
@@ -1643,7 +1643,7 @@ int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	if (!started && (given->vols.n || given->systemd || given->ports.n || given->mem || given->no_net || given->set.n ||
 			 given->mac_files))
 		fail("%s is already running: -v, -p, -m, --no-net, --mac-files and settings apply only when it "
-		     "starts (linoxs stop %s first, or give them to linoxs create)", name, name);
+		     "starts (linoxs %sstop %s first)", name, is_container(name) ? "" : "env ", name);
 	uint32_t flags = tty ? SES_TTY | (isatty(2) ? SES_TTY_ERR : 0) : 0;
 	if (!is_container(name))	/* those have docker's environment, no more */
 		flags |= SES_LINKS | gpu_flag();
@@ -1710,7 +1710,7 @@ int env_gui(int argc, char **argv)
 	struct pollfd w = { .fd = s, .events = POLLIN };
 	int mem = poll(&w, 1, 8000) > 0 ? receive_fd(s, 0) : -1;
 	if (mem < 0)	/* an older keeper does not know the question */
-		fail("%s was started by an older linoxs: linoxs stop %s, then try again", name, name);
+		fail("%s was started by an older linoxs: stop it, then try again", name);
 	if (theirs) {
 		int at;
 		unsetenv("LINOXS_GUI_FDS");
@@ -1904,7 +1904,7 @@ int env_lock(const char *name)
 	need(name);
 	int l = lock(name, 1000);
 	if (l < 0)
-		fail("%s is running (linoxs stop %s first)", name, name);
+		fail("%s is running (linoxs %sstop %s first)", name, is_container(name) ? "" : "env ", name);
 	return l;
 }
 
@@ -2073,7 +2073,9 @@ static void volumes_from(struct opts *o)
 
 	for (int i = 0; i < o->vols_from.n; i++) {
 		const char *w = o->vols_from.v[i], *c = strchr(w, ':');
-		const char *from = must_find(c ? strndup(w, (size_t)(c - w)) : w);
+		const char *given = c ? strndup(w, (size_t)(c - w)) : w, *from = find_any(given);
+		if (!from)
+			fail("--volumes-from: no such container: %s", given);
 		struct opts x = { 0 };
 
 		if (c && strcmp(c, ":ro") && strcmp(c, ":rw") && strcmp(c, ":z") && strcmp(c, ":Z"))
@@ -2358,23 +2360,38 @@ int env_new(int argc, char **argv)
 int environment_cmd(int argc, char **argv)
 {
 	static const struct { const char *w; int (*f)(int, char **); } own[] = {
-		{ "new", env_new }, { "ls", env_ls }, { "list", env_ls }, { "shell", env_shell },
-		{ "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "copy", env_copy },
-		{ "backup", env_backup }, { "restore", env_restore }, { "up", env_up },
+		{ "new", env_new }, { "ls", env_ls }, { "list", env_ls }, { "run", env_run_cmd },
+		{ "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh },
+		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore }, { "up", env_up },
 	};
+	/* docker's words that mean something for an environment too */
+	static const char *const shared[] = { "rm", "start", "stop", "restart", "update", "inspect",
+		"cp", "share", "exec", "rename", "export", "diff", "top", "stats", "pause",
+		"unpause", "port" };
 	if (argc < 1 || !strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))
 		fail("usage: linoxs environment new NAME IMAGE [OPTIONS]  (also: linoxs env ...)\n"
-		     "       ls, rm, start, stop, restart, shell, gui, apps, ssh, cp, copy,\n"
-		     "       backup, restore, up, update, inspect, share");
+		     "       ls, rm, start, stop, restart, run, shell, gui, apps, ssh, exec, cp, copy,\n"
+		     "       backup, restore, up, update, rename, inspect, share, export, diff, top,\n"
+		     "       stats, pause, unpause, port");
+	env_words = 1;
 	for (size_t i = 0; i < sizeof(own) / sizeof(*own); i++)
-		if (!strcmp(argv[0], own[i].w))
+		if (!strcmp(argv[0], own[i].w)) {
+			/* a container is not one */
+			if (argc > 1 && (!strcmp(argv[0], "shell") || !strcmp(argv[0], "gui") ||
+			    !strcmp(argv[0], "apps") || !strcmp(argv[0], "copy") ||
+			    !strcmp(argv[0], "backup"))) {
+				int k = 1;
+				while (k < argc - 1 && argv[k][0] == '-')
+					k++;
+				if (env_exists(argv[k]) && is_container(argv[k]))
+					fail("%s is a container, not an environment", argv[k]);
+			}
 			return own[i].f(argc - 1, argv + 1);
-	int st = docker_word(argc, argv);	/* rm, start, stop, restart, update, inspect, cp, share */
-	if (st >= 0)
-		return st;
-	fail("linoxs environment: %s is not one of its commands (new, ls, rm, start, stop,\n"
-	     "       restart, shell, gui, apps, ssh, cp, copy, backup, restore, up, update,\n"
-	     "       inspect, share)", argv[0]);
+		}
+	for (size_t i = 0; i < sizeof(shared) / sizeof(*shared); i++)
+		if (!strcmp(argv[0], shared[i]))
+			return docker_word(argc, argv);
+	fail("linoxs environment: %s is not one of its commands (see linoxs env --help)", argv[0]);
 }
 
 int env_shell(int argc, char **argv)
@@ -2403,7 +2420,7 @@ void env_start_keep(const char *name, int nopts, char **optv)
 	int s = reach(name, &o, &started);
 	if (!started && (given.vols.n || given.systemd || given.ports.n || given.mem || given.cpus || given.no_net ||
 			 given.mac_files))
-		fail("%s is already running: linoxs stop %s first", name, name);
+		fail("%s is already running: linoxs env stop %s first", name, name);
 	put_frame(&b, 0, S_KEEP, 0, NULL, 0);
 	send_all(s, &b);
 	if (recv(s, &f, sizeof(f), MSG_WAITALL) != sizeof(f))
@@ -2431,7 +2448,7 @@ static void stop_services(const char *name)
 	if (pid == 0) {
 		int null = open("/dev/null", O_RDONLY);
 		dup2(null, 0);
-		execl(self, self, "exec", "-i", "-u", "root", name, "/bin/sh", "-c",
+		execl(self, self, "env", "exec", "-i", "-u", "root", name, "/bin/sh", "-c",
 		      "[ ! -x /usr/local/bin/linoxs-compose ] || exec /usr/local/bin/linoxs-compose stop",
 		      (char *)NULL);
 		_exit(127);
@@ -2650,6 +2667,8 @@ int env_ls(int argc, char **argv)
 	for (int i = 0; i < names.n; i++) {
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *status = "stopped", *mem = "-";
+		if (!strncmp(n, "compose-", 8) && !access(file_of(n, "compose"), F_OK))
+			continue;	/* linoxs compose ls */
 		struct ses_info inf;
 
 		if (env_info(n, &inf)) {

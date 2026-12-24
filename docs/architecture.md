@@ -58,7 +58,7 @@ be (see [Could a normal VM do this?](#could-a-normal-vm-do-this)). What it gives
   for a run, 2 GB for an environment). These are real limits of a machine,
   like a computer's, not shares of one kernel as docker's cgroups are: `nproc`
   and `free` inside show them. They are set when the machine starts, so
-  `linoxs update -m` and `--cpus` count from its next start. Memory that is
+  `linoxs update -m` and `--cpus` (`env update` for an environment) count from its next start. Memory that is
   not used is not taken from the Mac, and what is freed goes back.
 
 **The price:** each system call leaves the VM and comes back, about 750 ns

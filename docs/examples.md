@@ -171,33 +171,33 @@ after the last.
 ```sh
 linoxs environment new dev debian:13 -v ~/src:/src --size 64G
 linoxs shell dev                                 # a login shell, as you
-linoxs run -u root dev apt-get install -y build-essential
-linoxs run dev make -C /src                      # in the same system
+linoxs env run -u root dev apt-get install -y build-essential
+linoxs env run dev make -C /src                      # in the same system
 linoxs ls                                        # environments and containers
 linoxs ls --format json
-linoxs start dev                                 # keep it up until stop
-linoxs stop dev
-linoxs rm dev                                    # and all in it
+linoxs env start dev                                 # keep it up until stop
+linoxs env stop dev
+linoxs env rm dev                                    # and all in it
 
 # Shared folders and files of an environment can change later
-linoxs update -v ~/notes.md:/home/me/notes.md dev
-linoxs update --volume-rm /home/me/notes.md dev
-linoxs update -m 8G --cpus 8 dev                 # from its next start
+linoxs env update -v ~/notes.md:/home/me/notes.md dev
+linoxs env update --volume-rm /home/me/notes.md dev
+linoxs env update -m 8G --cpus 8 dev                 # from its next start
 
-# A larger disk (16 GB unless create had --size), for one that is stopped.
+# A larger disk (16 GB unless environment new had --size), for one that is stopped.
 # A limit: the Mac's file takes only what is used. It cannot shrink again.
-linoxs update --size 60G dev
+linoxs env update --size 60G dev
 ```
 
 A program in an environment that listens on a TCP port is on the Mac's
 `localhost` by itself, with no `-p`:
 
 ```sh
-linoxs run dev python3 -m http.server 8000 &     # then http://localhost:8000
-linoxs port dev                                  # 8000/tcp -> 127.0.0.1:8000
+linoxs env run dev python3 -m http.server 8000 &     # then http://localhost:8000
+linoxs env port dev                                  # 8000/tcp -> 127.0.0.1:8000
 ```
 
-Options given to `create` are kept for every run in it. Ubuntu, Fedora, Alpine
+Options given to `environment new` are kept for every run in it. Ubuntu, Fedora, Alpine
 and the like work as environments too: any image.
 
 ## A project's own environment: linoxs.conf
@@ -229,11 +229,11 @@ Optional, per environment. Services start with it and stop in order.
 
 ```sh
 linoxs environment new srv debian:13 --init systemd
-linoxs run -u root srv apt-get install -y nginx postgresql
-linoxs start srv                                 # about 2.6 s with systemd
-linoxs run srv systemctl status nginx
-linoxs run srv journalctl -u postgresql
-linoxs stop srv                                  # systemd shuts down first
+linoxs env run -u root srv apt-get install -y nginx postgresql
+linoxs env start srv                                 # about 2.6 s with systemd
+linoxs env run srv systemctl status nginx
+linoxs env run srv journalctl -u postgresql
+linoxs env stop srv                                  # systemd shuts down first
 ```
 
 ## Linux programs as Mac windows
@@ -268,8 +268,8 @@ it on each environment's page):
 
 ```sh
 linoxs environment new dev debian:13 --mac-files
-linoxs update --no-mac-files dev     # off again, from the next start
-linoxs run dev ls /Users/you ~/Mac /Volumes
+linoxs env update --no-mac-files dev     # off again, from the next start
+linoxs env run dev ls /Users/you ~/Mac /Volumes
 ```
 
 `/Volumes` has the drives the Finder shows. To look at an environment's own
@@ -312,11 +312,11 @@ way.
 # Vulkan and GTK 4 on the Mac's GPU (brew install mesa); OpenGL if asked
 linoxs gui dev vkcube
 linoxs gui -e LINOXS_OPENGL=gpu dev glxgears
-linoxs run dev vulkaninfo --summary              # without a window too, and over SSH
+linoxs env run dev vulkaninfo --summary              # without a window too, and over SSH
 
 # Sound: PipeWire in the environment plays on the Mac's own output
-linoxs run -u root dev apt-get install -y pipewire pipewire-pulse wireplumber mpv
-linoxs run dev mpv ~/song.mp3
+linoxs env run -u root dev apt-get install -y pipewire pipewire-pulse wireplumber mpv
+linoxs env run dev mpv ~/song.mp3
 ```
 
 - The clipboard is one: text and pictures, both ways; the selection with the
@@ -412,10 +412,10 @@ in an environment, and Docker Compose with it, for compatibility:
 
 ```sh
 linoxs environment new builder docker:dind -m 4G -p 8080:8080 -v "$PWD:/app"
-linoxs start builder
-linoxs exec -d builder dockerd
-linoxs exec builder sh -c 'until docker info >/dev/null 2>&1; do sleep 0.2; done'
-linoxs exec -it builder sh -c 'cd /app && docker compose up --build'
+linoxs env start builder
+linoxs env exec -d builder dockerd
+linoxs env exec builder sh -c 'until docker info >/dev/null 2>&1; do sleep 0.2; done'
+linoxs env exec -it builder sh -c 'cd /app && docker compose up --build'
 ```
 
 This keeps a second container runtime inside the machine, with its own

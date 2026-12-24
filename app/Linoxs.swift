@@ -234,10 +234,10 @@ func cpuChoices(now: Int) -> [Int] {
     Array(1...max(ProcessInfo.processInfo.processorCount, now, 1))
 }
 
-func memoryWords(_ name: String, _ mb: Int) -> [String] { ["update", "-m", "\(mb)M", name] }
-func cpuWords(_ name: String, _ n: Int) -> [String] { ["update", "--cpus", "\(n)", name] }
+func memoryWords(_ name: String, _ mb: Int) -> [String] { ["environment", "update", "-m", "\(mb)M", name] }
+func cpuWords(_ name: String, _ n: Int) -> [String] { ["environment", "update", "--cpus", "\(n)", name] }
 
-func resizeWords(_ name: String, _ gb: Int) -> [String] { ["update", "--size", "\(gb)G", name] }
+func resizeWords(_ name: String, _ gb: Int) -> [String] { ["environment", "update", "--size", "\(gb)G", name] }
 
 func bytes(_ n: Int64) -> String { n == 0 ? "–" : ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -344,7 +344,7 @@ struct Detail: View {
         .task(id: "\(env.Name) \(env.State)") { await loadApps() }
         .sheet(isPresented: $resizing) { ResizeSheet(model: model, env: env) }
         .confirmationDialog("Delete \(env.Name) and everything in it?", isPresented: $confirmDelete) {
-            Button("Delete", role: .destructive) { model.act(env.Name, ["rm", "-f", env.Name]) }
+            Button("Delete", role: .destructive) { model.act(env.Name, ["environment", "rm", "-f", env.Name]) }
         } message: {
             Text("Its disk and all that is installed or saved in it go. Folders shared from the Mac stay.")
         }
@@ -363,9 +363,9 @@ struct Detail: View {
                 HStack(spacing: 10) {
                     if busy { ProgressView().controlSize(.small) }
                     if env.running {
-                        Button("Shut Down") { model.act(env.Name, ["stop", env.Name]) }.disabled(busy)
+                        Button("Shut Down") { model.act(env.Name, ["environment", "stop", env.Name]) }.disabled(busy)
                     } else {
-                        Button("Start") { model.act(env.Name, ["start", env.Name]) }.disabled(busy)
+                        Button("Start") { model.act(env.Name, ["environment", "start", env.Name]) }.disabled(busy)
                     }
                     if env.Desktop != nil {
                         Button("Open Desktop") { Linoxs.detach(["desktop", env.Name, size]) }
@@ -422,7 +422,7 @@ struct Detail: View {
         Button("Share a Folder or File…") { share() }
         if env.running { Button("Share a Folder Now…") { shareNow() } }
         Toggle("Your Mac Home & Drives", isOn: Binding(get: { env.MacFiles ?? false },
-                set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) }))
+                set: { model.act(env.Name, ["environment", "update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) }))
         Divider()
         Button("Delete…", role: .destructive) { confirmDelete = true }
     }
@@ -530,7 +530,7 @@ struct Detail: View {
         o.prompt = "Share"
         o.message = "It appears in \(env.Name) at the same path, until it stops"
         guard o.runModal() == .OK, let u = o.url else { return }
-        model.act(env.Name, ["share", env.Name, u.path])
+        model.act(env.Name, ["environment", "share", env.Name, u.path])
     }
 
     /// A folder or file of the Mac at the same name under /mnt
@@ -541,7 +541,7 @@ struct Detail: View {
         o.prompt = "Share"
         o.message = "It appears in \(env.Name) under /mnt, from its next start"
         guard o.runModal() == .OK, let u = o.url else { return }
-        model.act(env.Name, ["update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
+        model.act(env.Name, ["environment", "update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
     }
 }
 
@@ -807,8 +807,8 @@ struct MenuBar: View {
     func act(_ action: String, _ name: String) {
         switch action {
         case "Terminal": Linoxs.shell(name)
-        case "Stop": model.act(name, ["stop", name])
-        case "Start": model.act(name, ["start", name])
+        case "Stop": model.act(name, ["environment", "stop", name])
+        case "Start": model.act(name, ["environment", "start", name])
         default: Linoxs.detach(["desktop", name])	// "… Desktop"
         }
     }
@@ -817,7 +817,7 @@ struct MenuBar: View {
         switch t {
         case "Stop All":
             let names = model.envs.filter(\.running).map(\.Name)
-            model.act(names.first ?? "", ["stop"] + names)
+            model.act(names.first ?? "", ["environment", "stop"] + names)
         case "Open Linoxs":
             openWindow(id: "main")
             NSApp.activate()

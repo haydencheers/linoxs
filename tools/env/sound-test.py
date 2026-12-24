@@ -63,32 +63,32 @@ def tone(who, d, hz=440, vol=0.5):
 
 for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd']):
     if E not in run("ls").stdout.split():
-        r = run('create', E, '--image', 'debian:13', *init)
+        r = run('env', 'new', E, '--image', 'debian:13', *init)
         check(f'{E}: the environment is made', r.returncode == 0, r.stderr)
-        r = run('run', E, 'sh', '-c', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends '
+        r = run('env', 'run', E, 'sh', '-c', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends '
                 'pipewire pipewire-pulse wireplumber pulseaudio-utils sox >/dev/null', timeout=900)
         check(f'{E}: PipeWire is installed', r.returncode == 0, r.stderr[-500:])
 
-    run('run', E, 'sh', '-c', 'id ordinary >/dev/null 2>&1 || useradd -m -u 1000 ordinary')
+    run('env', 'run', E, 'sh', '-c', 'id ordinary >/dev/null 2>&1 || useradd -m -u 1000 ordinary')
     # Taken away before the start, not after: PipeWire starts with the first
     # session and must find it then
-    run('run', E, 'sh', '-c', 'rm -f /etc/pipewire/pipewire.conf.d/50-linoxs.conf')
+    run('env', 'run', E, 'sh', '-c', 'rm -f /etc/pipewire/pipewire.conf.d/50-linoxs.conf')
     out = tempfile.mkdtemp() + '/sound.raw'
     open(out, 'w').close()
     mic = out + '.mic'
     with open(mic, 'wb') as f:
         f.write(b''.join(struct.pack('<ff', v, v) for v in (0.4 * math.sin(2 * math.pi * 330 * i / 48000) for i in range(96000))))
-    run('stop', E)
-    r = run('start', E, env={'LINOXS_SOUND': out, 'LINOXS_MIC': mic})
+    run('env', 'stop', E)
+    r = run('env', 'start', E, env={'LINOXS_SOUND': out, 'LINOXS_MIC': mic})
     check(f'{E}: it starts with the keeper in test mode', r.returncode == 0, r.stderr)
 
-    r = run('run', E, 'cat', '/etc/pipewire/pipewire.conf.d/50-linoxs.conf')
+    r = run('env', 'run', E, 'cat', '/etc/pipewire/pipewire.conf.d/50-linoxs.conf')
     check(f"{E}: PipeWire's setting is there again", 'pipe-tunnel' in r.stdout and 'linoxs-sound-out' in r.stdout, r.stdout + r.stderr)
 
     for who, user in ('root', []), ('ordinary', ['--user', 'ordinary']):
         who = f'{E}, {who}'
         before = os.path.getsize(out)
-        r = run('run', *user, E, 'sh', '-s', script=PLAY, timeout=120)
+        r = run('env', 'run', *user, E, 'sh', '-s', script=PLAY, timeout=120)
         p = [l.split() for l in r.stdout.splitlines() if l.startswith('paplay ')]
         check(f'{who}: paplay ends well, in about the time of the tone', p and p[0][1] == '0' and 1900 <= int(p[0][2]) <= 2600, r.stdout + r.stderr)
         time.sleep(0.5)
@@ -96,19 +96,19 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
 
         if '--record' not in sys.argv:		# parked: decision 0018
             continue
-        r = subprocess.run([X, 'run', *user, E, 'sh', '-c', 'parec --format=float32le --rate=48000 --channels=2 2>/dev/null | head -c 1152000'],
+        r = subprocess.run([X, 'env', 'run', *user, E, 'sh', '-c', 'parec --format=float32le --rate=48000 --channels=2 2>/dev/null | head -c 1152000'],
                            capture_output=True, timeout=60)
         check(f'{who}: 3 s recorded', len(r.stdout) == 1152000, f'{len(r.stdout)} bytes; {r.stderr[-300:]}')
         tone(who + ', recorded', r.stdout, 330, 0.4)
         time.sleep(2)
-        r = run('run', E, 'perl', '-e', 'open(F, "<", "/dev/linoxs/sound-in") or die; $b = pack("L", 0); '
+        r = run('env', 'run', E, 'perl', '-e', 'open(F, "<", "/dev/linoxs/sound-in") or die; $b = pack("L", 0); '
                 'ioctl(F, 0x541B, $b); print unpack("L", $b)')
         check(f'{who}: the microphone is off again', r.stdout.strip().isdigit() and int(r.stdout) >= 100000, r.stdout + r.stderr)
     if init:	# two PipeWires at once: root's and ordinary's own
         streams = lambda: {f: os.path.getsize(f) for f in (out + '.%d' % i for i in range(8)) if os.path.exists(f)}
         was = streams()
         both = r"""sox -n -r 48000 -c 2 -b 16 /tmp/t$1.wav synth 2 sine $1 vol 0.5; paplay /tmp/t$1.wav; echo "paplay $?" """
-        ps = [subprocess.Popen([X, 'run', *u, E, 'sh', '-c', both, '-', hz], stdout=subprocess.PIPE, text=True)
+        ps = [subprocess.Popen([X, 'env', 'run', *u, E, 'sh', '-c', both, '-', hz], stdout=subprocess.PIPE, text=True)
               for u, hz in (([], '440'), (['--user', 'ordinary'], '660'))]
         outs = [p.communicate(timeout=120)[0] for p in ps]
         check(f'{E}: both play at once', all('paplay 0' in o for o in outs), outs)
@@ -122,5 +122,5 @@ for E, init in ('sound-test', []), ('sound-test-systemd', ['--init', 'systemd'])
             cycles = sum(1 for i in range(nz[0] + 1, nz[-1] + 1) if L[i - 1] < 0 <= L[i]) if nz else 0
             hz = 440 if abs(cycles / 2 - 440) < abs(cycles / 2 - 660) else 660
             tone(f'{E}, both at once, the {hz} Hz stream', d, hz)
-    run('stop', E)
+    run('env', 'stop', E)
 sys.exit(1 if bad else 0)

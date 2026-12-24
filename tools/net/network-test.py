@@ -40,7 +40,7 @@ def server(name, net, reply, *extra):
 def clean():
     for c in ('n-web', 'n-db', 'n-late', 'n-later', 'n-cli', 'n-big', 'n-web2'):
         linoxs('rm', '-f', c)
-    linoxs('rm', '-f', 'n-env')
+    linoxs('env', 'rm', '-f', 'n-env')
     for n in ('n-one', 'n-two', 'n-sub', 'n-empty'):
         linoxs('network', 'rm', n)
 
@@ -81,8 +81,8 @@ def main():
           ci['NetworkSettings']['Networks']['n-one']['IPAddress'].startswith('10.89.'), ci['NetworkSettings']['Networks'])
 
     # an environment too
-    r = linoxs('create', 'n-env', '--image', 'alpine:3.21', '--network', 'n-one')
-    r = linoxs('run', 'n-env', 'nc', '-w', '3', 'n-web', '80')
+    r = linoxs('env', 'new', 'n-env', '--image', 'alpine:3.21', '--network', 'n-one')
+    r = linoxs('env', 'run', 'n-env', 'nc', '-w', '3', 'n-web', '80')
     check('an environment on the network reaches a container', r.stdout.strip() == 'from-web', r.stdout + r.stderr)
 
     # the same address at each start

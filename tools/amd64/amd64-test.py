@@ -51,7 +51,7 @@ def main():
     for e in ('t-amd64-env', 't-amd64-sd', 't-amd64-web', 't-amd64-db'):
         quiet('rm', '-f', e)
     quiet('compose', '-p', 'lxamd64', 'down', '-v')
-    quiet('rm', '-f', 'compose-lxamd64')
+    quiet('env', 'rm', '-f', 'compose-lxamd64')
     quiet('volume', 'rm', 't-amd64-data')
 
     # images: both platforms under one name; plain run stays arm64
@@ -126,29 +126,29 @@ def main():
     quiet('volume', 'rm', 't-amd64-data')
 
     # environments
-    r = lx('create', 't-amd64-env', *AMD, '--image', 'debian:13')
-    lx('start', 't-amd64-env')
-    a = lx('exec', 't-amd64-env', 'uname', '-m').out
-    lx('restart', 't-amd64-env')
-    b = lx('exec', 't-amd64-env', 'uname', '-m').out
+    r = lx('env', 'new', 't-amd64-env', *AMD, '--image', 'debian:13')
+    lx('env', 'start', 't-amd64-env')
+    a = lx('env', 'exec', 't-amd64-env', 'uname', '-m').out
+    lx('env', 'restart', 't-amd64-env')
+    b = lx('env', 'exec', 't-amd64-env', 'uname', '-m').out
     check('an environment from an amd64 image, also after a restart', r.returncode == 0 and a == b == 'x86_64',
           (r.stderr, a, b))
-    quiet('rm', '-f', 't-amd64-env')
-    r = lx('create', 't-amd64-sd', *AMD, '--image', 'jrei/systemd-debian:12', '--init', 'systemd', timeout=1800)
-    lx('start', 't-amd64-sd', timeout=600)
+    quiet('env', 'rm', '-f', 't-amd64-env')
+    r = lx('env', 'new', 't-amd64-sd', *AMD, '--image', 'jrei/systemd-debian:12', '--init', 'systemd', timeout=1800)
+    lx('env', 'start', 't-amd64-sd', timeout=600)
     st = ''
     for _ in range(120):
-        st = lx('exec', 't-amd64-sd', 'systemctl', 'is-system-running').out
+        st = lx('env', 'exec', 't-amd64-sd', 'systemctl', 'is-system-running').out
         if st in ('running', 'degraded'):
             break
         time.sleep(1)
-    arch = lx('exec', 't-amd64-sd', 'uname', '-m').out
+    arch = lx('env', 'exec', 't-amd64-sd', 'uname', '-m').out
     check('--init systemd in an amd64 environment: running, nothing failed', st == 'running' and arch == 'x86_64',
-          (r.stderr, st, arch, lx('exec', 't-amd64-sd', 'systemctl', '--failed', '--no-legend').out))
-    r = lx('exec', 't-amd64-sd', 'sh', '-c', 'for p in PrivateTmp=yes PrivateNetwork=yes ProtectSystem=strict; do '
+          (r.stderr, st, arch, lx('env', 'exec', 't-amd64-sd', 'systemctl', '--failed', '--no-legend').out))
+    r = lx('env', 'exec', 't-amd64-sd', 'sh', '-c', 'for p in PrivateTmp=yes PrivateNetwork=yes ProtectSystem=strict; do '
            'systemd-run --wait -q -p $p true || echo "$p failed"; done; unshare -p -f --mount-proc sh -c "echo \\$\\$"')
     check('systemd sandboxes (new namespaces through a fork) and a PID namespace', r.out == '1', r.stdout + r.stderr)
-    quiet('rm', '-f', 't-amd64-sd')
+    quiet('env', 'rm', '-f', 't-amd64-sd')
 
     # Compose: an amd64 service beside an arm64 one, by name
     open(D + '/compose.yaml', 'w').write('''
@@ -171,7 +171,7 @@ services:
     check('compose: platform: linux/amd64 beside an arm64 service, by name',
           r.returncode == 0 and arch_web == 'x86_64' and 'aarch64' in log, (r.stderr, arch_web, log))
     quiet('compose', '-p', 'lxamd64', 'down', '-v')
-    quiet('rm', '-f', 'compose-lxamd64')
+    quiet('env', 'rm', '-f', 'compose-lxamd64')
 
     if measure:
         loop = 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done'

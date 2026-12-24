@@ -120,7 +120,7 @@ void systemd_start(void)
 	if (!prog) {
 		sysd.why = "systemd is not installed in this environment, so this runs without it.\n"
 			   "Install it (Debian, Ubuntu: apt-get install systemd-sysv dbus; Fedora: "
-			   "dnf install systemd), then use linoxs stop";
+			   "dnf install systemd), then use linoxs env stop";
 		return;
 	}
 	sysd.why = "systemd did not start, so this runs without it; the log of the environment may say why";

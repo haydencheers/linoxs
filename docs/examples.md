@@ -247,7 +247,7 @@ Xwayland.
 Drags work between Linux programs, and between them and the Mac. A file
 dropped on a Linux window, on a Linux app's Dock icon, or opened with the
 Finder's Open With is opened where it is, at the same path as on the Mac: its
-folder is shared with the environment until it stops (`linoxs share`), so
+folder is shared with the environment until it stops (`linoxs env share`), so
 what you save is in the Mac's file. Only a file right in your home folder, in
 `/` or `/private/tmp`, goes in as a copy, into `~/Dropped`. A Linux file
 dragged to the Finder is copied there.
@@ -255,12 +255,12 @@ dragged to the Finder is copied there.
 A folder can be shared with a running machine by hand too:
 
 ```sh
-linoxs share dev ~/Projects/site      # there as /Users/you/Projects/site
-linoxs share --ro dev ~/Pictures
+linoxs env share dev ~/Projects/site      # there as /Users/you/Projects/site
+linoxs env share --ro dev ~/Pictures
 ```
 
 A machine reaches only the Mac folders it was given (`-v`, `--root`,
-`linoxs share`, `--mac-files`), also as root in it.
+`linoxs env share`, `--mac-files`), also as root in it.
 
 Your home folder and drives, at the same paths as on the Mac, from an
 environment's next start (on for desktops; the Linoxs app has a switch for
@@ -277,7 +277,7 @@ files, use a Linux file manager (`linoxs gui dev thunar`): the Finder does
 not show them ([0024](decisions/0024-mac-home-and-drives.md)).
 
 ```sh
-linoxs run -u root dev apt-get install -y thunar mousepad gimp
+linoxs env run -u root dev apt-get install -y thunar mousepad gimp
 linoxs gui dev thunar                            # a Mac window
 linoxs gui dev gimp ~/picture.png
 linoxs apps dev                                  # all its programs in ~/Applications/Linux/dev:

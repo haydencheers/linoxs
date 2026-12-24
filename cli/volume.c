@@ -349,7 +349,7 @@ static int vol_rm(int argc, char **argv)
 			fail("there is no volume %s", w.v[i]);
 		const char *users = exists(w.v[i]) ? volume_users(w.v[i]) : "";
 		if (*users)
-			fail("volume %s belongs to the environment %s (linoxs rm it first)", w.v[i], users);
+			fail("volume %s is used by %s: remove that first", w.v[i], users);
 	}
 	for (int i = 0; i < w.n; i++) {
 		if (exists(w.v[i]) && volume_remove(w.v[i]))

@@ -100,7 +100,7 @@ servers that make many small calls (nginx, Redis) are slower. See below.
 - **Linux programs as Mac apps**, and whole desktops:
 
   ```sh
-  linoxs run -u root dev apt-get install -y thunar
+  linoxs env run -u root dev apt-get install -y thunar
   linoxs gui dev thunar
   linoxs apps dev
   linoxs desktop new kde plasma && linoxs desktop kde 1440x900

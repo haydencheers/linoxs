@@ -77,6 +77,11 @@ static struct con *containers(int *n)
 /* `linoxs environment VERB` is running: names are environments', not
  * containers' (decision 0028) */
 int env_words;
+
+static const char *thing(void)
+{
+	return env_words ? "environment" : "container";
+}
 static const char *word_now = "";
 
 /* A name, or the start of a container's ID, of either kind; or NULL. */
@@ -125,7 +130,7 @@ const char *must_find(const char *w)
 	const char *n = find_con(w);
 
 	if (!n)
-		fail("no such container: %s (see linoxs ps -a, linoxs ls)", w);
+		fail("no such %s: %s (see linoxs ps -a, linoxs env ls)", thing(), w);
 	return n;
 }
 
@@ -336,7 +341,7 @@ static int start_quiet(const char *name)
 			fail("%s stopped while starting", name);
 		usleep(20000);	/* it was just stopping, or only there for cp: start it afresh */
 		if (!env_exists(name))
-			fail("no such container: %s", name);
+			fail("no such %s: %s", thing(), name);
 	}
 }
 
@@ -361,7 +366,7 @@ static int start_attached(const char *name, int new, int input)
 			usleep(20000);
 	} while (st < 0 && env_exists(name));
 	if (st < 0)
-		fail("no such container: %s", name);
+		fail("no such %s: %s", thing(), name);
 	/* Over, or the keys to leave it were pressed. */
 	if (get_state(name).finished || !env_exists(name))
 		wait_end(l);
@@ -465,7 +470,7 @@ static int start(int argc, char **argv)
 	for (int i = 0; i < w.n; i++) {
 		const char *name = find_con(w.v[i]);
 		if (!name) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 		} else if (is_paused(name)) {
 			fprintf(stderr, "linoxs: %s is paused: linoxs unpause %s\n", name, name);
@@ -569,7 +574,7 @@ static int stop(int argc, char **argv)
 		uint32_t grace;
 
 		if (!name) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 			continue;
 		}
@@ -601,8 +606,8 @@ static int kill_(int argc, char **argv)
 		if (s < 0) {
 			fprintf(stderr, name && !is_container(name) ?
 				"linoxs: %s is an environment: use linoxs env stop\n" : name ?
-				"linoxs: container %s is not running\n" :
-				"linoxs: no such container: %s\n", w.v[i]);
+				"linoxs: %s %s is not running\n" :
+				"linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 			continue;
 		}
@@ -636,7 +641,7 @@ static int restart(int argc, char **argv)
 		uint32_t grace;
 
 		if (!name) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 			continue;
 		}
@@ -668,7 +673,7 @@ static int wait_(int argc, char **argv)
 		int status = -1;
 
 		if (!name || !is_container(name)) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 			continue;
 		}
@@ -693,7 +698,7 @@ static int wait_(int argc, char **argv)
 		}
 		wait_end(l);
 		if (status < 0 && !env_exists(name)) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad = 1;
 			continue;
 		}
@@ -736,7 +741,7 @@ static int rm(int argc, char **argv)
 		const char *name = find_con(w.v[i]);
 
 		if (!name) {
-			fprintf(stderr, "linoxs: no such container: %s\n", w.v[i]);
+			fprintf(stderr, "linoxs: no such %s: %s\n", thing(), w.v[i]);
 			bad |= !force;
 		} else if (delete(name, force)) {
 			bad = 1;

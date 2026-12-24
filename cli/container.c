@@ -1380,6 +1380,14 @@ int docker_word(int argc, char **argv)
 	for (size_t i = 0; i < sizeof(t) / sizeof(*t); i++)
 		if (!strcmp(argv[0], t[i].word)) {
 			word_now = t[i].word;
+			/* one of the other kind among several: refused before
+			 * any is touched, not after some */
+			static const char *const many[] = { "rm", "start", "stop", "restart",
+				"update", "pause", "unpause", "kill" };
+			for (size_t m = 0; m < sizeof(many) / sizeof(*many); m++)
+				for (int k = 1; !strcmp(word_now, many[m]) && k < argc; k++)
+					if (strcmp(word_now, "kill") && env_exists(argv[k]))
+						right_kind(argv[k]);
 			fail_status = 1;	/* as docker's, other than run */
 			setvbuf(stdout, NULL, _IOLBF, 0);
 			return t[i].f(argc - 1, argv + 1);

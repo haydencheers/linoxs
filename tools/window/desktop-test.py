@@ -105,7 +105,7 @@ class Desk:
 def driver(kind, name):
     """Which of Mesa's Vulkan drivers the desktop's compositor has loaded, if any"""
     c = {'xfce': 'labwc', 'plasma': 'kwin_wayland', 'gnome': 'gnome-shell'}[kind]
-    return run('exec', '-u', 'root', name, 'sh', '-c', f'grep -o "libvulkan_[a-z]*" /proc/$(pgrep -o -x {c})/maps | sort -u').stdout.split()
+    return run('env', 'exec', '-u', 'root', name, 'sh', '-c', f'grep -o "libvulkan_[a-z]*" /proc/$(pgrep -o -x {c})/maps | sort -u').stdout.split()
 
 
 # KIND: how its terminal is started. Xfce: the terminal in its dock, as its
@@ -120,7 +120,7 @@ for kind in kinds:
     if name not in names:
         r = run('desktop', 'new', name, kind)
         check(f'{kind}: made with linoxs desktop new', r.returncode == 0, r.stderr[-800:])
-    run('exec', '-u', 'root', name, 'rm', '-f', '/tmp/desk-ok')
+    run('env', 'exec', '-u', 'root', name, 'rm', '-f', '/tmp/desk-ok')
     d = Desk(name, '1200x780')
     a = d.until(r'window 1200x780')
     check(f'{kind}: its window, at the size asked for', 'window 1200x780' in a, a)
@@ -146,17 +146,17 @@ for kind in kinds:
     time.sleep(8)
     d.keys('touch /tmp/desk.ok\n')
     time.sleep(2)
-    ok = run('exec', name, 'sh', '-c', 'ls /tmp/desk.ok 2>/dev/null; rm -f /tmp/desk.ok').stdout.strip()
+    ok = run('env', 'exec', name, 'sh', '-c', 'ls /tmp/desk.ok 2>/dev/null; rm -f /tmp/desk.ok').stdout.strip()
     if ok != '/tmp/desk.ok':
         d.do(f'shot 0 {tmp}/{kind}-term.png')
     check(f'{kind}: a terminal started from the desktop, and a command typed in it', ok == '/tmp/desk.ok',
           f'nothing ran; see {tmp}/{kind}-term.png')
     # linoxs desktop -e: also in a terminal the desktop started (GNOME's through D-Bus)
     term = {'xfce': 'xfce4-terminal', 'plasma': 'konsole', 'gnome': 'gnome-terminal-server'}[kind]
-    got = run('exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
+    got = run('env', 'exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
               '</proc/$p/environ | sed -n "s/^LINOXS_DESK_TEST=//p"; done').stdout.split()
     check(f'{kind}: linoxs desktop -e reaches its terminal', got == ['given-' + name], got)
-    got = run('exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
+    got = run('env', 'exec', '-u', 'root', name, 'sh', '-c', f'for p in $(pgrep -f "(^|/){term}( |$)"); do tr "\\0" "\\n" '
               '</proc/$p/environ | sed -n "s/^MESA_LOADER_DRIVER_OVERRIDE=//p"; done').stdout.split()
     check(f'{kind}: and so what it starts', got == ['zink'], got)
     title = {'xfce': 'Xfce', 'plasma': 'KDE Plasma', 'gnome': 'GNOME'}[kind]
@@ -172,23 +172,23 @@ for kind in kinds:
     user = 'root'		# who may reach the desktop's sockets, whoever runs it
     d.do('copy from-the-mac-' + kind)
     time.sleep(4)
-    got = run('exec', '-u', user, name, 'sh', '-c', see % (kind, 'timeout 3 xclip -selection clipboard -o',
+    got = run('env', 'exec', '-u', user, name, 'sh', '-c', see % (kind, 'timeout 3 xclip -selection clipboard -o',
                                                           'timeout 3 wl-paste -n')).stdout.strip()
     check(f'{kind}: the Mac\'s clipboard in the desktop', got == 'from-the-mac-' + kind, got)
-    run('exec', '-u', user, name, 'sh', '-c', see % (kind, 'printf from-%s | xclip -selection clipboard -i' % kind,
+    run('env', 'exec', '-u', user, name, 'sh', '-c', see % (kind, 'printf from-%s | xclip -selection clipboard -i' % kind,
                                                      'printf from-%s | wl-copy' % kind))
     time.sleep(3 if kind != 'gnome' else 5)
     got = d.do('text')
     check(f'{kind}: the desktop\'s clipboard on the Mac', got == 'from-' + kind, got)
     # As the desktop's user, on its own bus, which answers nobody else
     proc = {'xfce': 'xfce4-session', 'plasma': 'plasmashell', 'gnome': 'gnome-shell'}[kind]
-    owner = run('exec', name, 'sh', '-c', f'stat -c %U /proc/$(pgrep -x {proc} | head -1)').stdout.strip()
+    owner = run('env', 'exec', name, 'sh', '-c', f'stat -c %U /proc/$(pgrep -x {proc} | head -1)').stdout.strip()
     on_bus = (f'P=$(pgrep -x {proc} | head -1); export DBUS_SESSION_BUS_ADDRESS='
               '$(tr "\\0" "\\n" </proc/$P/environ | sed -n "s/^DBUS_SESSION_BUS_ADDRESS=//p"); ')
     if kind == 'gnome':		# its screen follows the window's size (points: SCALE 1 in its X)
         d.do('size 0 800 520')
         time.sleep(4)
-        mode = run('exec', '-u', owner, name, 'sh', '-c', on_bus + 'gdbus call --session --dest org.gnome.Mutter.DisplayConfig '
+        mode = run('env', 'exec', '-u', owner, name, 'sh', '-c', on_bus + 'gdbus call --session --dest org.gnome.Mutter.DisplayConfig '
                    '--object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState').stdout
         cur = re.findall(r"\('(\d+x\d+)@[^)]*'is-current': <true>", mode)
         check('gnome: its screen follows the window to 800x520', cur == ['800x520'], cur or mode[-300:])
@@ -197,7 +197,7 @@ for kind in kinds:
            'plasma': 'dbus-send --session --type=method_call --dest=org.kde.Shutdown /Shutdown org.kde.Shutdown.logout',
            'gnome': 'gdbus call --session --dest org.gnome.SessionManager --object-path /org/gnome/SessionManager '
                     '--method org.gnome.SessionManager.Logout 0'}[kind]
-    run('exec', '-u', owner, name, 'sh', '-c', on_bus + how)
+    run('env', 'exec', '-u', owner, name, 'sh', '-c', on_bus + how)
     check(f'{kind}: logging out ends it, and its window', d.end() == 0, d.p.returncode)
     d = Desk(name, '1200x780', '-e', 'LINOXS_OPENGL=cpu')
     d.until(r'window 1200x780')
@@ -206,7 +206,7 @@ for kind in kinds:
     d.do(f'shot 0 {shot}')
     n, got = colours(shot) if os.path.exists(shot) else 0, driver(kind, name)
     check(f'{kind}: and with the processor, when asked', n > 40 and 'libvulkan_virtio' not in got, f'{n} colours, {got}')
-    run('stop', name)
+    run('env', 'stop', name)
     d.end()
 print('PASS' if not bad else 'FAIL')
 sys.exit(1 if bad else 0)

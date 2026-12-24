@@ -136,8 +136,9 @@ def main():
     check('an environment stopped by hand stays stopped', 'stopped' in
           [l for l in linoxs('ls').stdout.splitlines() if l.startswith('r-env ')][0])
 
-    for n in ('r-fail', 'r-ok', 'r-always', 'r-unless', 'r-later', 'r-env'):
+    for n in ('r-fail', 'r-ok', 'r-always', 'r-unless', 'r-later'):
         linoxs('rm', '-f', n)
+    linoxs('env', 'rm', '-f', 'r-env')
     print('%d failed' % failed)
     return failed != 0
 

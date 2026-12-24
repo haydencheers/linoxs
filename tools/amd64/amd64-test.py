@@ -48,8 +48,10 @@ def quiet(*a):
 def main():
     measure = '--measure' in sys.argv
     D = tempfile.mkdtemp(prefix='lxamd64-')
-    for e in ('t-amd64-env', 't-amd64-sd', 't-amd64-web', 't-amd64-db'):
-        quiet('rm', '-f', e)
+    for e in ('t-amd64-env', 't-amd64-sd'):
+        quiet('env', 'rm', '-f', e)
+    for c in ('t-amd64-web', 't-amd64-db'):
+        quiet('rm', '-f', c)
     quiet('compose', '-p', 'lxamd64', 'down', '-v')
     quiet('env', 'rm', '-f', 'compose-lxamd64')
     quiet('volume', 'rm', 't-amd64-data')

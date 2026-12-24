@@ -173,7 +173,7 @@ linoxs environment new dev debian:13 -v ~/src:/src --size 64G
 linoxs shell dev                                 # a login shell, as you
 linoxs env run -u root dev apt-get install -y build-essential
 linoxs env run dev make -C /src                      # in the same system
-linoxs ls                                        # environments and containers
+linoxs ls                                        # environments (containers: linoxs ps)
 linoxs ls --format json
 linoxs env start dev                                 # keep it up until stop
 linoxs env stop dev

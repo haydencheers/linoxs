@@ -2622,6 +2622,8 @@ static int env_ls_json(void)
 
 	env_names(&names);
 	for (int i = 0; i < names.n; i++) {
+		if (is_container(names.v[i]))
+			continue;
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *desk = read_line(file_of(n, "desktop"));
 		struct ses_info inf;
@@ -2667,6 +2669,8 @@ int env_ls(int argc, char **argv)
 	for (int i = 0; i < names.n; i++) {
 		const char *n = names.v[i], *img = read_line(file_of(n, "image"));
 		const char *status = "stopped", *mem = "-";
+		if (is_container(n))
+			continue;	/* linoxs ps */
 		if (!strncmp(n, "compose-", 8) && !access(file_of(n, "compose"), F_OK))
 			continue;	/* linoxs compose ls */
 		struct ses_info inf;

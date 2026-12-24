@@ -50,13 +50,13 @@ $(OUT)/linoxs: $(wildcard $(ROOT)/cli/*.c $(ROOT)/cli/*.h) $(ROOT)/guest/init/se
 # The image store (decision 0007): a separate program, system frameworks only.
 $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 	@mkdir -p $(dir $@)
-	swiftc -O -parse-as-library -swift-version 5 $< -o $@
+	swiftc -O -parse-as-library -swift-version 5 $(filter %.swift,$^) -o $@
 
 # The Mac app, a front for linoxs (SwiftUI)
-$(OUT)/Linoxs.app/Contents/MacOS/Linoxs: $(ROOT)/app/Linoxs.swift $(ROOT)/app/Info.plist
+$(OUT)/Linoxs.app/Contents/MacOS/Linoxs: $(ROOT)/app/Linoxs.swift $(ROOT)/app/UITest.swift $(ROOT)/app/Info.plist
 	@mkdir -p $(dir $@)
 	cp $(ROOT)/app/Info.plist $(OUT)/Linoxs.app/Contents/Info.plist
-	swiftc -O -parse-as-library -swift-version 5 $< -o $@
+	swiftc -O -parse-as-library -swift-version 5 $(filter %.swift,$^) -o $@
 
 # Whole desktops in one window: a shell script
 $(OUT)/linoxs-desktop: $(ROOT)/cli/linoxs-desktop.sh

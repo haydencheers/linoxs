@@ -122,6 +122,10 @@ static int run_linoxs(NSArray<NSString *> *args, NSString *extra)
 	if (!env || !linoxs)
 		return -1;
 	argv[n++] = linoxs.fileSystemRepresentation;
+	/* cp and share of an environment are env's (decision 0028); a
+	 * container, which has an ID, takes them bare */
+	if (![NSFileManager.defaultManager fileExistsAtPath:[env stringByAppendingPathComponent:@"id"]])
+		argv[n++] = "environment";
 	for (NSString *a in args)
 		if (n < 15)
 			argv[n++] = a.fileSystemRepresentation;

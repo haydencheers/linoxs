@@ -44,7 +44,7 @@ E=env-$$
 L environment new $E debian:13 2>/dev/null
 L env run $E sh -c 'echo mine >/root/f' </dev/null
 L run -d --name con alpine:3 sleep 300 >/dev/null
-check "ps -a shows no environment, ls both" "$(L ps -a --format '{{.Names}}') $(L ls | awk 'NR>1{print $1}' | sort | xargs)" "con con $E"
+check "ps -a shows no environment, ls no container" "$(L ps -a --format '{{.Names}}') $(L ls | awk 'NR>1{print $1}' | sort | xargs)" "con $E"
 L rm -f $(L ps -aq) >/dev/null; L container prune -f >/dev/null
 check "rm -f \$(ps -aq) and prune leave it alone" "$(L env run $E cat /root/f </dev/null)" mine
 check "-d with an environment's name is refused" "$(L run -d $E 2>&1 | grep -c 'is an environment')" 1

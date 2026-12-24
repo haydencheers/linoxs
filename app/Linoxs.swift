@@ -17,6 +17,7 @@
 // disk. --resize NAME GB (tests): what that sheet's button does, then end.
 // --machine NAME MB CPUS (tests): what the Memory and CPUs menus do.
 // --inside NAME (tests): what its page says of what runs in it, as text.
+// --ui VIEW STEP... (tests): see UITest.swift.
 import AppKit
 import SwiftUI
 
@@ -25,6 +26,8 @@ import SwiftUI
 enum Linoxs {
     /// linoxs next to the app (build/host/Linoxs.app), or on the PATH
     static let path: String = {
+        // UI tests (UITest.swift): a command that records what it is called with
+        if let t = ProcessInfo.processInfo.environment["LINOXS_UI_CLI"] { return t }
         let next = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "linoxs").path
         if FileManager.default.isExecutableFile(atPath: next) { return next }
         for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") + ["/usr/local/bin", "/opt/homebrew/bin"] {
@@ -98,6 +101,7 @@ enum Linoxs {
         text += "clear\nexec \(quoted(path)) shell \(quoted(name))\n"
         try? text.write(to: f, atomically: true, encoding: .utf8)
         chmod(f.path, 0o700)
+        if UITest.on { detach(["ui-terminal", f.path]); return }	// no Terminal in tests
         NSWorkspace.shared.open([f], withApplicationAt: URL(filePath: "/System/Applications/Utilities/Terminal.app"),
                                 configuration: NSWorkspace.OpenConfiguration())
     }
@@ -247,6 +251,11 @@ struct Main: View {
     @ObservedObject var model: Model
     @State private var chosen: String?
     @State private var making: Making?
+
+    init(model: Model, chosen: String? = nil) {
+        self.model = model
+        _chosen = State(initialValue: chosen)
+    }
 
     enum Making: Identifiable { case env, desktop; var id: Int { hashValue } }
 
@@ -529,7 +538,7 @@ struct Detail: View {
         o.canChooseFiles = false
         o.prompt = "Share"
         o.message = "It appears in \(env.Name) at the same path, until it stops"
-        guard o.runModal() == .OK, let u = o.url else { return }
+        guard let u = UITest.pick(o) else { return }
         model.act(env.Name, ["environment", "share", env.Name, u.path])
     }
 
@@ -540,7 +549,7 @@ struct Detail: View {
         o.canChooseFiles = true
         o.prompt = "Share"
         o.message = "It appears in \(env.Name) under /mnt, from its next start"
-        guard o.runModal() == .OK, let u = o.url else { return }
+        guard let u = UITest.pick(o) else { return }
         model.act(env.Name, ["environment", "update", "-v", "\(u.path):/mnt/\(u.lastPathComponent)", env.Name])
     }
 }
@@ -835,6 +844,7 @@ struct LinoxsApp: App {
 
     init() {
         let a = CommandLine.arguments
+        if let i = a.firstIndex(of: "--ui"), i + 1 < a.count { UITest.run(a[i + 1], steps: Array(a[(i + 2)...])) }
         if a.contains("--menu") {	// tests: the menu bar's menu, as text
             Task { @MainActor in
                 let m = Model()

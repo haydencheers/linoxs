@@ -60,6 +60,10 @@ The Mac app is updated to the new forms so it keeps working.
   stats, pause, unpause, port`. Each already worked on an environment by its
   bare name, and refusing that without another way in would have lost it. Other
   docker words (`ps`, `images`, `prune`, `logs`, ...) are not `env` commands.
+- `ls` and `env ls` list environments only; containers are `ps`'s. So the
+  app, which reads that list, shows environments only.
+- A name of the wrong kind among several (`rm web dev`) refuses them all,
+  before any is touched.
 - `ps --in NAME` takes either kind: it only looks.
 - `stats` with no name shows running containers; `env stats`, environments.
 - A container may still use `--volumes-from` an environment.
@@ -69,20 +73,25 @@ The Mac app is updated to the new forms so it keeps working.
 
 ## Tested
 
-Apple M4 Pro, macOS 26.7.3, 24 Dec 2026. All checks pass in `container-test`
-(44), `docker-flags-test` (55), `app-test` (16), `inside-test` (13),
-`compose-test.py` (29), `tools/m6/compose-test.sh` (7), `systemd-test` (90),
-`volume-test` (40), `backup-test` (39), `exit-test` (38), `hostfs-test` (35),
-`project-test` (28), `network-test` (24), `full-test` (22), `restart-test` (18),
-`ssh-test` (15), `grow-test` (15), `auto-ports-test` (9) and `ls-test` (7).
-`linoxs desktop new` made an Xfce desktop. Not run: the window, sound, GPU,
-amd64 and soak tests, whose invocations are converted but untried, and the Mac
-app's buttons by hand.
+Apple M4 Pro, macOS 26.7.3, 24 Dec 2026.
 
-The one fault the tests found in stage 2 itself: shutting down a Compose
-machine stops its services first with an `exec` from inside linoxs, which was
-still the bare one and so was refused. Services then lost their grace
-periods.
+- `tools/env/kinds-test.py`: every command against an environment, a
+  container, a Compose machine and nothing, both ways (337 checks).
+- `tools/app/ui-test.py`: the app's buttons, menus, sheets and menu bar,
+  pressed in the app itself, and the exact `linoxs` words each one runs (19
+  cases and the list of environments). Not covered: the programs grid's
+  tiles, which open Mac apps, and the desktop itself, whose command is only
+  recorded.
+- `tools/test-all.sh`: all sets pass but `app`, whose two screenshot checks
+  need the screen unlocked, and `m3`, which passes on its disk as built
+  (`SKIP_ROOTFS=1`): rebuilding it needs Apple's `container` service.
+- `tools/env/soak.py`: 25 rounds in about 8 minutes, nothing differed.
+- Not run: `sleep-test.py`, which needs the Mac to sleep.
+
+Faults the tests found in stage 2, all fixed: calls from inside linoxs that
+still used bare verbs (stopping a Compose project's services, which lost their
+grace periods; drag and drop in Linux windows, which did nothing), and `ls`
+listing containers, which the app then showed with buttons that failed.
 
 Stage 1 had left `linoxs desktop new` broken (its script still used
-`create NAME --image`), and some Python tests with it; fixed in stage 2.
+`create NAME --image`), and some Python tests with it.

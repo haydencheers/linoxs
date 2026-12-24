@@ -32,7 +32,7 @@ A row covers all options of its command, unless a section below lists them.
 | `start` | same | Below. Containers only; an environment is `linoxs env start` |
 | `stop` | same | Below. The main program is not process 1, so without a handler of its own SIGTERM ends it at once |
 | `rm` | same | Below. Environments too, if named |
-| `ps` | same | Below. Containers only; `linoxs ls` lists environments too |
+| `ps` | same | Below. Containers only; `linoxs ls` lists environments |
 | `exec` | same | Below |
 | `attach` | differs | Below. One terminal at a time |
 | `logs` | same | Below |

@@ -62,6 +62,12 @@ t systemd sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec tool
 t browser sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec tools/gpu/browser-test.sh' - $L/gpu.status "$S"
 t systemd-window sh -c 'until [ -s "$1" ]; do sleep 0.5; done; LINOXS_HOME=$2 exec python3 tools/window/window-test.py --systemd' - $L/window.status "$S"
 wait
+# every command against every kind of thing; then the app's buttons, which
+# open its window, with nothing else running so that Stop All is tried too
+t kinds env LINOXS_HOME="$S" python3 tools/env/kinds-test.py
+wait
+t ui env LINOXS_HOME="$S" python3 tools/app/ui-test.py
+wait
 bad=0
 for f in $L/*.status; do
 	n=${f%.status}

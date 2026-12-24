@@ -58,7 +58,7 @@ def lines():
 def internet():
     return "yes" in L("exec", NAME, "sh", "-c", "nslookup registry-1.docker.io >/dev/null 2>&1 && nc -z -w 5 registry-1.docker.io 443 && echo yes")
 def vulkan():
-    return "Venus (Apple" in L("run", "gpu", "sh", "-c", "vulkaninfo --summary 2>/dev/null | grep deviceName")
+    return "Venus (Apple" in L("env", "run", "gpu", "sh", "-c", "vulkaninfo --summary 2>/dev/null | grep deviceName")
 
 try:
     L("run", "-d", "--name", NAME, "-p", f"127.0.0.1:{PORT}:7", "-v", NAME + ":/data", "alpine:3.21", "sh", "-c",
@@ -98,14 +98,14 @@ try:
     time.sleep(2)
     t = lines()
     check("the disk: written on, no line lost", len(t) > count and t == list(range(1, len(t) + 1)), f"{count} lines, then {len(t)}")
-    bad = [l for m in (["exec", NAME], ["run", "-u", "root", "gpu"]) for l in L(*m, "dmesg").splitlines()
+    bad = [l for m in (["exec", NAME], ["env", "run", "-u", "root", "gpu"]) for l in L(*m, "dmesg").splitlines()
            if re.search(r"I/O error|EXT4-fs error|stall|soft lockup|hung task|BUG:|Oops|panic", l)]
     check("nothing bad in the kernels' logs", not bad, "; ".join(bad[:3]))
     left = time.time()
     L("stop", NAME)
     check("and it stops", time.time() - left < 30, f"{time.time() - left:.1f} s")
 finally:
-    L("stop", "gpu"); L("rm", "-f", NAME); L("volume", "rm", NAME)
+    L("env", "stop", "gpu"); L("rm", "-f", NAME); L("volume", "rm", NAME)
     for c in children:
         c.terminate()
     print("FAIL" if fails else "PASS")

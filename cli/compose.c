@@ -64,12 +64,36 @@ static int config(struct project *p)
 	return 0;
 }
 
+/* linoxs compose ls: the compose projects (stacks), each backed by a machine
+ * named compose-NAME. Its own command, not docker-identical (decision 0028);
+ * the containers in a stack are linoxs compose ps. */
+static int compose_ls(void)
+{
+	struct list names = { 0 };
+	int any = 0;
+
+	env_names(&names);
+	for (int i = 0; i < names.n; i++) {
+		const char *n = names.v[i];
+		if (strncmp(n, "compose-", 8))
+			continue;
+		if (!any++)
+			printf("%-28s %s\n", "NAME", "STATUS");
+		printf("%-28s %s\n", n + 8, is_up(n) ? "running" : "stopped");
+	}
+	if (!any)
+		fprintf(stderr, "linoxs: no compose projects (linoxs compose up starts one)\n");
+	return 0;
+}
+
 int compose_cmd(int argc, char **argv)
 {
 	const char *file = NULL, *name = NULL, *dir = NULL;
 	int i = 0;
 
 	fail_status = 1;
+	if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list")))
+		return compose_ls();
 	for (; i < argc && argv[i][0] == '-'; i++) {
 		if ((!strcmp(argv[i], "-f") || !strcmp(argv[i], "--file")) && i + 1 < argc)
 			file = argv[++i];
@@ -81,7 +105,7 @@ int compose_cmd(int argc, char **argv)
 			fail("compose: %s: not an option here", argv[i]);
 	}
 	if (i == argc)
-		fail("usage: linoxs compose [-f FILE] [-p NAME] up [-d] | down [-v] | ps | logs [-f] [SERVICE] |\n"
+		fail("usage: linoxs compose ls | [-f FILE] [-p NAME] up [-d] | down [-v] | ps | logs [-f] [SERVICE] |\n"
 		     "       exec SERVICE PROGRAM [ARGS...] | stop | start | restart | config");
 	struct project p = { 0 };
 	if (!dir)

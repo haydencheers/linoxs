@@ -22,7 +22,7 @@ check() { # NAME GOT WANT (a pattern)
 }
 E() { tools/lib/timeout.pl 120 "$X" exec -u root gpu "$@" </dev/null; }
 
-[ -e "$LINOXS_HOME/envs/gpu" ] || "$X" create gpu --image debian:13 </dev/null || exit 1
+[ -e "$LINOXS_HOME/envs/gpu" ] || "$X" environment new gpu debian:13 </dev/null || exit 1
 "$X" start gpu </dev/null >/dev/null 2>&1
 E sh -c 'command -v chromium && command -v firefox-esr && command -v python3 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y mesa-vulkan-drivers chromium firefox-esr python3; }' >"$tmp/apt" 2>&1 || { tail -3 "$tmp/apt"; echo "FAIL  cannot install the browsers"; exit 1; }
 "$X" exec -i -u root gpu sh -c 'cat > /tmp/browser.py' < tools/gpu/browser.py

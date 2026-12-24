@@ -487,7 +487,7 @@ static void the_machine(const struct project *p, const struct plan *pl)
 
 	if (!env_exists(m)) {
 		fprintf(stderr, "linoxs: compose: making the machine %s (once)\n", m);
-		if (self(NULL, "create", m, "--image", BASE_IMAGE, NULL) ||
+		if (self(NULL, "environment", "new", m, BASE_IMAGE, NULL) ||
 		    self(NULL, "run", "-u", "root", m, "apk", "add", "-q", "iproute2", "nftables", NULL))
 			fail("compose: the machine %s could not be made", m);
 		FILE *f = fopen(file_of(m, "compose"), "w");

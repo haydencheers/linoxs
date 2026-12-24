@@ -33,7 +33,7 @@ vm() { ps -axo pid=,command= | awk -v d="envs/$1/disk.ext4" '/linoxs-vm/ && inde
 
 base() { # DISTRO IMAGE INSTALL
 	[ -d "$LINOXS_HOME/envs/systemd-$1" ] && return
-	"$X" create "systemd-$1" --image "$2" --init systemd && "$T" 500 "$X" run "systemd-$1" sh -ec "$3" </dev/null >/dev/null &&
+	"$X" environment new "systemd-$1" "$2" --init systemd && "$T" 500 "$X" run "systemd-$1" sh -ec "$3" </dev/null >/dev/null &&
 		L stop "systemd-$1"
 }
 apt='export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq systemd-sysv dbus libpam-systemd dbus-user-session sudo postgresql nginx'
@@ -124,7 +124,7 @@ p=$((28000 + $$ % 3900))
 distro debian $p >"$tmp/1" 2>&1 & distro ubuntu $((p + 1)) >"$tmp/2" 2>&1 & distro fedora $((p + 2)) >"$tmp/3" 2>&1 &
 {
 	D=alpine
-	L create sd-$$-alpine --image alpine:3 --init systemd 2>/dev/null
+	L environment new sd-$$-alpine alpine:3 --init systemd 2>/dev/null
 	check "without systemd in it: says so, and runs the program" "$(R sd-$$-alpine sh -c 'echo ran; exit 3' 2>&1 | sed -n '1s/ in this.*//p; $p'; R sd-$$-alpine sh -c 'exit 3' 2>/dev/null; echo $?)" "$(printf 'linoxs: systemd is not installed\nran\n3')"
 	check "not for containers and one-off runs" "$(L run --init systemd alpine:3 true 2>&1 | grep -c 'is for environments')$(L run -d --init systemd alpine:3 true 2>&1 | grep -c 'is for environments')" 11
 	check "docker's --init stays docker's" "$(R --init alpine:3 echo a) $(R --init=true alpine:3 echo b)" "a b"

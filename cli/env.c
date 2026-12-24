@@ -1769,20 +1769,6 @@ int env_gui(int argc, char **argv)
 }
 
 /* NAME, with options before or after it. */
-static const char *name_and_options(int argc, char **argv, struct opts *o, const char *use)
-{
-	const char *name = NULL;
-	int i = o ? parse(o, argc, argv) : 0;
-
-	if (i < argc)
-		name = argv[i++];
-	if (o && i < argc)
-		i += parse(o, argc - i, argv + i);
-	if (!name || i != argc)
-		fail("usage: linoxs %s", use);
-	return name;
-}
-
 static void copy_file(const char *from, const char *to)
 {
 	if (clonefile(from, to, 0) && errno != ENOENT)
@@ -2311,28 +2297,84 @@ void env_make(const char *name, struct opts *o, int container, const struct list
 		net_join(o->networks.v[i], name, &o->net_aliases, o->ip);
 }
 
-/* create NAME --image IMAGE, or docker's create [OPTIONS] IMAGE [PROGRAM] */
+/* linoxs create [OPTIONS] IMAGE [PROGRAM]: docker's create, a container.
+ * An environment is made with linoxs environment new NAME IMAGE (env_new). */
 int env_create(int argc, char **argv)
 {
 	struct opts o = { 0 };
-	int n = parse(&o, argc, argv), ours = o.image && !o.name;
 
-	for (int i = n; i < argc && !ours; i++)
-		ours = !o.name && (!strcmp(argv[i], "--image") || !strncmp(argv[i], "--image=", 8));
-	if (!ours)
-		return container_create(&o, argc - n, argv + n);
+	for (int i = 0; i < argc; i++)
+		if (!strcmp(argv[i], "--image") || !strncmp(argv[i], "--image=", 8))
+			fail("linoxs create makes a container, like docker create. To make a\n"
+			     "named, lasting environment, use: linoxs environment new NAME IMAGE");
+	int n = parse(&o, argc, argv);
+	return container_create(&o, argc - n, argv + n);
+}
 
-	memset(&o, 0, sizeof(o));
-	const char *name = name_and_options(argc, argv, &o,
-		"create NAME --image IMAGE [--size SIZE] [OPTIONS]");
+/* linoxs environment new NAME IMAGE [OPTIONS], and the shorter linoxs env new:
+ * a named Linux system that keeps its changes. NAME comes first, then IMAGE,
+ * in contrast to create and run, which name a container last (docker's way).
+ * IMAGE may also be given as --image, but the two positional words are the
+ * documented form. */
+int env_new(int argc, char **argv)
+{
+	struct opts o = { 0 };
+	const char *use = "environment new NAME IMAGE [--size SIZE] [OPTIONS]";
+	const char *pos[3] = { 0 };
+	int np = 0, i = 0;
+
+	while (i < argc) {
+		i += parse(&o, argc - i, argv + i);
+		if (i < argc) {
+			if (np < 3)
+				pos[np] = argv[i];
+			np++;
+			i++;
+		}
+	}
+	const char *name = np > 0 ? pos[0] : NULL;
+	const char *image = np > 1 ? pos[1] : o.image;
+	if (!name || !image || np > 2 || (np > 1 && o.image && strcmp(o.image, pos[1])))
+		fail("usage: linoxs %s", use);
+	o.image = image;
 	env_free_name(name);
 	if (o.health.n)
 		fail("health checks are for containers: linoxs create --name NAME [OPTIONS] IMAGE");
 	if (o.root || o.disk || o.rm || o.detach || o.cidfile || o.name)
-		fail("--root, --disk, --rm, --detach, --cidfile and --name are not for create NAME");
+		fail("--root, --disk, --rm, --detach, --cidfile and --name are not for environment new");
 	env_make(name, &o, 0, NULL, NULL);
-	fprintf(stderr, "linoxs: created %s from %s\n", name, o.image);
+	fprintf(stderr, "linoxs: created environment %s from %s\n", name, o.image);
 	return 0;
+}
+
+/* linoxs environment ... and the shorter linoxs env ...: the one home for
+ * everything to do with environments (decision 0028). The verbs with no docker
+ * meaning (new, ls, shell, gui, apps, ssh, copy, backup, restore, up) run their
+ * own code; those a container also has (rm, start, stop, restart, update,
+ * inspect, cp, share) are handed to docker_word, which already acts on an
+ * environment named to it. The env-only verbs are also kept at the top level as
+ * shortcuts (linoxs shell, linoxs ls ...); the shared ones are not, so there is
+ * no overlap there with the container commands. */
+int environment_cmd(int argc, char **argv)
+{
+	static const struct { const char *w; int (*f)(int, char **); } own[] = {
+		{ "new", env_new }, { "ls", env_ls }, { "list", env_ls }, { "shell", env_shell },
+		{ "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "copy", env_copy },
+		{ "backup", env_backup }, { "restore", env_restore }, { "up", env_up },
+	};
+	if (argc < 1 || !strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))
+		fail("usage: linoxs environment new NAME IMAGE [OPTIONS]  (also: linoxs env ...)\n"
+		     "       ls, rm, start, stop, restart, shell, gui, apps, ssh, cp, copy,\n"
+		     "       backup, restore, up, update, inspect, share");
+	for (size_t i = 0; i < sizeof(own) / sizeof(*own); i++)
+		if (!strcmp(argv[0], own[i].w))
+			return own[i].f(argc - 1, argv + 1);
+	int st = docker_word(argc, argv);	/* rm, start, stop, restart, update, inspect, cp, share */
+	if (st >= 0)
+		return st;
+	fail("linoxs environment: %s is not one of its commands (new, ls, rm, start, stop,\n"
+	     "       restart, shell, gui, apps, ssh, cp, copy, backup, restore, up, update,\n"
+	     "       inspect, share)", argv[0]);
 }
 
 int env_shell(int argc, char **argv)

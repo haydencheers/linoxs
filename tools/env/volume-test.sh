@@ -108,7 +108,7 @@ db() { # start it, and wait until it answers
 }
 # over TCP: the server that sets up a new database does not listen there
 sql() { L run $P-db psql -h 127.0.0.1 -U postgres -Atc "$1"; }
-make() { L create $P-db --image postgres:17 -m 1G -e POSTGRES_PASSWORD=x -e POSTGRES_HOST_AUTH_METHOD=trust -v $P-pg:/var/lib/postgresql/data >/dev/null 2>&1; }
+make() { L environment new $P-db postgres:17 -m 1G -e POSTGRES_PASSWORD=x -e POSTGRES_HOST_AUTH_METHOD=trust -v $P-pg:/var/lib/postgresql/data >/dev/null 2>&1; }
 make; db; sql 'create table t(n int); insert into t select generate_series(1,50000)' >/dev/null
 has "volume rm names the environment that has it" "$(L volume rm $P-pg 2>&1)" "belongs to the environment $P-db"
 L stop $P-db >/dev/null 2>&1; wait $bg 2>/dev/null
@@ -128,7 +128,7 @@ check "kept for the next machine" "$(L run --no-net -v "$tmp/own:/data" -w /data
 check "the Mac's own owner and contents stay" "$(stat -f %u "$tmp/own/ro") $(cat "$tmp/own/d/f")" "$(id -u) mine"
 # shared folders and files added and taken away after it was made
 mkdir -p "$tmp/later"; echo later >"$tmp/later/a"; echo one >"$tmp/onefile"
-L create vupd --image alpine:3 >/dev/null 2>&1
+L environment new vupd alpine:3 >/dev/null 2>&1
 L update -v "$tmp/later:/later:ro" -v "$tmp/onefile:/etc/one" vupd >/dev/null
 check "update -v: a folder and a file from the next start" "$(L run vupd sh -c 'cat /later/a /etc/one; touch /later/b 2>/dev/null || echo ro')" "later
 one

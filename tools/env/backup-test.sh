@@ -30,7 +30,7 @@ sums='cd / && find usr etc root data -xdev -type f ! -path etc/hosts -print0 | s
 left() { ls -A "$LINOXS_HOME/envs" | grep -c -e "-$1\$"; }	# of process $1
 
 mkdir "$tmp/mac"
-L create $P-a --image debian:13 -e SAVED=yes -v "$tmp/mac:/mac" </dev/null 2>"$tmp/err" || cat "$tmp/err"
+L environment new $P-a debian:13 -e SAVED=yes -v "$tmp/mac:/mac" </dev/null 2>"$tmp/err" || cat "$tmp/err"
 want=$(L run $P-a sh -c "mkdir /data; head -c 60000000 /dev/urandom >/data/big; ln -s big /data/link; chown 7:8 /data/big; $sums" </dev/null)
 L start $P-a </dev/null 2>/dev/null
 out=$(L backup $P-a "$tmp/a.tar.gz" 2>&1); check "a running one is refused" "$? ${out##*: }" "125 $P-a is running (linoxs stop $P-a first)"

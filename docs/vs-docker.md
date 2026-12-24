@@ -57,7 +57,7 @@ command lines with real docker and with linoxs and compares their output.
   decision 0024); containers never.
 - **Each container has its own disk**, not a layer: `diff` compares with the
   image and takes a few seconds.
-- **Environments** (`create NAME --image`) are linoxs's own: kept systems
+- **Environments** (`linoxs environment new`) are linoxs's own: kept systems
   that start on first use, with systemd if asked, an SSH host each, shared
   Mac folders and files that can change later (`update -v`), `backup`,
   `restore` and `copy`.

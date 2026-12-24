@@ -42,7 +42,7 @@ sleep 600
 SH
 (cd "$t" && L compose -p $p up -d >"$t/up" 2>&1) &
 (
-	L create $e --image alpine:3.21; L start $e
+	L environment new $e alpine:3.21; L start $e
 	L cp "$t/big.sh" $e:/big.sh
 	L exec -d $e sh /big.sh child
 	L exec -d $e sleep 601; L exec -d $e sleep 601

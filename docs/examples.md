@@ -120,7 +120,7 @@ when there is no arm64 image ([decision 0022](decisions/0022-amd64.md)):
 ```sh
 linoxs run --rm --platform linux/amd64 alpine:3.21 uname -m      # x86_64
 linoxs run --rm alpine:3.21 uname -m                             # aarch64: the name keeps both
-linoxs create old --platform linux/amd64 --image debian:13       # an environment, amd64 throughout
+linoxs environment new old debian:13 --platform linux/amd64       # an environment, amd64 throughout
 ```
 
 In a compose file, `platform: linux/amd64` on a service does the same; the
@@ -169,7 +169,7 @@ tomorrow. It starts with the first program run in it (about 0.3 s) and stops
 after the last.
 
 ```sh
-linoxs create dev --image debian:13 -v ~/src:/src --size 64G
+linoxs environment new dev debian:13 -v ~/src:/src --size 64G
 linoxs shell dev                                 # a login shell, as you
 linoxs run -u root dev apt-get install -y build-essential
 linoxs run dev make -C /src                      # in the same system
@@ -228,7 +228,7 @@ linoxs up --yes          # without asking (CI)
 Optional, per environment. Services start with it and stop in order.
 
 ```sh
-linoxs create srv --image debian:13 --init systemd
+linoxs environment new srv debian:13 --init systemd
 linoxs run -u root srv apt-get install -y nginx postgresql
 linoxs start srv                                 # about 2.6 s with systemd
 linoxs run srv systemctl status nginx
@@ -267,7 +267,7 @@ environment's next start (on for desktops; the Linoxs app has a switch for
 it on each environment's page):
 
 ```sh
-linoxs create dev --image debian:13 --mac-files
+linoxs environment new dev debian:13 --mac-files
 linoxs update --no-mac-files dev     # off again, from the next start
 linoxs run dev ls /Users/you ~/Mac /Volumes
 ```
@@ -411,7 +411,7 @@ For what `linoxs compose` does not take, Docker's own daemon runs unchanged
 in an environment, and Docker Compose with it, for compatibility:
 
 ```sh
-linoxs create builder --image docker:dind -m 4G -p 8080:8080 -v "$PWD:/app"
+linoxs environment new builder docker:dind -m 4G -p 8080:8080 -v "$PWD:/app"
 linoxs start builder
 linoxs exec -d builder dockerd
 linoxs exec builder sh -c 'until docker info >/dev/null 2>&1; do sleep 0.2; done'

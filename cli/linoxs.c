@@ -44,9 +44,10 @@ static const char *usage_text =
 	"its forms: --name=value, -it, -p8080:80.\n"
 	"\n"
 	"Environments: named Linux systems that keep their changes\n"
-	"       linoxs create NAME --image IMAGE [--size SIZE] [OPTIONS]\n"
+	"       linoxs environment new NAME IMAGE [--size SIZE] [OPTIONS]   (or: env new)\n"
 	"                                with --init systemd, services run in it too;\n"
-	"                                with --mac-files, your home folder and drives\n"
+	"                                with --mac-files, your home folder and drives.\n"
+	"                                linoxs env ... is the home for all of the below\n"
 	"       linoxs run [OPTIONS] NAME [PROGRAM [ARGS...]]\n"
 	"       linoxs shell NAME        a shell in it\n"
 	"       linoxs up [--yes] [PROGRAM...]    the environment that the file linoxs.conf\n"
@@ -750,9 +751,9 @@ static int run(int argc, char **argv)
 		}
 	}
 	if (o.systemd)
-		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
+		fail("--init systemd is for environments: linoxs environment new NAME IMAGE --init systemd");
 	if (o.mac_files)
-		fail("--mac-files is for environments: linoxs create NAME --image IMAGE --mac-files; "
+		fail("--mac-files is for environments: linoxs environment new NAME IMAGE --mac-files; "
 		     "for a container, -v the folders it needs");
 	health_options_ok(&o);
 	if ((o.name || o.detach || o.cidfile) && o.image)
@@ -957,7 +958,7 @@ int main(int argc, char **argv)
 	if (argc >= 2 && !strcmp(argv[1], "build"))	/* with a help of its own */
 		return build_cmd(argc - 2, argv + 2);
 	static const struct { const char *name; int (*f)(int, char **); } cmds[] = {
-		{ "create", env_create }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
+		{ "create", env_create }, { "environment", environment_cmd }, { "env", environment_cmd }, { "shell", env_shell }, { "gui", env_gui }, { "apps", env_apps }, { "ssh", env_ssh }, { "up", env_up }, { "autostart", autostart }, { "ls", env_ls },
 		{ "copy", env_copy }, { "backup", env_backup }, { "restore", env_restore },
 		{ "volume", volume_cmd }, { "network", network_cmd }, { "compose", compose_cmd }, { "system", system_cmd }, { "version", version }, { "info", info_cmd },
 	};

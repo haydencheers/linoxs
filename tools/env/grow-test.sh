@@ -24,7 +24,7 @@ fsck() { L run --no-net --no-cwd --root "$(dirname "$X")/../guest/unpack-root" -
 files='cd / && find usr etc root -xdev -type f ! -path etc/hosts -print0 | sort -z | xargs -0 sha256sum | sha256sum'
 room='df -BG --output=size / | tail -1 | tr -dc 0-9'
 
-L create $P-a --image debian:13 2>/dev/null & L create $P-b --image debian:13 2>/dev/null & wait
+L environment new $P-a debian:13 2>/dev/null & L environment new $P-b debian:13 2>/dev/null & wait
 want=$(L run $P-a sh -c "head -c 30000000 /dev/urandom >/root/big; $files")
 check "a running one is refused, with what to do" \
 	"$(L start $P-a >/dev/null 2>&1; L update --size 40G $P-a 2>&1 | sed 's/.*: //') $(gb $P-a)" "$P-a is running (linoxs stop $P-a first) 16"

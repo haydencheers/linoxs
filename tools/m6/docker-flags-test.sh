@@ -106,7 +106,7 @@ wait
 
 E=t-$$-flags
 L() { "$root/tools/lib/timeout.pl" 90 "$B" "$@" </dev/null 2>&1; }
-L create $E --image debian:13 --hostname=box --add-host db:10.1.2.3 --ulimit nofile=77 --cap-drop=ALL --cap-add chown --shm-size 1m --read-only --pids-limit -1 -v "$tmp/file:/conf:ro" --tmpfs /scratch >/dev/null
+L environment new $E debian:13 --hostname=box --add-host db:10.1.2.3 --ulimit nofile=77 --cap-drop=ALL --cap-add chown --shm-size 1m --read-only --pids-limit -1 -v "$tmp/file:/conf:ro" --tmpfs /scratch >/dev/null
 check "an environment keeps these options" "$(L run $E sh -c 'hostname; getent hosts db | cut -d" " -f1; head -1 /conf; grep -c " /scratch tmpfs" /proc/mounts' | tr '\n' ' ')" "box 10.1.2.3 hello 1 "
 check "and the settings" "$(L run $E bash -c 'ulimit -n; grep CapEff /proc/self/status | cut -f2; df -k --output=size /dev/shm | tail -1 | tr -d " "; (echo >/x) 2>/dev/null || echo read-only' | tr '\n' ' ')" "77 0000000000000001 1024 read-only "
 L start $E >/dev/null

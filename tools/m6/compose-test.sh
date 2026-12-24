@@ -24,7 +24,7 @@ up() {	# in the background, as from a terminal's one command
 	echo "no answer"; tail -20 "$tmp/log"
 }
 trap '"$B" stop $E >/dev/null 2>&1; "$B" rm $E >/dev/null 2>&1; rm -r "$tmp"' EXIT
-"$B" create $E --image docker:dind -m 4G -p $p:8080 -v "$root/tools/m6/compose-dind:/app:ro" 2>/dev/null
+"$B" environment new $E docker:dind -m 4G -p $p:8080 -v "$root/tools/m6/compose-dind:/app:ro" 2>/dev/null
 t=$SECONDS
 check "one command: images pulled, one built, three services up" "$(up)" "visits: 1 in the database, 1 in the cache"
 echo "      in $((SECONDS - t)) s"

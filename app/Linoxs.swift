@@ -733,7 +733,7 @@ struct NewSheet: View {
     var command: [String] {
         let n = name.isEmpty ? "NAME" : name
         return ["linoxs"] + (desktop ? ["desktop", "new", n, kind] + (macFiles ? [] : ["--no-mac-files"])
-                             : ["create", n, "--image", image] + (systemd ? ["--init", "systemd"] : []) + (macFiles ? ["--mac-files"] : []))
+                             : ["environment", "new", n, image] + (systemd ? ["--init", "systemd"] : []) + (macFiles ? ["--mac-files"] : []))
     }
 
     func create() {

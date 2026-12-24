@@ -41,7 +41,7 @@ fi
 
 # --- only linoxs
 E=env-$$
-L create $E --image debian:13 2>/dev/null
+L environment new $E debian:13 2>/dev/null
 L run $E sh -c 'echo mine >/root/f' </dev/null
 L run -d --name con alpine:3 sleep 300 >/dev/null
 check "ps -a shows no environment, ls both" "$(L ps -a --format '{{.Names}}') $(L ls | awk 'NR>1{print $1}' | sort | xargs)" "con con $E"

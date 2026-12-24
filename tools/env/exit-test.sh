@@ -37,11 +37,11 @@ fsck() {	# is the stopped environment's disk consistent as it lies?
 }
 wait_for() { for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return 0; sleep 0.1; done; return 1; }
 
-L create $E --image debian:13 -p 127.0.0.1:$port:8000 -e SAVED=yes -v "$tmp:/mac" </dev/null 2>"$tmp/err"
+L environment new $E debian:13 -p 127.0.0.1:$port:8000 -e SAVED=yes -v "$tmp:/mac" </dev/null 2>"$tmp/err"
 check "create" "$? $(tail -1 "$tmp/err")" "0 linoxs: created $E from debian:13"
 id=$(head -1 "$LINOXS_HOME/refs/docker.io%2Flibrary%2Fdebian:13" | cut -c8-)
 check "a prepared disk is kept with the image, for the next" "$(stat -f %Lp "$LINOXS_HOME/images/$id/writable-1.ext4")" 444
-L create $E --image debian:13 </dev/null 2>"$tmp/err"
+L environment new $E debian:13 </dev/null 2>"$tmp/err"
 check "a name is used once" "$? $(cat "$tmp/err")" "125 linoxs: $E already exists"
 
 # E.2
@@ -85,7 +85,7 @@ check "the user database is in order" "$(L run $E sh -c "pwck -r | grep -c $me; 
 check "run and shell are root's as before; -u chooses" \
 	"$(L run $E id -un </dev/null) $(L run -u $me $E id -un </dev/null) $(G -u nobody $E sh -c 'id -un >&2')" "root $me nobody"
 # owner, 21 Dec 2026: the image's user, unless the command line names one
-L create $E-usr --image memcached:latest >/dev/null 2>&1
+L environment new $E-usr memcached:latest >/dev/null 2>&1
 check "run and shell are the image's user (memcached: memcache); -u chooses" \
 	"$(L run $E-usr id -un </dev/null) $(echo 'id -un' | L shell $E-usr 2>/dev/null | tail -1) $(L run -u root $E-usr id -un </dev/null) $(echo 'id -un' | L shell -u root $E-usr 2>/dev/null | tail -1)" \
 	"memcache memcache root root"
@@ -168,7 +168,7 @@ for i in 1 2 3 4 5 6 7 8; do L run $E sh -c "echo $i >>/root/all" </dev/null & d
 wait
 check "eight at once, from stopped" "$(L run $E sort /root/all </dev/null | tr -d '\n') $(cat "$tmp/par")" "12345678 "
 
-L create $F --image debian:13 --size 40G </dev/null 2>/dev/null
+L environment new $F debian:13 --size 40G </dev/null 2>/dev/null
 check "environments are separate; --size" "$(L run --no-net $F sh -c 'ls /root/kept 2>/dev/null; df -BG / | awk "END{print (\$2+0 > 36)}"' </dev/null)" "1"
 L rm $E $F 2>/dev/null
 check "rm" "$? $(ls "$LINOXS_HOME/envs" | grep -c "t-$$")" "0 0"

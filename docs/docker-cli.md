@@ -28,7 +28,7 @@ A row covers all options of its command, unless a section below lists them.
 | docker | linoxs | Notes |
 |---|---|---|
 | `run` | differs | Below. With `--name`, `--detach` or `--cidfile` as docker's; otherwise nothing is kept after the program ends, as with `--rm`. The first word may also be an environment's name |
-| `create` | same | With `--image` it is linoxs's own: `create NAME --image IMAGE` makes an environment without a main program; with `--mac-files`, it has the Mac's home folder and drives at their own paths (decision 0024) |
+| `create` | same | Makes a container, as docker's does. A named, lasting environment is `linoxs environment new NAME IMAGE` instead (decision 0028) |
 | `start` | same | Below. An environment without a main program waits for `run` and `shell` |
 | `stop` | same | Below. The main program is not process 1, so without a handler of its own SIGTERM ends it at once |
 | `rm` | same | Below. Environments too, if named |
@@ -58,7 +58,7 @@ A row covers all options of its command, unless a section below lists them.
 | `push` | differs | One name at a time; `--all-tags` is refused. Sends an OCI manifest of the one image the name stands for (linux/arm64), not the index it was pulled with |
 | `save` | same | An OCI image layout with docker's `manifest.json` too, which `docker load` and `linoxs load` take. `--platform` is accepted: there is only linux/arm64 |
 | `history` | differs | Below; no sizes |
-| `container prune` | same | Never environments made with `create NAME --image` |
+| `container prune` | same | Never environments (`linoxs environment new`) |
 | `image prune` | same | Below. An image without a name goes at once here, so without `--all` there is little to delete |
 | `volume create`, `volume ls`, `volume rm` | same | Below |
 | `volume inspect` | same | Below. `Mountpoint` is the volume's disk, a file on the Mac |
@@ -151,7 +151,7 @@ With come in this way (decision 0023).
 | `--shm-size` | differs | Without it `/dev/shm` may use half of the memory; docker's has 64 MB |
 | `--sig-proxy` | differs | Always so; `false` is refused |
 | `--stop-signal`, `--stop-timeout` | same | Without them the image's signal, then SIGTERM; 10 seconds |
-| `--storage-opt` | no | `linoxs create --size` |
+| `--storage-opt` | no | `linoxs environment new --size` |
 | `--sysctl` | same | Any the kernel has: docker allows some only |
 | `--tmpfs` | same | |
 | `--tty` | differs | There is a terminal if linoxs has one; with `--detach` as docker's |

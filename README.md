@@ -85,7 +85,7 @@ servers that make many small calls (nginx, Redis) are slower. See below.
 - **Environments** that keep their changes, with systemd if wanted:
 
   ```sh
-  linoxs create dev --image debian:13 -v ~/src:/src
+  linoxs environment new dev debian:13 -v ~/src:/src
   linoxs shell dev
   linoxs ssh --config && ssh dev.linoxs      # for editors
   linoxs share dev ~/Documents               # while it runs, at the same path

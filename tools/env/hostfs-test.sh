@@ -81,7 +81,7 @@ check "--root DIR: read-only on the Mac's side" "$(line root) / $(line rootwrite
 check "--root DIR: nothing else reached" "$(line other)" "rc=255"
 
 # ---- an environment: linoxs share while it runs ----
-L create $P-env --image alpine:3.21 >/dev/null 2>&1
+L environment new $P-env alpine:3.21 >/dev/null 2>&1
 L start $P-env >/dev/null 2>&1
 got=$(L exec $P-env sh -c "$M; m before $tmp/share")
 check "before linoxs share: refused" "$(line before)" "rc=255"
@@ -102,7 +102,7 @@ check "after a restart it is gone" "$(line ls) $(line after)" " rc=255"
 
 # ---- --mac-files: the home folder and drives at their own paths (decision 0024) ----
 me=$(id -un); mac_home=$(cd ~ && pwd -P)
-L create $P-mac --image alpine:3.21 --mac-files >/dev/null 2>&1
+L environment new $P-mac alpine:3.21 --mac-files >/dev/null 2>&1
 check "--mac-files is saved, and ls --format json says so" \
 	"$(L ls --format json | python3 -I -c 'import json,sys; print([e["MacFiles"] for e in json.load(sys.stdin) if e["Name"]==sys.argv[1]])' $P-mac)" "[True]"
 got=$(L run -u "$me" $P-mac sh -c "echo \"home: \$(ls -d $root)\"; echo \"link: \$(readlink ~/Mac)\"

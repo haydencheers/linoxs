@@ -21,7 +21,7 @@ check() { # NAME GOT WANT (a pattern)
 		echo "FAIL  $1"; echo "  got:  $2"; echo "  want: $3"; fails=$((fails + 1)); fi
 }
 
-[ -e "$LINOXS_HOME/envs/gpu" ] || "$X" create gpu --image debian:13 </dev/null || exit 1
+[ -e "$LINOXS_HOME/envs/gpu" ] || "$X" environment new gpu debian:13 </dev/null || exit 1
 "$X" start gpu </dev/null >/dev/null 2>&1
 tar cf - -C tools/gpu --no-xattrs draw.c draw.vert draw.frag trap.c ints.c rows.c in-linux.sh | "$X" exec -i gpu sh -c '
 	mkdir -p /opt/draw && cd /opt/draw && tar xf - || exit 1

@@ -103,6 +103,8 @@ int env_exists(const char *name);
 int env_run(const char *name, const struct opts *given, int nopts, char **optv,
 	    int argc, char **argv);
 int env_create(int argc, char **argv);
+int env_new(int argc, char **argv);
+int environment_cmd(int argc, char **argv);
 int env_shell(int argc, char **argv);
 int env_gui(int argc, char **argv);
 void desktop_refresh(const char *name);

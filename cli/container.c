@@ -351,9 +351,9 @@ static const char *make(struct opts *o, int argc, char **argv)
 	if (o->root || o->disk)
 		fail("--root and --disk are not for containers");
 	if (o->systemd)
-		fail("--init systemd is for environments: linoxs create NAME --image IMAGE --init systemd");
+		fail("--init systemd is for environments: linoxs environment new NAME IMAGE --init systemd");
 	if (o->mac_files)
-		fail("--mac-files is for environments: linoxs create NAME --image IMAGE --mac-files; "
+		fail("--mac-files is for environments: linoxs environment new NAME IMAGE --mac-files; "
 		     "for a container, -v the folders it needs");
 	env_free_name(name);
 	if (o->cidfile && !access(o->cidfile, F_OK))
@@ -378,8 +378,8 @@ int container_create(struct opts *o, int argc, char **argv)
 		fail("--detach is for run");
 	if (!o->image) {
 		if (!argc)
-			fail("usage: linoxs create NAME --image IMAGE [OPTIONS]\n"
-			     "   or: linoxs create [--name NAME] [OPTIONS] IMAGE [PROGRAM [ARGS...]]");
+			fail("usage: linoxs create [--name NAME] [OPTIONS] IMAGE [PROGRAM [ARGS...]]\n"
+			     "   (an environment is linoxs environment new NAME IMAGE)");
 		o->image = *argv++;
 		argc--;
 	}

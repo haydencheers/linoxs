@@ -31,7 +31,7 @@ has() { # NAME GOT PART
 }
 
 mkdir "$tmp/mac"; me=$(id -un | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9_-')
-L create $A --image debian:13 -v "$tmp/mac:/mac" -e 'SAVED=a "b" \c $d' 2>"$tmp/e1" </dev/null & L create $D --image alpine:3 2>"$tmp/e2" </dev/null & wait
+L environment new $A debian:13 -v "$tmp/mac:/mac" -e 'SAVED=a "b" \c $d' 2>"$tmp/e1" </dev/null & L environment new $D alpine:3 2>"$tmp/e2" </dev/null & wait
 # As environments made before 20 Dec 2026: gui's user must not change by this
 rm "$LINOXS_HOME/envs/$D/person"
 out=$(L ssh --stdio $A.linoxs 2>&1 </dev/null); check "without a server it says what to do" "$out" "linoxs: $A has no SSH server: linoxs ssh $A installs one"

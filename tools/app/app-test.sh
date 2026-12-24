@@ -37,7 +37,7 @@ fi
 check "ls --format json has what the app reads" "$(build/host/linoxs ls --format json | python3 -I -c 'import json,sys; l=json.load(sys.stdin); print(all({"Name","Image","State","Programs","Memory","Disk","DiskSize","MemorySize","Cpus","Desktop","Systemd","MacFiles"} <= set(e) for e in l))')" True
 # A larger disk: the sheet, and what its button does
 r=appr$$; app=build/host/Linoxs.app/Contents/MacOS/Linoxs
-tools/lib/timeout.pl 60 build/host/linoxs create $r --image alpine:3 >/dev/null 2>&1
+tools/lib/timeout.pl 60 build/host/linoxs environment new $r alpine:3 >/dev/null 2>&1
 tools/lib/timeout.pl 60 $app --snapshot "$t/resize.png" --detail $r --new resize >/dev/null
 check "the Resize sheet draws" "$? $(test -s "$t/resize.png" && echo yes)" "0 yes"
 check "resized: to 24 GB" "$(tools/lib/timeout.pl 60 $app --resize $r 24)" "$r: 24 GB"
@@ -52,7 +52,7 @@ tools/lib/timeout.pl 60 build/host/linoxs rm $r >/dev/null 2>&1
 # The menu bar's menu (--menu prints it): two that run, at the top, with
 # Stop; Stop All, as more than one runs
 a=appm$$a b=appm$$b
-for e in $a $b; do tools/lib/timeout.pl 120 build/host/linoxs create $e --image alpine:3 >/dev/null 2>&1 &&
+for e in $a $b; do tools/lib/timeout.pl 120 build/host/linoxs environment new $e alpine:3 >/dev/null 2>&1 &&
 	tools/lib/timeout.pl 120 build/host/linoxs start $e >/dev/null 2>&1; done
 menu=$(tools/lib/timeout.pl 60 build/host/Linoxs.app/Contents/MacOS/Linoxs --menu)
 check "the menu: what runs first, with Terminal and Stop" \

@@ -42,7 +42,7 @@ while at < n:
     at = os.lseek(a, s, os.SEEK_HOLE)
     while s < at: s += os.pwrite(b, os.pread(a, min(1 << 20, at - s), s), s)
 PY
-L create f --image debian:13 >"$tmp/out"; check "create" "$?" 0
+L environment new f debian:13 >"$tmp/out"; check "create" "$?" 0
 out=$(L run f sh -c 'head -c 50000000 /dev/urandom >/keep; sha256sum /keep >/sum; sync
 	fallocate -l 20G /big 2>&1; while fallocate -l 100M /f$((i=i+1)) 2>/dev/null; do :; done
 	dd if=/dev/zero of=/more bs=1M count=200 2>&1 | grep -o "No space.*"; rm /big /f* /more; echo x >/y && cat /y' | sort | uniq -c | awk '{$1=""; print}' | xargs)
@@ -56,7 +56,7 @@ has "what was saved is right" "$out" "/keep: OK"
 has "and we say why" "$out" "the Mac's disk is full"
 L stop f >/dev/null
 no_room() { local o; o=$(L "${@:2}"); check "$1 fails" "$?" 125; has "$1 says why" "$o" "No space left on device"; }
-no_room copy copy f g; no_room backup backup f "$V/c.gz"; no_room create create n --image debian:13; no_room restore restore "$V/b.gz" r
+no_room copy copy f g; no_room backup backup f "$V/c.gz"; no_room create environment new n debian:13; no_room restore restore "$V/b.gz" r
 check "and they leave nothing" "$(ls -A "$V/h/envs") $(ls "$V" | xargs)" "f b.gz h"
 has "reading still works" "$(L run f sha256sum -c /sum)" "/keep: OK"
 L stop f >/dev/null

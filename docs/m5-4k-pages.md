@@ -1,7 +1,8 @@
 # M5 spike: 4 KiB guest pages on a 16 KiB host
 
 Date: 18 Dec 2026. Status: spike stopped at a known wall; design below is
-a proposal, nothing past the first two steps is built.
+a proposal, nothing past the first two steps is built, and it will not be
+([decision 0029](decisions/0029-no-4k-pages.md), 24 Dec 2026).
 
 ## Why it matters
 

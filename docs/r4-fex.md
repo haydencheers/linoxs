@@ -2,7 +2,9 @@
 
 Date: 22 Dec 2026. Status: stopped at a known wall, 4 KiB pages (M5). The
 owner chose not to build a 4 KiB kernel for this; QEMU's user mode works
-instead (end of this page). Closed by the owner on 23 Dec 2026.
+instead (end of this page). Closed by the owner on 23 Dec 2026, looked at
+again and closed for good on 24 Dec
+([decision 0029](decisions/0029-no-4k-pages.md)).
 
 ## Method
 

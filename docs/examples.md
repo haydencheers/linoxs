@@ -447,10 +447,20 @@ linoxs system df                     # what takes room on the Mac
 
 ## The Mac app
 
-`build/host/Linoxs.app`: environments in a window. Start and stop them, open a
-shell in Terminal or a desktop, make their apps, share a folder or file, set
-their memory and CPUs, give one that is stopped a larger disk, delete them; make new environments and desktops, with what the command prints as it
-works.
+`build/host/Linoxs.app`: environments in a window. Each has a header with its
+state, the memory, CPUs and disk it has, and buttons to start or stop it and to
+open its desktop (or a shell); the rest — memory, CPUs, a larger disk, folders
+shared, delete — is in the "⋯" menu. Make new environments and desktops too,
+with what the command prints as it works.
+
+Below the header is **Programs**: a grid of the environment's graphical programs,
+each with its icon, that opens it as a Mac app (the same apps `linoxs apps` puts
+in `~/Applications/Linux` for Spotlight). Click one to run it, starting the
+environment first if it is stopped; a search box filters a long list. The grid
+is built by `linoxs apps NAME` (the "Build List" button, or "Refresh App List"
+in the menu), so it shows even while the environment is stopped and is empty
+until that has run once. `linoxs apps NAME --format json` is the same list, which
+the app reads.
 
 The page of an environment or container that runs also lists what runs inside,
 with the memory each takes, fresh every 5 seconds: its programs, the largest

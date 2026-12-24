@@ -25,6 +25,7 @@
 #include <unistd.h>
 #include "cli.h"
 #include "env.h"
+#include "json.h"
 #include "../guest/init/session.h"
 
 extern char **environ;
@@ -242,11 +243,68 @@ static int renew(const char *name, struct apps *a)
 	return 0;
 }
 
+static int by_name(const void *x, const void *y)
+{
+	const struct js *a = *(struct js *const *)x, *b = *(struct js *const *)y;
+	const struct js *an = js_get(a, "Name"), *bn = js_get(b, "Name");
+	return strcasecmp(an ? an->s : "", bn ? bn->s : "");
+}
+
+/* linoxs apps NAME --format json: the Mac apps already made for NAME (linoxs
+ * apps), each with its name and the .app to open, for the Linoxs app's grid.
+ * No session: it reads what is on disk, so it works while NAME is stopped, and
+ * is empty ([]) until linoxs apps has run for it once. */
+static int apps_json(const char *name)
+{
+	struct apps a;
+	struct js *all = js_arr();
+	struct buf b = { 0 };
+
+	if (get(file_of(name, "mac-apps"), &a) && a.dir && !access(a.dir, F_OK)) {
+		DIR *d = opendir(a.dir);
+		struct dirent *e;
+		while (d && (e = readdir(d))) {
+			size_t len = strlen(e->d_name);
+			if (len <= 4 || strcmp(e->d_name + len - 4, ".app"))
+				continue;
+			struct js *o = js_obj();
+			js_set(o, "Name", js_str(xasprintf("%.*s", (int)(len - 4), e->d_name)));
+			js_set(o, "Path", js_str(xasprintf("%s/%s", a.dir, e->d_name)));
+			js_add(all, o);
+		}
+		if (d)
+			closedir(d);
+		if (all->n)
+			qsort(all->v, all->n, sizeof(*all->v), by_name);
+	}
+	js_print(&b, all, -1);
+	put(&b, "\n", 1);
+	fwrite(b.s, 1, b.len, stdout);
+	return 0;
+}
+
 /* linoxs apps [OPTIONS] NAME, and linoxs apps --rm NAME */
 int env_apps(int argc, char **argv)
 {
 	struct opts given = { 0 };
 	struct apps a;
+
+	/* --format json: just list what is on disk (above), name anywhere */
+	for (int i = 0; i + 1 < argc; i++)
+		if ((!strcmp(argv[i], "--format") || !strcmp(argv[i], "-f")) && !strcmp(argv[i + 1], "json")) {
+			const char *name = NULL;
+			int many = 0;
+			for (int j = 0; j < argc; j++) {
+				if (j == i || j == i + 1)
+					continue;
+				if (name) many = 1; else name = argv[j];
+			}
+			if (!name || many)
+				fail("usage: linoxs apps NAME --format json");
+			need(name);
+			return apps_json(name);
+		}
+
 	int n = parse(&given, argc, argv);
 
 	if (n != argc - 1)

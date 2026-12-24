@@ -165,6 +165,23 @@ struct Inside: Decodable, Equatable {
     struct Problem: Error { let text: String }
 }
 
+/// A Linux GUI program of an environment, already turned into a Mac .app by
+/// `linoxs apps` (cli/apps.c). The grid opens the .app, which runs the program
+/// and starts the environment first if it is stopped. The list is read from
+/// disk, so it shows even when the environment is not running, and is empty
+/// until `linoxs apps` has run for it once.
+struct AppItem: Decodable, Identifiable, Hashable {
+    let Name: String
+    let Path: String
+    var id: String { Path }
+
+    static func ask(_ name: String) async -> [AppItem] {
+        let r = await Linoxs.run(["apps", name, "--format", "json"])
+        if r.status == 0, let l = try? JSONDecoder().decode([AppItem].self, from: Data(r.out.utf8)) { return l }
+        return []
+    }
+}
+
 @MainActor
 final class Model: ObservableObject {
     @Published var envs: [Env] = []
@@ -296,95 +313,196 @@ struct Detail: View {
     let env: Env
     @State private var inside: Inside?
     @State private var insideProblem: String?
+    @State private var apps: [AppItem] = []
+    @State private var appsLoaded = false
+    @State private var search = ""
     @State private var confirmDelete = false
     @State private var resizing = false
     @State private var size = "1440x900"
 
+    var busy: Bool { model.busy.contains(env.Name) }
+    var cpus: Int { env.Cpus ?? 1 }
+    var memory: Int { Int((env.MemorySize ?? 0) >> 20) }	// MB
+    var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
+
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("State", value: env.running ? "running, \(env.Programs) program\(env.Programs == 1 ? "" : "s")" : env.State)
-                LabeledContent("Image", value: env.Image ?? "–")
-                Picker(selection: Binding(get: { memory }, set: { model.act(env.Name, memoryWords(env.Name, $0)) })) {
-                    ForEach(memoryChoices(now: memory), id: \.self) { Text(memoryTitle($0)).tag($0) }
-                } label: {
-                    Text("Memory")
-                    Text(env.running ? "\(bytes(env.Memory)) used now. A change counts from its next start." : "At most; what it does not use stays the Mac's.")
-                }.disabled(model.busy.contains(env.Name))
-                Picker(selection: Binding(get: { env.Cpus ?? 1 }, set: { model.act(env.Name, cpuWords(env.Name, $0)) })) {
-                    ForEach(cpuChoices(now: env.Cpus ?? 1), id: \.self) { Text("\($0)").tag($0) }
-                } label: {
-                    Text("CPUs")
-                    if env.running { Text("A change counts from its next start.") }
-                }.disabled(model.busy.contains(env.Name))
-                LabeledContent("Disk") {
-                    HStack {
-                        VStack(alignment: .trailing) {
-                            // 0: all shared with a copy or its image
-                            Text((env.Disk == 0 ? "" : "\(ByteCountFormatter.string(fromByteCount: env.Disk, countStyle: .memory)) used on the Mac, ")
-                                 + "up to \(env.diskGB) GB")
-                            if env.State != "stopped" { Text("Stop it first to resize").font(.caption) }
-                        }
-                        Button("Resize…") { resizing = true }
-                            .disabled(env.State != "stopped" || model.busy.contains(env.Name))
-                    }
-                }
-                LabeledContent("systemd", value: env.Systemd ? "yes" : "no")
-                if let d = env.Desktop { LabeledContent("Desktop", value: title(d)) }
-            }
-            Section {
-                HStack {
-                    if env.running {
-                        Button("Stop") { model.act(env.Name, ["stop", env.Name]) }
-                    } else {
-                        Button("Start") { model.act(env.Name, ["start", env.Name]) }
-                    }
-                    Button("Open Shell") { Linoxs.shell(env.Name) }
-                    Button("Mac Apps") { model.act(env.Name, ["apps", env.Name]) }
-                        .help("Its programs with windows in ~/Applications/Linux, for Spotlight")
-                    if model.busy.contains(env.Name) { ProgressView().controlSize(.small) }
-                }
-                if env.Desktop != nil {
-                    HStack {
-                        Button("Open Desktop") { Linoxs.detach(["desktop", env.Name, size]) }
-                            .keyboardShortcut(.defaultAction)
-                        Picker("Size", selection: $size) {
-                            ForEach(["1280x800", "1440x900", "1680x1050", "1920x1200"], id: \.self) { Text($0) }
-                        }.fixedSize()
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                header
+                if appsLoaded && apps.isEmpty { buildBanner } else { programs }
+                if env.running, inside != nil || insideProblem != nil {
+                    InsidePanel(inside: inside, problem: insideProblem)
                 }
             }
-            if env.running { InsideSection(inside: inside, problem: insideProblem) }
-            Section("Shared from the Mac") {
-                Toggle(isOn: Binding(get: { env.MacFiles ?? false },
-                                     set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) })) {
-                    Text("Your home folder and drives")
-                    Text("At the same paths as on the Mac, \(home) and /Volumes, and as ~/Mac\(env.running ? ", from its next start" : ""). macOS may ask first for Desktop, Documents, Downloads and drives.")
-                }
-                HStack {
-                    Button("Share a Folder or File…") { share() }
-                    Text("under /mnt, from its next start").font(.caption).foregroundStyle(.secondary)
-                }
-                if env.running {
-                    HStack {
-                        Button("Share a Folder Now…") { shareNow() }
-                        Text("at the same path, until it stops").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Section {
-                Button("Delete…", role: .destructive) { confirmDelete = true }
-            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .formStyle(.grouped)
         .navigationTitle(env.Name)
         .task(id: "\(env.Name) \(env.State)") { await watchInside() }
+        // Reload the grid on select and whenever it starts or stops: a session
+        // ending is when linoxs rebuilds the apps on disk (apps_follow)
+        .task(id: "\(env.Name) \(env.State)") { await loadApps() }
         .sheet(isPresented: $resizing) { ResizeSheet(model: model, env: env) }
         .confirmationDialog("Delete \(env.Name) and everything in it?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { model.act(env.Name, ["rm", "-f", env.Name]) }
         } message: {
             Text("Its disk and all that is installed or saved in it go. Folders shared from the Mac stay.")
         }
+    }
+
+    // MARK: header
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(env.Name).font(.largeTitle.weight(.bold))
+                    Text(statusLine).foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 10) {
+                    if busy { ProgressView().controlSize(.small) }
+                    if env.running {
+                        Button("Shut Down") { model.act(env.Name, ["stop", env.Name]) }.disabled(busy)
+                    } else {
+                        Button("Start") { model.act(env.Name, ["start", env.Name]) }.disabled(busy)
+                    }
+                    if env.Desktop != nil {
+                        Button("Open Desktop") { Linoxs.detach(["desktop", env.Name, size]) }
+                            .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Open Shell") { Linoxs.shell(env.Name) }
+                    }
+                    Menu { overflow } label: { Image(systemName: "ellipsis.circle").font(.title2) }
+                        .menuStyle(.borderlessButton).fixedSize()
+                }
+            }
+            chips
+        }
+    }
+
+    var chips: some View {
+        HStack(spacing: 18) {
+            Label(memoryTitle(memory), systemImage: "memorychip")
+            Label("\(cpus) CPU\(cpus == 1 ? "" : "s")", systemImage: "cpu")
+            Label("\(env.diskGB) GB disk", systemImage: "internaldrive")
+            if env.Systemd { Label("systemd", systemImage: "gearshape.2") }
+            if env.MacFiles == true { Label("Mac files", systemImage: "folder.badge.person.crop") }
+        }
+        .font(.caption).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+    }
+
+    var statusLine: String {
+        if busy { return "Working…" }
+        if env.running {
+            return "Running — \(env.Programs) program\(env.Programs == 1 ? "" : "s"), \(bytes(env.Memory)) in use"
+        }
+        if let d = env.Desktop { return "Stopped — \(title(d)) desktop" }
+        return "Stopped\(env.Image.map { " — \($0)" } ?? "")"
+    }
+
+    @ViewBuilder var overflow: some View {
+        Button("Open Shell") { Linoxs.shell(env.Name) }
+        if env.Desktop != nil {
+            Picker("Desktop Size", selection: $size) {
+                ForEach(["1280x800", "1440x900", "1680x1050", "1920x1200"], id: \.self) { Text($0) }
+            }
+        }
+        Divider()
+        Button("Refresh App List") { rebuildApps() }.disabled(busy)
+        Divider()
+        Picker(selection: Binding(get: { memory }, set: { model.act(env.Name, memoryWords(env.Name, $0)) })) {
+            ForEach(memoryChoices(now: memory), id: \.self) { Text(memoryTitle($0)).tag($0) }
+        } label: { Text("Memory") }
+        Picker(selection: Binding(get: { cpus }, set: { model.act(env.Name, cpuWords(env.Name, $0)) })) {
+            ForEach(cpuChoices(now: cpus), id: \.self) { Text("\($0)").tag($0) }
+        } label: { Text("CPUs") }
+        Button("Resize Disk…") { resizing = true }.disabled(env.State != "stopped" || busy)
+        Divider()
+        Button("Share a Folder or File…") { share() }
+        if env.running { Button("Share a Folder Now…") { shareNow() } }
+        Toggle("Your Mac Home & Drives", isOn: Binding(get: { env.MacFiles ?? false },
+                set: { model.act(env.Name, ["update", $0 ? "--mac-files" : "--no-mac-files", env.Name]) }))
+        Divider()
+        Button("Delete…", role: .destructive) { confirmDelete = true }
+    }
+
+    // MARK: programs grid
+
+    var filtered: [AppItem] {
+        search.isEmpty ? apps : apps.filter { $0.Name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var programs: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Programs").font(.title2.weight(.semibold))
+                Spacer()
+                if !apps.isEmpty {
+                    TextField("Search", text: $search)
+                        .textFieldStyle(.roundedBorder).frame(width: 220)
+                }
+            }
+            if !appsLoaded {
+                HStack { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
+            } else if filtered.isEmpty {
+                Text(search.isEmpty ? "No programs." : "No programs match “\(search)”.")
+                    .foregroundStyle(.secondary).padding(.vertical, 8)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 108, maximum: 150), spacing: 16)],
+                          alignment: .leading, spacing: 24) {
+                    ForEach(filtered) { app in tile(app) }
+                }
+            }
+        }
+    }
+
+    func tile(_ app: AppItem) -> some View {
+        Button { NSWorkspace.shared.open(URL(filePath: app.Path)) } label: {
+            VStack(spacing: 8) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: app.Path))
+                    .resizable().frame(width: 52, height: 52)
+                Text(app.Name).font(.callout).multilineTextAlignment(.center)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open \(app.Name) in \(env.Name)")
+    }
+
+    var buildBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("No program list yet.")
+                Text("Build the list of this environment's apps to open them here and from Spotlight. It starts the environment briefly.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Build List") { rebuildApps() }.disabled(busy)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: work
+
+    /// (Re)build the Mac apps (linoxs apps), then reload the grid
+    func rebuildApps() {
+        Task {
+            model.busy.insert(env.Name)
+            _ = await Linoxs.run(["apps", env.Name])
+            model.busy.remove(env.Name)
+            await loadApps()
+            await model.refresh()
+        }
+    }
+
+    func loadApps() async {
+        apps = await AppItem.ask(env.Name)
+        appsLoaded = true
     }
 
     /// What runs in it, every 5 seconds while it runs and a window can be seen
@@ -403,9 +521,6 @@ struct Detail: View {
             try? await Task.sleep(for: .seconds(5))
         }
     }
-
-    var memory: Int { Int((env.MemorySize ?? 0) >> 20) }	// MB
-    var home: String { FileManager.default.homeDirectoryForCurrentUser.path }
 
     /// A folder of the Mac in the running machine, at its own path (linoxs share)
     func shareNow() {
@@ -431,35 +546,39 @@ struct Detail: View {
 }
 
 /// What runs inside an environment that runs: a Compose project's services, or
-/// its programs, the largest first. Fresh every 5 seconds while the page can
-/// be seen.
-struct InsideSection: View {
+/// its programs, the largest first. A card below the grid, fresh every 5
+/// seconds while the page can be seen.
+struct InsidePanel: View {
     let inside: Inside?
     let problem: String?
     @State private var all = false
     private let few = 8	// a desktop has dozens of programs
 
     var body: some View {
-        if inside != nil || problem != nil {
-            Section {
-                if let i = inside {
-                    if i.Items.isEmpty { Text("None").foregroundStyle(.secondary) }
-                    ForEach(Array((all || i.compose ? i.sorted : Array(i.sorted.prefix(few))).enumerated()), id: \.offset) { _, c in row(i, c) }
-                    if !i.compose && i.Items.count > few {
-                        Button(all ? "Show Fewer" : "Show All \(i.Items.count)") { all.toggle() }.buttonStyle(.link)
-                    }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(inside?.heading ?? "Running").font(.title3.weight(.semibold))
+                Spacer()
+                if let i = inside, !i.Items.isEmpty { Text(i.summary).font(.caption).foregroundStyle(.secondary) }
+            }
+            if let i = inside {
+                let list = all || i.compose ? i.sorted : Array(i.sorted.prefix(few))
+                if i.Items.isEmpty { Text("Nothing running.").foregroundStyle(.secondary) }
+                ForEach(Array(list.enumerated()), id: \.offset) { idx, c in
+                    row(i, c)
+                    if idx < list.count - 1 { Divider() }
                 }
-                if let p = problem {
-                    Label(p, systemImage: "exclamationmark.triangle").font(.caption).textSelection(.enabled)
-                }
-            } header: {
-                HStack {
-                    Text(inside?.heading ?? "Programs")
-                    Spacer()
-                    if let i = inside, !i.Items.isEmpty { Text(i.summary).font(.caption).foregroundStyle(.secondary) }
+                if !i.compose && i.Items.count > few {
+                    Button(all ? "Show Fewer" : "Show All \(i.Items.count)") { all.toggle() }.buttonStyle(.link)
                 }
             }
+            if let p = problem {
+                Label(p, systemImage: "exclamationmark.triangle").font(.caption).textSelection(.enabled)
+            }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
     }
 
     func row(_ i: Inside, _ c: Inside.Item) -> some View {

@@ -156,7 +156,7 @@ static const char *usage_text =
 	"                                none); drops the image's command\n"
 	"  -h, --hostname NAME           the host name inside\n"
 	"      --add-host NAME:ADDRESS   a line for /etc/hosts (host-gateway: the\n"
-	"                                Mac, which is also host.docker.internal)\n"
+	"                                Mac, which is also host.linoxs.internal)\n"
 	"      --cap-drop, --cap-add, --dns, --dns-option, --dns-search,\n"
 	"      --domainname, --group-add, --pids-limit, --read-only,\n"
 	"      --security-opt, --shm-size, --sysctl, --ulimit, --umask\n"

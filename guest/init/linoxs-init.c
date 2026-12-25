@@ -739,7 +739,7 @@ static void hosts_file(void)
 	}
 	host_line("127.0.0.1", "::1", "localhost", "");
 	if (net && !strcmp(net, "1"))
-		host_line("10.0.2.2", NULL, "host.docker.internal", "");
+		host_line("10.0.2.2", NULL, "host.linoxs.internal", "");
 
 	char *name = decode_list(getenv("LINOXS_NAME"))[0];
 	own_name(net && !strcmp(net, "1") ? "10.0.2.15" : "127.0.1.1", name && *name ? name : "linoxs");

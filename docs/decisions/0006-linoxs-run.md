@@ -83,7 +83,7 @@ image, which is pulled if it is missing.
 | `-e`, `--env-file`, `-w`, `-u`, `--entrypoint`, `-h`, `--add-host`, `-m` | the same |
 | `--cpus 1.5` | whole CPUs, rounded up |
 | `--network none` | the same; other networks, `host` included, are refused |
-| `host.docker.internal` | the Mac, as in Docker Desktop |
+| `host.linoxs.internal` | the Mac. Not Docker Desktop's `host.docker.internal` (owner, 25 Dec 2026); what needs that name takes `--add-host host.docker.internal:host-gateway`, as with Docker on Linux |
 | `--rm` | as docker's with `--name` or `-d` (decision 0012). A run without those never keeps changes, with or without it |
 | `-i`, `-t` | accepted. Input is always passed on, and the program has a terminal when linoxs has one |
 | `--init`, `--privileged`, `-q` | accepted: it is so already. The program is root in a machine of its own |

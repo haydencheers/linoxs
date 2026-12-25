@@ -53,9 +53,10 @@ $(OUT)/linoxs-image: $(ROOT)/image/linoxs-image.swift
 	swiftc -O -parse-as-library -swift-version 5 $(filter %.swift,$^) -o $@
 
 # The Mac app, a front for linoxs (SwiftUI)
-$(OUT)/Linoxs.app/Contents/MacOS/Linoxs: $(ROOT)/app/Linoxs.swift $(ROOT)/app/UITest.swift $(ROOT)/app/Info.plist
-	@mkdir -p $(dir $@)
+$(OUT)/Linoxs.app/Contents/MacOS/Linoxs: $(ROOT)/app/Linoxs.swift $(ROOT)/app/UITest.swift $(ROOT)/app/Info.plist $(ROOT)/app/Linoxs.icns
+	@mkdir -p $(dir $@) $(OUT)/Linoxs.app/Contents/Resources
 	cp $(ROOT)/app/Info.plist $(OUT)/Linoxs.app/Contents/Info.plist
+	cp $(ROOT)/app/Linoxs.icns $(OUT)/Linoxs.app/Contents/Resources/Linoxs.icns
 	swiftc -O -parse-as-library -swift-version 5 $(filter %.swift,$^) -o $@
 
 # Whole desktops in one window: a shell script

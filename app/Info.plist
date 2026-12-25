@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key><string>Linoxs</string>
+	<key>CFBundleIconFile</key><string>Linoxs</string>
 	<key>CFBundleIdentifier</key><string>org.linoxs.app</string>
 	<key>CFBundleName</key><string>Linoxs</string>
 	<key>CFBundlePackageType</key><string>APPL</string>

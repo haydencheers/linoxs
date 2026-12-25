@@ -588,6 +588,9 @@ static void write_pipe(NSData *d, uint32_t pipe)
 	for (NSArray *w in waiting)
 		[self send:w[0] to:[w[1] unsignedIntValue]];
 	[waiting removeAllObjects];
+	if (ready)
+		ready();
+	ready = nil;
 }
 
 /* Dropped: what it has is read now, while the drag's source is there */
@@ -667,9 +670,31 @@ static void write_pipe(NSData *d, uint32_t pipe)
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_main_queue(), end);
 }
 
+/* What is asked for while the drag only hovers: file managers read the files
+ * then, to say whether they take them, and keep the answer for the drop.
+ * Nothing is shared or copied yet: these are the paths the files will have.
+ * A file that will be copied into ~/Dropped instead has none to tell, so file
+ * managers do not take it */
+- (NSData *)hovering:(NSString *)mime
+{
+	if (same)
+		return linoxs[@"mimes"][mime];
+	if (![mime isEqual:@"text/uri-list"] || ![mimes containsObject:mime])
+		return nil;
+	NSMutableString *s = [NSMutableString new];
+	for (NSURL *u in [pb readObjectsForClasses:@[ NSURL.class ]
+					   options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }]) {
+		NSString *p = linux_path_for(u.path) ?: folder_for(u) ? real(u.path) : nil;
+		if (!p)
+			return nil;
+		[s appendFormat:@"%@\r\n", uri_of(p)];
+	}
+	return s.length ? [s dataUsingEncoding:NSUTF8StringEncoding] : nil;
+}
+
 - (void)send:(NSString *)mime to:(uint32_t)pipe
 {
-	NSData *d = data[mime];
+	NSData *d = taken ? data[mime] : [self hovering:mime];
 
 	if (!d && [mime isEqual:@"text/uri-list"] && files_pending) {
 		[waiting addObject:@[ mime, @(pipe) ]];

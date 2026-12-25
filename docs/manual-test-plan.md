@@ -261,6 +261,13 @@ linoxs gui mt-dev thunar
 - [ ] drag `~/mt-share/a` from the Finder onto a Mousepad window: it opens, and
       saving changes the Mac's file
 - [ ] drag a file from Thunar to the Finder: it is copied out
+- [ ] drag `~/mt-share/a` from the Finder into a Thunar folder: it is copied
+      there, and stays on the Mac
+- [ ] the same into Dolphin (if installed): choose **Copy Here** (Move Here
+      would take the file from the Mac)
+
+A file lying right in your home folder is not taken by a file manager; that is
+known.
 
 ```sh
 linoxs apps mt-dev

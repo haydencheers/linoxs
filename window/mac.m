@@ -1058,7 +1058,7 @@ static BOOL drop_here(Win *w, NSPoint p, NSPasteboard *pb, NSDragOperation mask,
 		drop_away();
 		return NO;
 	}
-	event(drag.device, 4, "");
+	Obj *dev = drag.device;
 	if (s && s->version >= 3)
 		event(s, 3, "");
 	drag.here = own;
@@ -1066,6 +1066,14 @@ static BOOL drop_here(Win *w, NSPoint p, NSPasteboard *pb, NSDragOperation mask,
 	drag.offer = nil;
 	drag.in = nil;		/* its offer keeps it */
 	[in take];
+	/* The program may copy the files at once: after they are there */
+	if (in && in->files_pending)
+		in->ready = ^{
+			event(dev, 4, "");
+			flush();
+		};
+	else
+		event(dev, 4, "");
 	flush();
 	return YES;
 }

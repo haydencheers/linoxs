@@ -207,6 +207,35 @@ def main():
     check('what Linux saves there, as a new file renamed over it, is in the Mac file, as the user',
           open(mac).read() == 'saved\n' and got == 'user', (open(mac).read(), got))
 
+    # Onto a file manager, which asks what is dragged while still hovering:
+    # a file and a folder, whose folders get shared as they are dropped
+    mac = os.path.realpath(tmp) + '/for-thunar.txt'
+    open(mac, 'w').write('for thunar\n')
+    folder = os.path.realpath(tmp) + '/thunar-folder'
+    os.makedirs(folder, exist_ok=True)
+    open(folder + '/inside.txt', 'w').write('inside\n')
+    loose = '/private/tmp/linoxs-loose-%d.txt' % os.getpid()
+    open(loose, 'w').write('loose\n')
+    t = Gui('thunar', '/home/user/demo')
+    t.until('demo')
+    t.do('size 0 800 600')
+    time.sleep(0.8)
+    for board, path, inside, words in (('thunar-board', mac, 'for-thunar.txt', 'for thunar'),
+                                       ('thunar-folder', folder, 'thunar-folder/inside.txt', 'inside')):
+        t.do('files %s %s' % (board, path))
+        over, dropped = t.drop(board, 600, 400)
+        end = time.time() + 10
+        while (got := sh('cat /home/user/demo/%s 2>&1' % inside)) != words and time.time() < end:
+            time.sleep(0.2)
+        check('a Mac file or folder dropped into a Thunar folder is copied there: ' + os.path.basename(path),
+              dropped == '1' and got == words and os.path.exists(path), (over, dropped, got))
+    t.do('files thunar-loose ' + loose)
+    over, dropped = t.drop('thunar-loose', 600, 400)
+    check('one right in /tmp, which Thunar cannot be told the path of, it does not take', dropped == '0', (over, dropped))
+    os.remove(loose)
+    t.close()
+    sh('pkill -x thunar; rm -rf /home/user/demo/for-thunar.txt /home/user/demo/thunar-folder')
+
     # A Linux drag that leaves its program's windows: what the Mac's drag has
     t = Gui('thunar', '/home/user/demo')
     t.until('demo')

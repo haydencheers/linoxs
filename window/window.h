@@ -296,6 +296,7 @@ NSArray<id<NSPasteboardWriting>> *drag_writers(NSDictionary<NSString *, NSData *
 	NSPasteboard *pb;
 	NSDictionary *linoxs;		/* from a Linux program: what it gave */
 	BOOL same, taken, files_pending;	/* same: of this environment */
+	void (^ready)(void);		/* once, when files_pending ends */
 	NSArray<NSString *> *mimes;
 	uint32_t actions;
 	NSMutableDictionary<NSString *, NSData *> *data;

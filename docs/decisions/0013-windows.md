@@ -175,6 +175,16 @@ Linux drag becomes the Mac's own drag, and every Linux window takes drops
   free names there and makes them empty first (`W_DROP`), so that two
   `notes.txt` become `notes.txt` and `notes (2).txt`. Promised files (from
   Mail, Photos, another environment) are kept in a temporary folder first.
+- **While the drag only hovers**, file managers already ask what is dragged, to
+  say whether they take it (found 25 Dec 2026: Thunar and Dolphin took no Mac
+  file). They are told the paths the files will have, and nothing is shared or
+  copied until the drop; the drop is told to the program once the files are
+  there. A file that would be copied into `~/Dropped` has no path to tell, so a
+  file manager does not take one that lies right in the home folder or `/tmp`.
+  An editor, which asks after the drop, does.
+- Dolphin then asks "Move Here, Copy Here, Link Here". **Move Here moves the
+  Mac's own file** into Linux, and Link Here makes a link that works only while
+  the folder is shared.
 - A drag within one program without data (moving a tab) stays as before.
 
 **Dock and Open With.** Each app's `Info.plist` lists the Mac's types for its
@@ -192,8 +202,8 @@ way too: docks, file managers and "Open With" there read the same two keys.
   environment ends (`APPS_MADE` in `cli/apps.c`), or with `linoxs apps NAME`;
   the relay that sends them is the machine's init, so a running environment
   needs `linoxs stop` first.
-- Test: `tools/window/drop-test.py` (10 checks): a Mac file dropped on
-  Mousepad, twice; a file of a shared folder; Thunar's drag as the Mac sees
+- Test: `tools/window/drop-test.py` (16 checks): a Mac file dropped on
+  Mousepad, twice; a file and a folder into Thunar; a file of a shared folder; Thunar's drag as the Mac sees
   it, and kept as a promise; that drag dropped on Mousepad, another app; a
   file from the Dock, with the program running and starting it. The tests
   call the functions that the Mac's drag calls, on pasteboards of their own;

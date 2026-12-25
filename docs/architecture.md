@@ -111,19 +111,21 @@ system call through Linux's own vDSO.
 
 | Program | What | Written in | Why separate |
 |---|---|---|---|
-| `linoxs` | the command: docker's commands, environments, `gui`, `ssh`, `desktop` | C | |
+| `linoxs` | the command: containers, environments, Compose projects, `gui`, `ssh` | C | |
 | `linoxs-vm` | one machine: the VM and the kernel | C, and Linux | one machine is one process |
 | `linoxs-image` | pulls images, keeps them, makes disks | Swift | registries, JSON and the keychain are easiest from Swift |
 | `linoxs-window` | the Wayland compositor, drawn with Metal | Objective-C | AppKit; a crash costs windows, not the machine |
 | `linoxs-gpu` | Vulkan for Linux programs (Venus, from virglrenderer) on Mesa's KosmicKrisp | C | it loads Mesa; one process for each program, so a driver crash costs one |
-| `linoxs-net` | the network: a userspace NAT | C, libslirp | a second TCP stack, kept out of the machine; it works on a CPU of its own |
+| `linoxs-net` | the network: a userspace NAT, and named networks between machines | C, libslirp | a second TCP stack, kept out of the machine; it works on a CPU of its own |
 | `linoxs-desktop` | `linoxs desktop` | shell | it only installs packages and runs `gui` |
 | `Linoxs.app` | the Mac app | SwiftUI | it runs the `linoxs` command, nothing more |
 
 **Why no daemon:** what one would do, keeping track of containers, is done by
 files under `~/.linoxs` and locks. A running environment has a small keeper
 process (part of `linoxs`) that holds its machine and its connections to the
-Mac, and ends with it.
+Mac, and ends with it. Nothing runs when nothing is in use. For start at
+login, `linoxs autostart on` writes a launch agent, which starts what has a
+restart policy.
 
 ## Inside each machine
 
@@ -143,15 +145,25 @@ Mac, and ends with it.
   apart from the Mac's, so files stay yours on the Mac
   ([0006](decisions/0006-linoxs-run.md)). Changes on the Mac reach inotify
   through FSEvents. A machine reaches only the folders it was given (`-v`,
-  `--root`, `linoxs share`), also as root in it: `linoxs-vm` keeps the list
+  `--root`, `linoxs env share`), also as root in it: `linoxs-vm` keeps the list
   and refuses symbolic links that lead out. Files opened from the Dock or
-  with Open With have their folder shared at the same path, so they are
-  edited in place ([0023](decisions/0023-mac-files.md)). An environment with
+  with Open With, or dropped on a window, have their folder shared at the same
+  path, so they are edited in place ([0023](decisions/0023-mac-files.md)). An environment with
   `--mac-files` also has the home folder and the Finder's drives at their own
   paths ([0024](decisions/0024-mac-home-and-drives.md)).
 - **Network:** outgoing connections through libslirp in `linoxs-net`.
   Published TCP ports are sockets that linoxs-vm holds itself, without the
-  NAT, which made them 7 times faster.
+  NAT, which made them 7 times faster. The NAT's gateway, `10.0.2.2`, is the
+  Mac's loopback, known inside as `host.linoxs.internal`: a machine with a
+  network can reach whatever listens on the Mac, also on `127.0.0.1`.
+- **Named networks** ([0020](decisions/0020-networks.md)): each member's
+  `linoxs-net` has a datagram socket in the network's folder, and the others
+  send it packets. No bridge and no daemon.
+- **Named volumes** are ext4 disks of their own
+  ([0010](decisions/0010-named-volumes.md)).
+- **Each machine has its own file cache.** It is dropped after 60 idle seconds
+  and when macOS is short of memory; sharing one between machines was measured
+  and not built ([0011](decisions/0011-shared-file-cache.md)).
 
 ## Windows, GPU, sound
 
@@ -171,21 +183,40 @@ Mac, and ends with it.
   Vulkan calls go to it as Venus's protocol, through memory that both sides
   have, and run on the Mac's GPU through Mesa's Vulkan-on-Metal driver
   ([gpu.md](gpu.md), [0025](decisions/0025-browser-gpu.md)). So Chromium
-  composites there too.
-- **Sound:** PipeWire in the environment writes to a pipe; the keeper plays it
-  with Core Audio ([0018](decisions/0018-sound.md)).
+  composites there too. Zink gives OpenGL 2.1 over the released driver;
+  Firefox and desktops are told 3.3
+  ([0014](decisions/0014-gpu.md), "OpenGL 3").
+- **Drags** between Linux programs and the Finder go both ways. A file manager
+  asks what is dragged while it still hovers, and is told the paths the files
+  will have; nothing is shared until the drop
+  ([0013](decisions/0013-windows.md)).
+- **Sound:** PipeWire in the environment writes to a pipe and reads from
+  another; process 1 passes the samples to the keeper, which plays and records
+  with Core Audio. The Mac's microphone is on only while a program records
+  ([0018](decisions/0018-sound.md)).
 - **Desktops** are a desktop's own compositor (labwc, kwin, GNOME Shell) run
   as one Wayland program in one Mac window
   ([0019](decisions/0019-desktops.md)).
 
-## Environments and docker's containers
+## Containers, environments and Compose projects
 
-One mechanism for both ([0008](decisions/0008-environments.md),
-[0012](decisions/0012-docker-containers.md)): a named disk and its options. A
-container is one with a main program; an environment one without, started
-by the first program run in it and stopped after the last. Why docker's
-commands: people know them, and their scripts carry over. Why environments:
-docker's model throws work away; a development system should keep it.
+Three kinds of thing, each with its own commands
+([0028](decisions/0028-three-kinds.md)), on one mechanism: a named disk and
+its options, run as one machine.
+
+- **Containers** have a main program and take docker's verbs (`run`, `ps`,
+  `exec`, `rm`...), with docker's output
+  ([0012](decisions/0012-docker-containers.md)). Why docker's commands: people
+  know them, and their scripts carry over.
+- **Environments** (`linoxs env`, [0008](decisions/0008-environments.md)) have
+  none: the first program run in one starts it, and it stops after the last.
+  Why: docker's model throws work away; a development system should keep it.
+- **Compose projects** (`linoxs compose`,
+  [0021](decisions/0021-compose.md)) are one machine for the whole project,
+  each service in namespaces of its own inside it. Why: a kernel for each
+  service would be wasteful.
+
+A command for one kind refuses a name of another and says what to type.
 
 **SSH without a port** ([0015](decisions/0015-ssh.md)): `ssh` runs
 `linoxs ssh --stdio NAME` as its connection, which starts the environment if
@@ -232,7 +263,11 @@ The features would carry over to a conventional VM.
 - **A builder of our own:** `linoxs build` runs BuildKit, docker's own
   builder, in a container for each build ([0026](decisions/0026-build.md)).
 - **x86-64 programs at speed:** amd64 images run under QEMU's user mode, for
-  compatibility only ([0022](decisions/0022-amd64.md)).
+  compatibility only ([0022](decisions/0022-amd64.md)). No 4 KiB pages and no
+  FEX: arm64 is where this is going
+  ([0029](decisions/0029-no-4k-pages.md)).
+- **An API or a socket to drive linoxs** from inside a machine or from Docker's
+  tools: there is no daemon to serve it. Docker itself runs in an environment.
 - **Intel Macs and macOS before 26:** this is a research project.
 
 ## Where the code is

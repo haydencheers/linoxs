@@ -78,6 +78,16 @@ linoxs start -a later
 linoxs container prune                           # those that have stopped
 ```
 
+A container or environment with a network reaches what listens on the Mac, also
+on `127.0.0.1` only, by the name `host.linoxs.internal`:
+
+```sh
+linoxs run --rm alpine:3 wget -qO- http://host.linoxs.internal:8000/
+```
+
+`localhost` inside is the machine itself. For a program that insists on
+Docker's name: `--add-host host.docker.internal:host-gateway`.
+
 ## Images
 
 ```sh
@@ -252,6 +262,11 @@ what you save is in the Mac's file. Only a file right in your home folder, in
 `/` or `/private/tmp`, goes in as a copy, into `~/Dropped`. A Linux file
 dragged to the Finder is copied there.
 
+A file or folder dropped into a file manager (Thunar, Dolphin) is copied into
+the folder shown. Dolphin asks first: **Move Here takes the file off your
+Mac**, so choose Copy Here. A file manager does not take a file that lies right
+in your home folder, `/` or `/private/tmp`.
+
 A folder can be shared with a running machine by hand too:
 
 ```sh
@@ -309,7 +324,7 @@ way.
 ## The GPU, sound, the clipboard, links
 
 ```sh
-# Vulkan and GTK 4 on the Mac's GPU (brew install mesa); OpenGL if asked
+# Vulkan and GTK 4 on the Mac's GPU (brew install mesa); OpenGL 2.1 if asked
 linoxs gui dev vkcube
 linoxs gui -e LINOXS_OPENGL=gpu dev glxgears
 linoxs env run dev vulkaninfo --summary              # without a window too, and over SSH
@@ -317,7 +332,12 @@ linoxs env run dev vulkaninfo --summary              # without a window too, and
 # Sound: PipeWire in the environment plays on the Mac's own output
 linoxs env run -u root dev apt-get install -y pipewire pipewire-pulse wireplumber mpv
 linoxs env run dev mpv ~/song.mp3
+# and records from the Mac's microphone, which macOS asks you about once
+linoxs env run -u root dev apt-get install -y pulseaudio-utils
+linoxs env run dev parec --file-format=wav voice.wav     # Ctrl-C ends it
 ```
+
+Once macOS allows the microphone, any program in any environment can record.
 
 - The clipboard is one: text and pictures, both ways; the selection with the
   middle button too.

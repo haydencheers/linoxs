@@ -184,9 +184,10 @@ descriptors, `poll` and `vkWaitForFences`.
   or the whole desktop with the CPU: `linoxs desktop -e LINOXS_OPENGL=cpu NAME`.
   If the renderers of a desktop die (killed, to try it), GNOME ends; Xfce's and
   Plasma's windows stay open, and whether they still draw was not looked at.
-  `linoxs stop` and `start` work after it.
+  `linoxs env stop` and `env start` work after it.
 - **OpenGL** elsewhere: the CPU's, unless asked for with `-e LINOXS_OPENGL=gpu`, as
-  KosmicKrisp allows 2.1 only (decision 0014).
+  Homebrew's KosmicKrisp allows 2.1 only. One built from an unreleased Mesa
+  change gives 3.3; linoxs does not build it (decision 0014, "OpenGL 3").
 - **Firefox** and what is built on it: by itself. It wants OpenGL 3, and Zink says
   2.1 only for want of transform feedback, so the relay has Zink say 3.3
   (`firefox_env` in `guest/init/gpu.c`). **What does not work:** WebGL 2 pages that

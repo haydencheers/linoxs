@@ -201,7 +201,7 @@ way too: docks, file managers and "Open With" there read the same two keys.
 - Apps made before this get the types after the next session of their
   environment ends (`APPS_MADE` in `cli/apps.c`), or with `linoxs apps NAME`;
   the relay that sends them is the machine's init, so a running environment
-  needs `linoxs stop` first.
+  needs `linoxs env stop` first.
 - Test: `tools/window/drop-test.py` (16 checks): a Mac file dropped on
   Mousepad, twice; a file and a folder into Thunar; a file of a shared folder; Thunar's drag as the Mac sees
   it, and kept as a promise; that drag dropped on Mousepad, another app; a

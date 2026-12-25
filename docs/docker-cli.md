@@ -91,7 +91,7 @@ With come in this way (decision 0023).
 
 | Option | linoxs | Notes |
 |---|---|---|
-| `--add-host` | same | |
+| `--add-host` | same | `host-gateway` is the Mac, which machines also know as `host.linoxs.internal`; not `host.docker.internal` unless added |
 | `--annotation` | no | Metadata for docker's runtimes |
 | `--attach` | same | Streams not attached are dropped on the Mac, and kept in a container's log; not with `--detach` |
 | `--blkio-weight`, `--blkio-weight-device` | no | Shares of a disk between containers; each run has its own |

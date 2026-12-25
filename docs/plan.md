@@ -1,10 +1,10 @@
 # Plan
 
-Last updated 24 Dec 2026. The design and milestone exit tests are in
+Last updated 25 Dec 2026. The design and milestone exit tests are in
 `DESIGN.md`; this file is the working order of tasks, who does what, and where
 each stands.
 
-Where things stand, 24 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
+Where things stand, 25 Dec 2026: milestones M0 to M7 are done (4 KiB pages,
 5.1, stopped at a spike and since decided against: programs run with 16 KiB
 pages, [0029](decisions/0029-no-4k-pages.md)), and most later work.
 
@@ -22,7 +22,8 @@ Open:
   does not build it; it can use Mesa's own driver once a release has it.
 - **Parked:** L.1 (an idea for later).
 
-Done since 22 Dec: the Roadmap's R.2 to R.17; containers, environments and
+Done since 22 Dec: sound recording; Mac files dropped into file managers;
+`host.linoxs.internal`; the app's icon; the Roadmap's R.2 to R.17; containers, environments and
 Compose projects as three kinds of thing with their own commands
 ([0028](decisions/0028-three-kinds.md)). Desktop VS Code (D.2, R.7) and the
 real screen (G.6) were tried by the owner by hand, no problems reported.

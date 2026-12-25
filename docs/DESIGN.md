@@ -5,6 +5,22 @@ verification log at the end. It is kept as written, with corrections where a
 claim was found wrong; what was built since, and its status, is in
 [the plan](plan.md) and [the decisions](decisions/). Project name: **linoxs**.
 
+## Since this brief
+
+What the brief left open or ruled out, as it stands on 25 December 2026.
+[architecture.md](architecture.md) describes the system as built; where the
+two differ, it holds.
+
+| The brief | As built |
+|---|---|
+| Two goals: run a binary, run a container image | Both, and lasting environments, docker's commands, Compose, `build`, Mac windows and desktops ([0028](decisions/0028-three-kinds.md)) |
+| Not at first: GPU, GUI apps, `docker build`, Compose, x86-64 | All built: [0013](decisions/0013-windows.md), [0014](decisions/0014-gpu.md), [0025](decisions/0025-browser-gpu.md), [0026](decisions/0026-build.md), [0021](decisions/0021-compose.md); x86-64 by QEMU only ([0022](decisions/0022-amd64.md)). Still no Docker-compatible API, no kext, no Intel Macs |
+| M5: 4 KiB pages | Dropped: 16 KiB pages ([0029](decisions/0029-no-4k-pages.md)) |
+| M6: a kernel for each run; sharing one later | Still one for each container and environment; one for each Compose project ([0021](decisions/0021-compose.md)) |
+| Page tables: shadow tables first | Kept ([0002](decisions/0002-shadow-stage1-tables.md)) |
+| `cli/` in Rust or Go | C; `linoxs-image` and the app in Swift, the window program in Objective-C |
+| Repository layout, at the end | The plan of 18 December; the one that exists is in [architecture.md](architecture.md#where-the-code-is) |
+
 ## Summary
 
 Run a real Linux kernel as an ordinary macOS process on Apple Silicon. Linux
@@ -366,6 +382,8 @@ paths: the clock only; other calls simple enough for one are under 3% of what
 real programs make, so none is planned (plan 7.6).
 
 ## Repository layout
+
+As planned on 18 December (see "Since this brief").
 
 ```
 docs/DESIGN.md          this file

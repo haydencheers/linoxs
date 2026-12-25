@@ -67,6 +67,11 @@ command lines with real docker and with linoxs and compares their output.
   servers that make many small calls run at 0.3 to 0.6 of the speed
   ([performance](performance.md)).
 
+- The Mac is `host.linoxs.internal`, not `host.docker.internal`; add the
+  latter where needed with `--add-host host.docker.internal:host-gateway`.
+- No API or socket: tools that talk to Docker's daemon (and mounting
+  `docker.sock` into a container) do not work. Run `docker:dind` for those.
+
 ## Not supported
 
 | | |

@@ -30,7 +30,7 @@ Mac process, and only your Linux programs run in the hypervisor. What follows
 from that:
 
 - **Nothing in the background.** No daemon, no VM to start or size, no root,
-  nothing installed in the system. Each run or environment is one process you
+  nothing installed in the system (unless you ask for start at login). Each run or environment is one process you
   can see in Activity Monitor; when it ends, all of it is gone.
 - **Memory goes back to the Mac.** Memory Linux programs free is returned to
   macOS within seconds, and the guest's file cache is dropped when macOS is
@@ -40,7 +40,7 @@ from that:
   Wayland compositor drawn with Metal. Each Linux program gets its own Mac app
   with its name and icon, its menus in the Mac's menu bar, a Dock menu, the
   Mac's clipboard, keyboard layout, notifications and Retina scaling. Vulkan,
-  Chromium and Firefox run on the Mac's GPU, sound plays through the Mac's output. A program that
+  Chromium and Firefox run on the Mac's GPU, sound plays and records through the Mac. A program that
   another starts gets its own Dock icon too. `linoxs apps` puts them all in
   Spotlight and Launchpad. Files drag between Linux programs and the Finder,
   onto Dock icons, and open from the Finder's Open With, edited where they
@@ -174,7 +174,7 @@ build/host/linoxs run -it alpine:3 sh
 
 ## Tests and measurements
 
-`tools/test-all.sh` runs every regression set (39 of them, at the same
+`tools/test-all.sh` runs every regression set (49 of them, at the same
 time). [Performance](docs/performance.md) compares linoxs with Apple's
 `container` and Carrick, measured, with method and hardware. Results are in
 `results/`.
